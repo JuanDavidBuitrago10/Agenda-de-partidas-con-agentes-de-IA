@@ -17,8 +17,10 @@ import typer
 from pydantic import ValidationError
 
 from qa_historias import pipeline
+from qa_historias.agentes import qa as agente_qa
 from qa_historias.agentes.cliente import ClienteLLM, ClienteOpenRouter, ErrorDelModelo
 from qa_historias.agentes.estructurador import RespuestaNoJson
+from qa_historias.agentes.herramientas_qa import HerramientasQA
 from qa_historias.config import Configuracion, ConfiguracionIncompleta
 from qa_historias.dominio.validacion import SalidaInvalida
 from qa_historias.ingesta import ModoNoDisponible, crear_fuente
@@ -309,3 +311,60 @@ def run(
     ) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from error
+
+
+# --- Agente de QA, API y web (fase 5) -------------------------------------------------------
+
+
+@app.command("ask")
+def ask(
+    pregunta: Annotated[str, typer.Argument(help="Pregunta para el agente de QA.")],
+) -> None:
+    """Pregunta al agente de QA desde la terminal. No guarda la conversación."""
+    config = Configuracion()
+    try:
+        modelo = config.requerir("modelo_qa")
+        cliente = crear_cliente(config)
+        embeddings = crear_embeddings(config)
+        with _abrir_base(config) as conexion:
+            herramientas = HerramientasQA(conexion, embeddings)
+            for evento in agente_qa.responder(
+                pregunta,
+                [],
+                cliente,
+                herramientas,
+                modelo,
+                config.temperatura_qa,
+                config.max_tokens_qa,
+                config.max_rondas_qa,
+            ):
+                if isinstance(evento, agente_qa.EventoTexto):
+                    typer.echo(evento.texto, nl=False)
+                elif isinstance(evento, agente_qa.EventoHerramienta):
+                    h = evento.herramienta
+                    detalle = f"error: {h.error}" if h.error else f"{h.resultados} resultado(s)"
+                    typer.echo(f"\n[herramienta] {h.nombre} {h.argumentos} -> {detalle}", err=True)
+            typer.echo("")
+    except ConfiguracionIncompleta as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=2) from error
+    except ErrorDelModelo as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=1) from error
+
+
+@app.command("serve")
+def serve() -> None:
+    """Levanta la API y la web de QA (QA_HOST:QA_PUERTO)."""
+    import uvicorn
+
+    from qa_historias.api import crear_app
+
+    config = Configuracion()
+    try:
+        config.requerir("database_url")
+    except ConfiguracionIncompleta as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=2) from error
+    typer.echo(f"Web de QA en http://{config.host}:{config.puerto}  (API en /docs)")
+    uvicorn.run(crear_app(), host=config.host, port=config.puerto, log_level="warning")
