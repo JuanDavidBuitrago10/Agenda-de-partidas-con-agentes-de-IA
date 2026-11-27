@@ -19,6 +19,7 @@ from qa_historias.config import Configuracion
 from qa_historias.ingesta import ModoNoDisponible, crear_fuente
 from qa_historias.ingesta.base import IdDeReunionInvalido, ReunionNoEncontrada
 from qa_historias.logs import configurar_logs
+from qa_historias.preprocesamiento.linea_tiempo import LineaDeTiempoInvalida
 
 app = typer.Typer(
     help="QA de historias de usuario desde Google Meet.",
@@ -85,3 +86,29 @@ def ingest(
         )
     if not resultado.reuniones:
         typer.echo(f"La llamada {resultado.id_llamada} no tiene grabaciones listas.")
+
+
+@app.command("preprocesar")
+def preprocesar(
+    reunion: Annotated[str, typer.Option("--reunion", help="ID de la reunión ya ingerida.")],
+) -> None:
+    """Frames, visión y línea de tiempo (RF-04 a RF-06)."""
+    config = Configuracion()
+    try:
+        resultado = pipeline.preprocesar(reunion, config.dir_datos, config.zona)
+    except pipeline.PreprocesamientoNoDisponible as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=2) from error
+    except (ReunionNoEncontrada, IdDeReunionInvalido, LineaDeTiempoInvalida) as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=1) from error
+    except ValidationError as error:
+        typer.echo(f"Error: los datos ingeridos no tienen el formato esperado.\n{error}", err=True)
+        raise typer.Exit(code=1) from error
+
+    estado = "sin cambios" if resultado.sin_cambios else "guardada"
+    typer.echo(
+        f"Línea de tiempo de {resultado.reunion_id} {estado}: {resultado.eventos} eventos "
+        f"({resultado.eventos_voz} de voz, {resultado.eventos_pantalla} de pantalla) "
+        f"en {resultado.ruta}"
+    )

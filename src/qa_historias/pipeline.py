@@ -23,6 +23,7 @@ import logging
 import os
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field, TypeAdapter
 
@@ -38,10 +39,15 @@ from qa_historias.ingesta.base import (
     GrabacionOmitida,
     ReunionCruda,
     ReunionDeGrabacion,
+    ReunionNoEncontrada,
     dividir_por_grabacion,
     id_corto,
+    leer_carpeta_reunion,
 )
 from qa_historias.logs import contexto_reunion
+from qa_historias.preprocesamiento.frames import ExtractorDeFrames
+from qa_historias.preprocesamiento.linea_tiempo import construir_linea_de_tiempo
+from qa_historias.preprocesamiento.vision import DescriptorDeFrames
 
 log = logging.getLogger(__name__)
 
@@ -211,3 +217,103 @@ def _ingerir_grabacion(
         return ResultadoIngesta(
             reunion_id=reunion.reunion_id, carpeta=carpeta, archivos_escritos=escritos
         )
+
+
+# --- Paso 2: preprocesamiento (RF-04 a RF-06) -----------------------------------------
+
+ARCHIVO_LINEA_TIEMPO = "linea_tiempo.json"
+
+
+class PreprocesamientoNoDisponible(RuntimeError):
+    """Hace falta extraer y describir frames, pero no hay extractor o descriptor."""
+
+
+class ResultadoPreprocesamiento(BaseModel):
+    reunion_id: str
+    ruta: Path
+    eventos_voz: int
+    eventos_pantalla: int
+    sin_cambios: bool
+
+    @property
+    def eventos(self) -> int:
+        return self.eventos_voz + self.eventos_pantalla
+
+
+def _eventos_pantalla(
+    reunion: ReunionCruda,
+    carpeta: Path,
+    extractor: ExtractorDeFrames | None,
+    descriptor: DescriptorDeFrames | None,
+) -> list[EventoPantalla]:
+    """Decide de dónde salen las descripciones de pantalla.
+
+    1. Si la reunión ya trae ``frames.json`` (modo simulado), se usan tal cual
+       y no se llama a ffmpeg ni a visión (RF-04).
+    2. Si hay video, se extraen frames y se describen (fase 6).
+    3. Si no hay ni lo uno ni lo otro, la línea de tiempo solo tendrá voz.
+
+    No pregunta el modo: mira qué datos hay.
+    """
+    if reunion.frames is not None:
+        return reunion.frames
+    video = carpeta / ARCHIVO_VIDEO
+    if not video.is_file():
+        log.warning("reunión sin video ni frames: la línea de tiempo solo tendrá voz")
+        return []
+    if extractor is None or descriptor is None:
+        raise PreprocesamientoNoDisponible(
+            "La reunión tiene video pero no frames.json; la extracción con ffmpeg y la "
+            "descripción con visión se implementan en la fase 6."
+        )
+    return [descriptor.describir(f, carpeta) for f in extractor.extraer(video, carpeta)]
+
+
+def preprocesar(
+    reunion_id: str,
+    dir_datos: Path,
+    zona_horaria: ZoneInfo,
+    extractor: ExtractorDeFrames | None = None,
+    descriptor: DescriptorDeFrames | None = None,
+) -> ResultadoPreprocesamiento:
+    """Construye la línea de tiempo de una reunión ya ingerida y la guarda en disco.
+
+    RF-06 pide guardarla también en la tabla ``eventos`` antes de llamar al
+    agente; eso se agrega en la fase 4, cuando exista la base.
+    """
+    corto = id_corto(reunion_id)
+    with contexto_reunion(corto):
+        carpeta = carpeta_reunion(dir_datos, corto)
+        try:
+            reunion = leer_carpeta_reunion(carpeta)
+        except ReunionNoEncontrada as error:
+            raise ReunionNoEncontrada(
+                f"La reunión {corto!r} no está ingerida en {dir_datos}. Corre primero qa ingest."
+            ) from error
+
+        pantalla = _eventos_pantalla(reunion, carpeta, extractor, descriptor)
+        linea = construir_linea_de_tiempo(corto, reunion, pantalla, zona_horaria)
+
+        contenido = linea.model_dump_json(indent=2).encode()
+        ruta = carpeta / ARCHIVO_LINEA_TIEMPO
+        sin_cambios = ruta.is_file() and ruta.read_bytes() == contenido
+        if not sin_cambios:
+            _escribir_atomico(ruta, contenido)
+            estado = leer_estado(carpeta, corto)
+            estado.archivos[ARCHIVO_LINEA_TIEMPO] = _sha256(contenido)
+            estado.pasos["preprocesamiento"] = datetime.now(UTC)
+            _guardar_estado(carpeta, estado)
+
+        voz = sum(1 for e in linea.eventos if e.tipo == "voz")
+        resultado = ResultadoPreprocesamiento(
+            reunion_id=corto,
+            ruta=ruta,
+            eventos_voz=voz,
+            eventos_pantalla=len(linea.eventos) - voz,
+            sin_cambios=sin_cambios,
+        )
+        log.info(
+            "línea de tiempo lista",
+            extra={"eventos": resultado.eventos, "sin_cambios": sin_cambios},
+        )
+        return resultado

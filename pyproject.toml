@@ -10,6 +10,8 @@ dependencies = [
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
     "typer>=0.15",
+    # zoneinfo necesita la base de zonas horarias; Windows no la trae.
+    "tzdata>=2024.1",
 ]
 
 [project.scripts]

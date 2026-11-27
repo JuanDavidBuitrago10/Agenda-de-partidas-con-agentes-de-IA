@@ -16,7 +16,9 @@ Decisiones:
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Modo = Literal["simulado", "real"]
@@ -41,6 +43,11 @@ class Configuracion(BaseSettings):
     # --- Logs (RNF-04) -------------------------------------------------------------
     nivel_log: str = "INFO"
 
+    # --- Zona horaria ---------------------------------------------------------------
+    # Solo decide la fecha de cada reunión (una grabación a las 20:00 en Bogotá ya
+    # es el día siguiente en UTC). Los minutos siempre son relativos al video.
+    zona_horaria: str = "UTC"
+
     # --- Rutas ----------------------------------------------------------------
     dir_fixtures: Path = Path("fixtures/reuniones")
     dir_datos: Path = Path("datos")
@@ -54,6 +61,19 @@ class Configuracion(BaseSettings):
     modelo_vision: str | None = None
     modelo_qa: str | None = None
     modelo_embeddings: str | None = None
+
+    @field_validator("zona_horaria")
+    @classmethod
+    def _zona_existe(cls, valor: str) -> str:
+        try:
+            ZoneInfo(valor)
+        except (ZoneInfoNotFoundError, ValueError) as error:
+            raise ValueError(f"Zona horaria desconocida: {valor!r}") from error
+        return valor
+
+    @property
+    def zona(self) -> ZoneInfo:
+        return ZoneInfo(self.zona_horaria)
 
     def requerir(self, campo: str) -> str:
         """Devuelve el valor de un campo opcional o falla explicando qué falta.

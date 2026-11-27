@@ -58,3 +58,15 @@ def test_env_example_documenta_todos_los_campos() -> None:
     documentadas = set(re.findall(r"^#?\s*(QA_[A-Z_]+)=", texto, flags=re.MULTILINE))
     esperadas = {f"QA_{campo.upper()}" for campo in Configuracion.model_fields}
     assert esperadas <= documentadas, f"Faltan en .env.example: {esperadas - documentadas}"
+
+
+def test_zona_horaria_por_defecto_y_configurable(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert Configuracion().zona.key == "UTC"
+    monkeypatch.setenv("QA_ZONA_HORARIA", "America/Bogota")
+    assert Configuracion().zona.key == "America/Bogota"
+
+
+def test_zona_horaria_invalida(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QA_ZONA_HORARIA", "Marte/Olympus")
+    with pytest.raises(ValueError, match="Zona horaria"):
+        Configuracion()
