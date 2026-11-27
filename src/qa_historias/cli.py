@@ -8,6 +8,8 @@ Códigos de salida: 0 bien (también "sin cambios"), 1 error de datos o de
 reunión, 2 modo no disponible.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from enum import StrEnum
 from typing import Annotated
 
@@ -22,6 +24,13 @@ from qa_historias.dominio.validacion import SalidaInvalida
 from qa_historias.ingesta import ModoNoDisponible, crear_fuente
 from qa_historias.ingesta.base import IdDeReunionInvalido, ReunionNoEncontrada
 from qa_historias.logs import configurar_logs
+from qa_historias.persistencia.db import BaseNoDisponible, aplicar_migraciones, conectar
+from qa_historias.persistencia.embeddings import (
+    DimensionIncorrecta,
+    EmbeddingsLocales,
+    GeneradorEmbeddings,
+)
+from qa_historias.persistencia.repositorios import Conexion
 from qa_historias.preprocesamiento.linea_tiempo import LineaDeTiempoInvalida
 
 app = typer.Typer(
@@ -116,6 +125,16 @@ def preprocesar(
         f"en {resultado.ruta}"
     )
 
+    # RF-06: la línea de tiempo también va a la tabla eventos, antes del agente.
+    if config.database_url:
+        with _abrir_base(config) as conexion:
+            pipeline.registrar_eventos(resultado.reunion_id, config.dir_datos, conexion)
+        typer.echo(f"Eventos de {resultado.reunion_id} guardados en la base.")
+    else:
+        typer.echo(
+            "Aviso: QA_DATABASE_URL no está configurada; los eventos no se guardaron en la base."
+        )
+
 
 def crear_cliente(config: Configuracion) -> ClienteLLM:
     """Único punto donde se construye el cliente real. Las pruebas lo reemplazan."""
@@ -126,7 +145,7 @@ def crear_cliente(config: Configuracion) -> ClienteLLM:
 def estructurar(
     reunion: Annotated[str, typer.Option("--reunion", help="ID de la reunión preprocesada.")],
 ) -> None:
-    """Llama al agente estructurador y valida; imprime el resultado en JSON sin guardar."""
+    """Llama al agente y valida; imprime el resultado y lo deja en disco (no en la base)."""
     config = Configuracion()
     try:
         modelo = config.requerir("modelo_estructurador")
@@ -171,3 +190,122 @@ def estructurar(
         )
     tokens = sum(c.tokens_entrada + c.tokens_salida for c in resultado.consumo)
     typer.echo(f"Intentos: {resultado.intentos}. Tokens: {tokens}.", err=True)
+
+
+# --- Base de datos (fase 4) --------------------------------------------------------------
+
+
+@contextmanager
+def _abrir_base(config: Configuracion) -> Iterator[Conexion]:
+    """Conecta, aplica migraciones pendientes y cierra al terminar."""
+    try:
+        conexion = conectar(config.requerir("database_url"))
+    except (ConfiguracionIncompleta, BaseNoDisponible) as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=2) from error
+    try:
+        aplicar_migraciones(conexion)
+        yield conexion
+    finally:
+        conexion.close()
+
+
+def crear_embeddings(config: Configuracion) -> GeneradorEmbeddings:
+    """Único punto donde se construye el generador real. Las pruebas lo reemplazan."""
+    return EmbeddingsLocales(config.requerir("modelo_embeddings"))
+
+
+@app.command("migrar")
+def migrar() -> None:
+    """Aplica las migraciones pendientes de la base."""
+    config = Configuracion()
+    with _abrir_base(config):
+        pass  # _abrir_base ya aplicó las migraciones
+    typer.echo("Base de datos al día.")
+
+
+@app.command("guardar")
+def guardar(
+    reunion: Annotated[str, typer.Option("--reunion", help="ID de la reunión estructurada.")],
+) -> None:
+    """Persiste registros, eventos y fragmentos con embeddings (RF-09)."""
+    config = Configuracion()
+    try:
+        embeddings = crear_embeddings(config)
+        with _abrir_base(config) as conexion:
+            resumen = pipeline.guardar(reunion, config.dir_datos, conexion, embeddings)
+    except ConfiguracionIncompleta as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=2) from error
+    except (ReunionNoEncontrada, IdDeReunionInvalido, DimensionIncorrecta) as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=1) from error
+
+    typer.echo(
+        f"Reunión {resumen.reunion_id} guardada: {resumen.registros} registro(s) "
+        f"({resumen.en_revision} para revisión), {resumen.eventos} eventos, "
+        f"{resumen.fragmentos} fragmentos."
+    )
+
+
+@app.command("run")
+def run(
+    reunion: Annotated[str, typer.Option("--reunion", help="ID de la llamada.")],
+    modo: Annotated[
+        ModoCli | None,
+        typer.Option("--modo", help="De dónde sale la reunión. Por defecto, QA_MODO."),
+    ] = None,
+) -> None:
+    """Pipeline completo: ingesta → preprocesamiento → estructurador → base.
+
+    El orden está fijo aquí (no hay agente orquestador). Se procesa cada
+    grabación de la llamada como una reunión.
+    """
+    config = Configuracion()
+    try:
+        fuente = crear_fuente(modo.value if modo is not None else config.modo, config)
+        modelo = config.requerir("modelo_estructurador")
+        cliente = crear_cliente(config)
+        embeddings = crear_embeddings(config)
+        with _abrir_base(config) as conexion:
+            llamada = pipeline.ingerir(fuente, reunion, config.dir_datos)
+            if not llamada.reuniones:
+                typer.echo(f"La llamada {llamada.id_llamada} no tiene grabaciones listas.")
+            for parte in llamada.reuniones:
+                rid = parte.reunion_id
+                linea = pipeline.preprocesar(rid, config.dir_datos, config.zona)
+                pipeline.registrar_eventos(rid, config.dir_datos, conexion)
+                estructura = pipeline.estructurar(
+                    rid,
+                    config.dir_datos,
+                    cliente,
+                    modelo,
+                    config.temperatura_estructurador,
+                    config.max_tokens_estructurador,
+                )
+                resumen = pipeline.guardar(rid, config.dir_datos, conexion, embeddings)
+                typer.echo(
+                    f"Reunión {rid}: {linea.eventos} eventos, "
+                    f"{resumen.registros} historia(s) guardada(s) "
+                    f"({resumen.en_revision} para revisión), "
+                    f"{len(estructura.validacion.rechazados)} rechazada(s), "
+                    f"{resumen.fragmentos} fragmentos."
+                )
+    except ModoNoDisponible as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=2) from error
+    except ConfiguracionIncompleta as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=2) from error
+    except (
+        ReunionNoEncontrada,
+        IdDeReunionInvalido,
+        RespuestaNoJson,
+        SalidaInvalida,
+        ErrorDelModelo,
+        DimensionIncorrecta,
+        pipeline.PreprocesamientoNoDisponible,
+        LineaDeTiempoInvalida,
+    ) as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=1) from error

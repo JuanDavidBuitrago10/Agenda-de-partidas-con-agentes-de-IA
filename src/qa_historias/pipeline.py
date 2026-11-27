@@ -6,8 +6,8 @@ función que recibe lo que necesita y ejecuta sus efectos (escribir en disco,
 en la base). Los agentes, cuando lleguen, se llaman desde aquí y solo
 devuelven datos.
 
-Pasos implementados: ingesta (fase 1), preprocesamiento (fase 2) y
-estructurador (fase 3).
+Pasos implementados: ingesta (fase 1), preprocesamiento (fase 2),
+estructurador (fase 3) y persistencia (fase 4).
 
 Estado por reunión (RF-03)
 --------------------------
@@ -49,6 +49,9 @@ from qa_historias.ingesta.base import (
     leer_carpeta_reunion,
 )
 from qa_historias.logs import contexto_reunion
+from qa_historias.persistencia import repositorios
+from qa_historias.persistencia.embeddings import GeneradorEmbeddings
+from qa_historias.persistencia.repositorios import Conexion, DatosReunion, ResumenGuardado
 from qa_historias.preprocesamiento.frames import ExtractorDeFrames
 from qa_historias.preprocesamiento.linea_tiempo import construir_linea_de_tiempo
 from qa_historias.preprocesamiento.vision import DescriptorDeFrames
@@ -325,6 +328,8 @@ def preprocesar(
 
 # --- Paso 3: estructurador (RF-07, RF-08) -----------------------------------------------
 
+ARCHIVO_ESTRUCTURA = "estructura.json"
+
 
 class ResultadoEstructuracion(BaseModel):
     """Salida del agente ya validada, más lo que costó obtenerla."""
@@ -353,10 +358,13 @@ def estructurar(
     temperatura: float,
     max_tokens: int,
 ) -> ResultadoEstructuracion:
-    """Llama al agente estructurador y valida su salida. **No guarda nada.**
+    """Llama al agente estructurador, valida su salida y la deja en disco.
 
-    Guardar es el paso 4 (``qa guardar``). Separarlos permite revisar lo que
-    propone el agente antes de que toque la base.
+    El resultado validado queda en ``datos/reuniones/<id>/estructura.json``;
+    **no toca la base**. Guardar en Postgres es el paso 4 (``qa guardar``), que
+    lee ese archivo. Separarlos permite revisar lo que propone el agente antes
+    de que entre a la base, y reintentar ``qa guardar`` sin volver a pagar el
+    modelo. Quien escribe el archivo es este código, no el agente.
     """
     corto = id_corto(reunion_id)
     with contexto_reunion(corto):
@@ -379,9 +387,96 @@ def estructurar(
                 "tokens_salida": sum(c.tokens_salida for c in cruda.consumo),
             },
         )
-        return ResultadoEstructuracion(
+        resultado = ResultadoEstructuracion(
             reunion_id=corto,
             validacion=validacion,
             intentos=cruda.intentos,
             consumo=cruda.consumo,
         )
+        carpeta = carpeta_reunion(dir_datos, corto)
+        contenido = resultado.model_dump_json(indent=2).encode()
+        _escribir_atomico(carpeta / ARCHIVO_ESTRUCTURA, contenido)
+        estado = leer_estado(carpeta, corto)
+        estado.archivos[ARCHIVO_ESTRUCTURA] = _sha256(contenido)
+        estado.pasos["estructuracion"] = datetime.now(UTC)
+        _guardar_estado(carpeta, estado)
+        return resultado
+
+
+# --- Paso 4: persistencia (RF-06, RF-09) ---------------------------------------------------
+
+
+def datos_reunion(dir_datos: Path, reunion_id: str, linea: LineaDeTiempo) -> DatosReunion:
+    """Fila de ``reuniones`` a partir de lo ingerido. Rutas relativas a ``datos/``."""
+    corto = id_corto(reunion_id)
+    carpeta = carpeta_reunion(dir_datos, corto)
+    cruda = leer_carpeta_reunion(carpeta)
+    relativa = Path("reuniones") / corto
+    return DatosReunion(
+        id=corto,
+        fecha=linea.fecha,
+        participantes=sorted({p.nombre_visible for p in cruda.participantes.participants}),
+        ruta_video=(relativa / ARCHIVO_VIDEO).as_posix()
+        if (carpeta / ARCHIVO_VIDEO).is_file()
+        else None,
+        ruta_transcript=(relativa / ARCHIVO_TRANSCRIPT).as_posix(),
+    )
+
+
+def registrar_eventos(reunion_id: str, dir_datos: Path, conexion: Conexion) -> int:
+    """RF-06: la línea de tiempo entra a la tabla ``eventos`` antes del agente."""
+    corto = id_corto(reunion_id)
+    with contexto_reunion(corto):
+        linea = leer_linea_de_tiempo(dir_datos, corto)
+        repositorios.guardar_eventos(conexion, datos_reunion(dir_datos, corto, linea), linea)
+        log.info("eventos guardados en la base", extra={"eventos": len(linea.eventos)})
+        return len(linea.eventos)
+
+
+def leer_estructura(dir_datos: Path, reunion_id: str) -> ResultadoEstructuracion:
+    corto = id_corto(reunion_id)
+    ruta = carpeta_reunion(dir_datos, corto) / ARCHIVO_ESTRUCTURA
+    if not ruta.is_file():
+        raise ReunionNoEncontrada(
+            f"La reunión {corto!r} no tiene estructura. Corre primero qa estructurar."
+        )
+    return ResultadoEstructuracion.model_validate_json(ruta.read_text(encoding="utf-8"))
+
+
+def guardar(
+    reunion_id: str,
+    dir_datos: Path,
+    conexion: Conexion,
+    embeddings: GeneradorEmbeddings,
+) -> ResumenGuardado:
+    """Persiste registros, eventos y fragmentos con embeddings (RF-09).
+
+    Lee ``linea_tiempo.json`` y ``estructura.json``: no llama a ningún agente.
+    Reprocesar reemplaza todo lo de la reunión en una sola transacción.
+    """
+    corto = id_corto(reunion_id)
+    with contexto_reunion(corto):
+        linea = leer_linea_de_tiempo(dir_datos, corto)
+        estructura = leer_estructura(dir_datos, corto)
+        validacion = estructura.validacion
+
+        fragmentos = repositorios.armar_fragmentos(
+            linea, validacion.validos, validacion.sin_asignar
+        )
+        vectores = embeddings.generar([f.texto for f in fragmentos])
+        resumen = repositorios.guardar_reunion(
+            conexion,
+            datos_reunion(dir_datos, corto, linea),
+            linea,
+            validacion.validos,
+            fragmentos,
+            vectores,
+            embeddings.modelo,
+        )
+
+        carpeta = carpeta_reunion(dir_datos, corto)
+        estado = leer_estado(carpeta, corto)
+        estado.pasos["persistencia"] = datetime.now(UTC)
+        _guardar_estado(carpeta, estado)
+        log.info("reunión guardada en la base", extra={"resumen": resumen.model_dump()})
+        return resumen

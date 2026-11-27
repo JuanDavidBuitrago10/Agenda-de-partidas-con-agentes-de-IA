@@ -4,8 +4,26 @@ from pathlib import Path
 
 import pytest
 
+from qa_historias.config import Configuracion
+
 RAIZ = Path(__file__).resolve().parents[1]
 DIR_SIM_2611 = RAIZ / "fixtures" / "reuniones" / "sim-2611"
+
+# URL de la base configurada en .env, leída antes de que las fixtures la anulen.
+# Las pruebas de base de datos la usan para derivar una base aparte (ver
+# tests/integracion/conftest.py); nunca escriben en la base de desarrollo.
+URL_BASE_CONFIGURADA = Configuracion().database_url
+
+
+@pytest.fixture(autouse=True)
+def sin_efectos_externos(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ninguna prueba toca por accidente la base, el modelo ni los embeddings reales.
+
+    Las variables vacías ganan sobre el .env local. Las pruebas que sí necesitan
+    algo de esto lo configuran explícitamente.
+    """
+    monkeypatch.setenv("QA_DATABASE_URL", "")
+    monkeypatch.setenv("QA_OPENROUTER_API_KEY", "")
 
 
 @pytest.fixture

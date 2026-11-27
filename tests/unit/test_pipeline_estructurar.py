@@ -38,11 +38,20 @@ def test_estructura_y_valida(dir_datos: Path) -> None:
     assert resultado.intentos == 1
 
 
-def test_no_guarda_nada(dir_datos: Path) -> None:
+def test_solo_deja_estructura_json_en_disco(dir_datos: Path) -> None:
+    # Decisión de la fase 4: el resultado validado queda en disco para que
+    # `qa guardar` lo lea. Ningún otro archivo cambia (salvo estado.json).
     carpeta = dir_datos / "reuniones" / "sim-2611"
     antes = archivos(carpeta)
-    pipeline.estructurar("sim-2611", dir_datos, ClienteGuionado(JSON_VALIDO), "m", 0.0, 1000)
-    assert archivos(carpeta) == antes
+    resultado = pipeline.estructurar(
+        "sim-2611", dir_datos, ClienteGuionado(JSON_VALIDO), "m", 0.0, 1000
+    )
+    despues = archivos(carpeta)
+
+    cambiados = {n for n in despues if antes.get(n) != despues[n]}
+    assert cambiados == {pipeline.ARCHIVO_ESTRUCTURA, pipeline.ARCHIVO_ESTADO}
+    assert pipeline.leer_estructura(dir_datos, "sim-2611") == resultado
+    assert "estructuracion" in pipeline.leer_estado(carpeta, "sim-2611").pasos
 
 
 def test_rechazos_se_reportan_sin_tumbar_el_resto(dir_datos: Path) -> None:
