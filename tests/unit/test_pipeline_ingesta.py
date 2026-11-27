@@ -39,7 +39,10 @@ def dir_datos(tmp_path: Path) -> Path:
 
 
 def ingerir(fixtures: Path, dir_datos: Path) -> pipeline.ResultadoIngesta:
-    return pipeline.ingerir(FuenteSimulada(fixtures), "sim-2611", dir_datos)
+    """Ingiere sim-2611, que tiene una sola grabación, y devuelve su resultado."""
+    llamada = pipeline.ingerir(FuenteSimulada(fixtures), "sim-2611", dir_datos)
+    assert len(llamada.reuniones) == 1
+    return llamada.reuniones[0]
 
 
 def test_primera_ingesta_deja_los_archivos_en_datos(fixtures: Path, dir_datos: Path) -> None:

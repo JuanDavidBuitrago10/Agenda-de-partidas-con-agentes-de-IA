@@ -35,6 +35,14 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 - El estado por reunión (`datos/reuniones/<id>/estado.json`, `EstadoReunion` en `pipeline.py`)
   registra huellas de archivos y pasos terminados; cada paso nuevo lo actualiza.
 
+## Reuniones y grabaciones
+
+- **Cada grabación es una reunión.** Una llamada de Meet con varias grabaciones produce
+  varias reuniones: la primera conserva el ID de la llamada, las demás `<id>-rec-<n>`
+  (`ingesta/base.py: dividir_por_grabacion`).
+- Todos los tiempos `hh:mm:ss` se miden **desde el inicio de la grabación**, para que el
+  minuto citado coincida con el minuto del video.
+
 ## Configuración (RNF-02, RNF-03)
 
 - Todo sale de variables de entorno con prefijo `QA_` vía `config.py` (pydantic-settings).

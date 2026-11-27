@@ -6,7 +6,7 @@ función que recibe lo que necesita y ejecuta sus efectos (escribir en disco,
 en la base). Los agentes, cuando lleguen, se llaman desde aquí y solo
 devuelven datos.
 
-Hoy (fase 1) solo existe el paso de ingesta.
+Pasos implementados: ingesta (fase 1) y preprocesamiento (fase 2).
 
 Estado por reunión (RF-03)
 --------------------------
@@ -35,7 +35,10 @@ from qa_historias.ingesta.base import (
     ARCHIVO_TRANSCRIPT,
     ARCHIVO_VIDEO,
     FuenteDeReunion,
+    GrabacionOmitida,
     ReunionCruda,
+    ReunionDeGrabacion,
+    dividir_por_grabacion,
     id_corto,
 )
 from qa_historias.logs import contexto_reunion
@@ -77,6 +80,10 @@ def _escribir_atomico(ruta: Path, contenido: bytes) -> None:
     os.replace(temporal, ruta)
 
 
+def _guardar_estado(carpeta: Path, estado: EstadoReunion) -> None:
+    _escribir_atomico(carpeta / ARCHIVO_ESTADO, estado.model_dump_json(indent=2).encode())
+
+
 def _sha256(contenido: bytes) -> str:
     return hashlib.sha256(contenido).hexdigest()
 
@@ -85,6 +92,8 @@ def _sha256(contenido: bytes) -> str:
 
 
 class ResultadoIngesta(BaseModel):
+    """Resultado para una reunión (una grabación)."""
+
     reunion_id: str
     carpeta: Path
     archivos_escritos: list[str]
@@ -92,6 +101,19 @@ class ResultadoIngesta(BaseModel):
     @property
     def sin_cambios(self) -> bool:
         return not self.archivos_escritos
+
+
+class ResultadoIngestaLlamada(BaseModel):
+    """Resultado de ingerir una llamada: una entrada por grabación lista."""
+
+    id_llamada: str
+    reuniones: list[ResultadoIngesta]
+    omitidas: list[GrabacionOmitida]
+    entradas_fuera_de_grabacion: int
+
+    @property
+    def sin_cambios(self) -> bool:
+        return all(r.sin_cambios for r in self.reuniones)
 
 
 def _serializar(reunion: ReunionCruda) -> dict[str, bytes]:
@@ -113,24 +135,50 @@ def _serializar(reunion: ReunionCruda) -> dict[str, bytes]:
     return archivos
 
 
-def ingerir(fuente: FuenteDeReunion, reunion_id: str, dir_datos: Path) -> ResultadoIngesta:
-    """Copia una reunión a ``datos/reuniones/<id>/`` de forma idempotente.
+def ingerir(fuente: FuenteDeReunion, id_llamada: str, dir_datos: Path) -> ResultadoIngestaLlamada:
+    """Ingiere una llamada: una carpeta ``datos/reuniones/<id>/`` por grabación.
 
     No sabe si la fuente es simulada o real: solo usa la interfaz.
     """
-    corto = id_corto(reunion_id)
+    corto = id_corto(id_llamada)
     with contexto_reunion(corto):
-        log.info("ingesta iniciada")
-        reunion = fuente.obtener(reunion_id)
+        log.info("ingesta de la llamada iniciada")
+        division = dividir_por_grabacion(corto, fuente.obtener(id_llamada))
+        for omitida in division.omitidas:
+            log.warning(
+                "grabación omitida",
+                extra={"reunion_omitida": omitida.reunion_id, "motivo": omitida.motivo},
+            )
+        if division.entradas_fuera_de_grabacion:
+            log.warning(
+                "entradas del transcript fuera de toda grabación",
+                extra={"cantidad": division.entradas_fuera_de_grabacion},
+            )
 
-        carpeta = carpeta_reunion(dir_datos, corto)
+    resultados = [
+        _ingerir_grabacion(fuente, id_llamada, reunion, dir_datos) for reunion in division.reuniones
+    ]
+    return ResultadoIngestaLlamada(
+        id_llamada=corto,
+        reuniones=resultados,
+        omitidas=division.omitidas,
+        entradas_fuera_de_grabacion=division.entradas_fuera_de_grabacion,
+    )
+
+
+def _ingerir_grabacion(
+    fuente: FuenteDeReunion, id_llamada: str, reunion: ReunionDeGrabacion, dir_datos: Path
+) -> ResultadoIngesta:
+    """Copia una reunión (una grabación) a su carpeta de forma idempotente."""
+    with contexto_reunion(reunion.reunion_id):
+        carpeta = carpeta_reunion(dir_datos, reunion.reunion_id)
         carpeta.mkdir(parents=True, exist_ok=True)
-        estado = leer_estado(carpeta, corto)
+        estado = leer_estado(carpeta, reunion.reunion_id)
         escritos: list[str] = []
 
         # JSON: se compara contra lo que hay en disco, no solo contra el estado,
         # para reponer archivos borrados o modificados a mano.
-        for nombre, contenido in _serializar(reunion).items():
+        for nombre, contenido in _serializar(reunion.datos).items():
             huella = _sha256(contenido)
             ruta = carpeta / nombre
             if ruta.is_file() and _sha256(ruta.read_bytes()) == huella:
@@ -140,27 +188,26 @@ def ingerir(fuente: FuenteDeReunion, reunion_id: str, dir_datos: Path) -> Result
             estado.archivos[nombre] = huella
             escritos.append(nombre)
 
-        # v1 toma solo la primera grabación de la reunión.
         # Video: puede pesar cientos de MB, así que no se rehashea; se confía en
         # la huella que reporta la fuente y en que el archivo siga ahí.
-        for grabacion in reunion.grabaciones.recordings[:1]:
-            huella_video = fuente.huella_video(reunion_id, grabacion)
-            ruta_video = carpeta / ARCHIVO_VIDEO
-            if huella_video is None:
-                continue
-            if estado.archivos.get(ARCHIVO_VIDEO) == huella_video and ruta_video.is_file():
-                continue
+        huella_video = fuente.huella_video(id_llamada, reunion.grabacion)
+        ruta_video = carpeta / ARCHIVO_VIDEO
+        if huella_video is not None and not (
+            estado.archivos.get(ARCHIVO_VIDEO) == huella_video and ruta_video.is_file()
+        ):
             temporal = ruta_video.with_name(ruta_video.name + ".tmp")
-            fuente.descargar_video(reunion_id, grabacion, temporal)
+            fuente.descargar_video(id_llamada, reunion.grabacion, temporal)
             os.replace(temporal, ruta_video)
             estado.archivos[ARCHIVO_VIDEO] = huella_video
             escritos.append(ARCHIVO_VIDEO)
 
         if escritos:
             estado.pasos["ingesta"] = datetime.now(UTC)
-            _escribir_atomico(carpeta / ARCHIVO_ESTADO, estado.model_dump_json(indent=2).encode())
+            _guardar_estado(carpeta, estado)
             log.info("ingesta terminada", extra={"archivos_escritos": escritos})
         else:
             log.info("ingesta sin cambios")
 
-        return ResultadoIngesta(reunion_id=corto, carpeta=carpeta, archivos_escritos=escritos)
+        return ResultadoIngesta(
+            reunion_id=reunion.reunion_id, carpeta=carpeta, archivos_escritos=escritos
+        )

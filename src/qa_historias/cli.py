@@ -66,13 +66,22 @@ def ingest(
         )
         raise typer.Exit(code=1) from error
 
-    if resultado.sin_cambios:
+    for parte in resultado.reuniones:
+        if parte.sin_cambios:
+            typer.echo(
+                f"Reunión {parte.reunion_id}: sin cambios, ya estaba ingerida en {parte.carpeta}."
+            )
+        else:
+            typer.echo(
+                f"Reunión {parte.reunion_id}: {len(parte.archivos_escritos)} archivo(s) "
+                f"escrito(s) en {parte.carpeta}: {', '.join(parte.archivos_escritos)}"
+            )
+    for omitida in resultado.omitidas:
+        typer.echo(f"Reunión {omitida.reunion_id}: omitida, {omitida.motivo}.")
+    if resultado.entradas_fuera_de_grabacion:
         typer.echo(
-            f"Reunión {resultado.reunion_id}: sin cambios, "
-            f"ya estaba ingerida en {resultado.carpeta}."
+            f"Aviso: {resultado.entradas_fuera_de_grabacion} entrada(s) del transcript "
+            "quedaron fuera de toda grabación y no se ingirieron."
         )
-    else:
-        typer.echo(
-            f"Reunión {resultado.reunion_id}: {len(resultado.archivos_escritos)} archivo(s) "
-            f"escrito(s) en {resultado.carpeta}: {', '.join(resultado.archivos_escritos)}"
-        )
+    if not resultado.reuniones:
+        typer.echo(f"La llamada {resultado.id_llamada} no tiene grabaciones listas.")
