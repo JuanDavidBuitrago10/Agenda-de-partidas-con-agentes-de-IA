@@ -140,3 +140,13 @@ def test_llamada_sin_grabaciones_listas(fixtures: Path, tmp_path: Path) -> None:
     resultado = pipeline.ingerir(FuenteSimulada(fixtures), "sim-2611", tmp_path / "datos")
     assert resultado.reuniones == []
     assert len(resultado.omitidas) == 1
+
+
+def test_grabaciones_solapadas_no_cuentan_doble(fixtures: Path) -> None:
+    con_grabaciones(
+        fixtures,
+        grabacion("rec-a", "00:00", "18:40"),
+        grabacion("rec-b", "00:00", "18:40"),
+    )
+    division = dividir_por_grabacion("sim-2611", leer_carpeta_reunion(fixtures / "sim-2611"))
+    assert division.entradas_fuera_de_grabacion == 0

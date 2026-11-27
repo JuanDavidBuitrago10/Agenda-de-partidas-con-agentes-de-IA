@@ -174,7 +174,9 @@ def dividir_por_grabacion(id_llamada: str, llamada: ReunionCruda) -> Division:
     """
     corto = id_corto(id_llamada)
     entradas = llamada.entradas_transcript.transcript_entries
-    asignadas = 0
+    # Nombres de las entradas que cayeron en alguna grabación. Es un conjunto para
+    # no contar dos veces una entrada si dos grabaciones se solapan.
+    asignadas: set[str] = set()
     reuniones: list[ReunionDeGrabacion] = []
     omitidas: list[GrabacionOmitida] = []
 
@@ -191,7 +193,7 @@ def dividir_por_grabacion(id_llamada: str, llamada: ReunionCruda) -> Division:
             )
             continue
         propias = [e for e in entradas if grabacion.start_time <= e.start_time < grabacion.end_time]
-        asignadas += len(propias)
+        asignadas.update(e.name for e in propias)
         reuniones.append(
             ReunionDeGrabacion(
                 reunion_id=reunion_id,
@@ -210,7 +212,7 @@ def dividir_por_grabacion(id_llamada: str, llamada: ReunionCruda) -> Division:
     return Division(
         reuniones=reuniones,
         omitidas=omitidas,
-        entradas_fuera_de_grabacion=len(entradas) - asignadas,
+        entradas_fuera_de_grabacion=sum(1 for e in entradas if e.name not in asignadas),
     )
 
 
