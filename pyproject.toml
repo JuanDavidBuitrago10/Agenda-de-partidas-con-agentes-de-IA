@@ -14,6 +14,9 @@ dependencies = [
     "tzdata>=2024.1",
     # SDK de OpenAI apuntando a OpenRouter (API compatible).
     "openai>=1.50",
+    "psycopg[binary]>=3.2",
+    "pgvector>=0.3",
+    "sentence-transformers>=3.0",
 ]
 
 [project.scripts]
@@ -44,6 +47,7 @@ pythonpath = ["."]
 addopts = "-m 'not integracion' --strict-markers"
 markers = [
     "integracion: llama a servicios o modelos reales (no corre por defecto)",
+    "db: usa Postgres real en una base de pruebas aparte; se salta si no responde",
 ]
 
 # --- ruff -------------------------------------------------------------------
