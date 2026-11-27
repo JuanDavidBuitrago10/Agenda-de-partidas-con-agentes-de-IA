@@ -27,6 +27,7 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 - Entre capas se pasan modelos Pydantic, **nunca diccionarios sueltos**.
 - Los contratos de `dominio/modelos.py` siguen la sección 6 tal cual. Cambiarlos requiere
   explicarlo y tener aprobación antes.
+- Los contratos del dominio heredan de `Contrato` (`extra="forbid"`): un campo fuera del contrato es un error.
 - La estructura de carpetas sigue la sección 8. Archivos nuevos fuera de ella se justifican antes.
   Aprobado hasta ahora: `ingesta/modelos_meet.py` y `fixtures/.../participants.json`.
 

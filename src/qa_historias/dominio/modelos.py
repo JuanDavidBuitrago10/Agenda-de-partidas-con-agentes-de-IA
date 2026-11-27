@@ -23,7 +23,7 @@ tiempo, una captura existe, etc.) no van aquí sino en ``validacion.py``
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # "hh:mm:ss". Horas de dos dígitos; minutos y segundos entre 00 y 59.
 PATRON_TIEMPO = r"^\d{2}:[0-5]\d:[0-5]\d$"
@@ -32,17 +32,29 @@ Tiempo = Annotated[str, Field(pattern=PATRON_TIEMPO)]
 PATRON_HISTORIA_ID = r"^HU-\d+$"
 
 
+class Contrato(BaseModel):
+    """Base de todos los contratos del dominio.
+
+    ``extra="forbid"``: un campo que no está en el contrato es un error, no se
+    ignora. Si el agente inventa un campo (por ejemplo ``prioridad``), la
+    validación lo rechaza en vez de descartarlo en silencio. Es la misma idea
+    de RF-08: lo inválido se reporta, no se corrige callando.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+
 # --- Línea de tiempo (salida del preprocesamiento, entrada del agente) --------
 
 
-class EventoVoz(BaseModel):
+class EventoVoz(Contrato):
     t: Tiempo
     tipo: Literal["voz"] = "voz"
     hablante: str
     texto: str
 
 
-class EventoPantalla(BaseModel):
+class EventoPantalla(Contrato):
     t: Tiempo
     tipo: Literal["pantalla"] = "pantalla"
     frame: str  # ruta relativa del PNG
@@ -53,7 +65,7 @@ class EventoPantalla(BaseModel):
 Evento = Annotated[EventoVoz | EventoPantalla, Field(discriminator="tipo")]
 
 
-class LineaDeTiempo(BaseModel):
+class LineaDeTiempo(Contrato):
     reunion_id: str
     fecha: date
     eventos: list[Evento]
@@ -62,17 +74,17 @@ class LineaDeTiempo(BaseModel):
 # --- Salida del agente estructurador -----------------------------------------
 
 
-class Segmento(BaseModel):
+class Segmento(Contrato):
     inicio: Tiempo
     fin: Tiempo
 
 
-class CasoDePrueba(BaseModel):
+class CasoDePrueba(Contrato):
     descripcion: str
     minuto: Tiempo
 
 
-class RegistroDeHistoria(BaseModel):
+class RegistroDeHistoria(Contrato):
     historia_id: str = Field(pattern=PATRON_HISTORIA_ID)
     titulo: str
     # Una historia puede tener varios segmentos no contiguos (RF-07).
@@ -87,12 +99,12 @@ class RegistroDeHistoria(BaseModel):
     motivo_confianza: str
 
 
-class TramoSinAsignar(BaseModel):
+class TramoSinAsignar(Contrato):
     inicio: Tiempo
     fin: Tiempo
     motivo: str
 
 
-class SalidaEstructurador(BaseModel):
+class SalidaEstructurador(Contrato):
     historias: list[RegistroDeHistoria]
     sin_asignar: list[TramoSinAsignar]

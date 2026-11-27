@@ -163,3 +163,31 @@ def test_salida_estructurador_ida_y_vuelta_json() -> None:
         }
     )
     assert SalidaEstructurador.model_validate_json(salida.model_dump_json()) == salida
+
+
+# --- Campos fuera del contrato -------------------------------------------------
+
+
+def test_registro_rechaza_campos_que_no_estan_en_el_contrato() -> None:
+    # Si el agente inventa un campo, se rechaza en lugar de ignorarse.
+    with pytest.raises(ValidationError, match="prioridad"):
+        RegistroDeHistoria.model_validate(registro_valido(prioridad="alta"))
+
+
+def test_evento_rechaza_campos_que_no_estan_en_el_contrato() -> None:
+    with pytest.raises(ValidationError):
+        EventoVoz.model_validate(
+            {"t": "00:00:15", "hablante": "Laura", "texto": "Hola", "emocion": "feliz"}
+        )
+
+
+def test_salida_rechaza_campos_extra_en_tramos_sin_asignar() -> None:
+    with pytest.raises(ValidationError):
+        SalidaEstructurador.model_validate(
+            {
+                "historias": [],
+                "sin_asignar": [
+                    {"inicio": "00:15:20", "fin": "00:16:20", "motivo": "x", "historia": "HU-21"}
+                ],
+            }
+        )
