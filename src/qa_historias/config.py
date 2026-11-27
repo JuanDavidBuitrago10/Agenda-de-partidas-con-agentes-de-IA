@@ -9,8 +9,10 @@ Decisiones:
   de modelos **no tienen valor por defecto real**: valen ``None`` y quien los
   use llama a :meth:`Configuracion.requerir`, que falla con un mensaje claro si
   falta la variable. Los valores sugeridos viven solo en ``.env.example``.
-- Las llaves de API se agregarán como ``SecretStr`` cuando se elija el
-  proveedor (fase 3), para que no aparezcan en logs ni en ``repr``.
+- Las llaves de API son ``SecretStr``: no aparecen en logs, ``repr`` ni
+  tracebacks. Solo ``requerir`` las revela, en el punto donde se usan.
+- Proveedor de LLM: OpenRouter (API compatible con OpenAI). La URL no es un
+  secreto ni un nombre de modelo, así que sí tiene valor por defecto.
 """
 
 from functools import lru_cache
@@ -18,7 +20,7 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Modo = Literal["simulado", "real"]
@@ -62,6 +64,16 @@ class Configuracion(BaseSettings):
     modelo_qa: str | None = None
     modelo_embeddings: str | None = None
 
+    # --- OpenRouter (fase 3) --------------------------------------------------------
+    openrouter_api_key: SecretStr | None = None
+    openrouter_url: str = "https://openrouter.ai/api/v1"
+
+    # --- Estructurador --------------------------------------------------------------
+    # Temperatura 0: misma línea de tiempo, misma salida (en lo posible). El
+    # criterio de la fase 3 pide acertar 3 de 3 ejecuciones.
+    temperatura_estructurador: float = Field(default=0.0, ge=0, le=2)
+    max_tokens_estructurador: int = Field(default=8000, gt=0)
+
     @field_validator("zona_horaria")
     @classmethod
     def _zona_existe(cls, valor: str) -> str:
@@ -82,6 +94,8 @@ class Configuracion(BaseSettings):
         usa modelos (por ejemplo, la ingesta) no exige configurarlos.
         """
         valor = getattr(self, campo)
+        if isinstance(valor, SecretStr):
+            valor = valor.get_secret_value()
         if valor is None or valor == "":
             variable = f"{self.model_config.get('env_prefix', '')}{campo}".upper()
             raise ConfiguracionIncompleta(

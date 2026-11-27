@@ -12,6 +12,8 @@ dependencies = [
     "typer>=0.15",
     # zoneinfo necesita la base de zonas horarias; Windows no la trae.
     "tzdata>=2024.1",
+    # SDK de OpenAI apuntando a OpenRouter (API compatible).
+    "openai>=1.50",
 ]
 
 [project.scripts]
@@ -35,6 +37,8 @@ packages = ["src/qa_historias"]
 # --- pytest -----------------------------------------------------------------
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Permite importar ayudas compartidas como tests.unit.salida_referencia.
+pythonpath = ["."]
 # RNF-06: las pruebas que llaman a modelos reales no corren por defecto.
 # Se ejecutan explícitamente con: uv run pytest -m integracion
 addopts = "-m 'not integracion' --strict-markers"
