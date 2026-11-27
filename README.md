@@ -42,7 +42,14 @@ uv run qa ingest --modo simulado --reunion sim-2611
 # Reunión sim-2611: 5 archivo(s) escrito(s) en datos/reuniones/sim-2611: ...
 uv run qa ingest --modo simulado --reunion sim-2611
 # Reunión sim-2611: sin cambios, ya estaba ingerida en datos/reuniones/sim-2611.
+uv run qa preprocesar --reunion sim-2611
+# Línea de tiempo de sim-2611 guardada: 40 eventos (30 de voz, 10 de pantalla) en ...
 ```
+
+**Una llamada con varias grabaciones** produce una reunión por grabación: la
+primera conserva el ID de la llamada y las demás se llaman `<id>-rec-2`,
+`<id>-rec-3`, … Todos los minutos se miden desde el inicio de cada grabación,
+así que coinciden con el minuto del video.
 
 Los logs salen en JSON por stderr (una línea por evento, con `reunion_id`); el
 resumen para la persona sale por stdout. Para ver solo el resumen:
@@ -67,7 +74,7 @@ uv run pytest -m integracion # pruebas que llaman a modelos o servicios reales
 |---|---|---|
 | 0. Base | Repositorio, config, modelos de dominio, docker compose, fixtures | ✅ |
 | 1. Ingesta simulada | `FuenteDeReunion` simulada y `qa ingest` | ✅ |
-| 2. Línea de tiempo | `linea_tiempo.py` | pendiente |
+| 2. Línea de tiempo | `linea_tiempo.py` | ✅ |
 | 3. Estructurador | Agente, prompt, validación y `qa estructurar` | pendiente |
 | 4. Persistencia | Migraciones, repositorios, embeddings y `qa guardar` | pendiente |
 | 5. QA | Agente de QA, API y web | pendiente |

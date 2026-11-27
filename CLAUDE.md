@@ -21,7 +21,9 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 ```
 
 - `dominio/` no importa nada del resto del proyecto ni de servicios externos.
-- Solo `ingesta/` sabe que existe Google. Los modelos de la Meet API viven en `ingesta/modelos_meet.py`.
+- Solo `ingesta/` habla con Google. Los modelos de la Meet API viven en `ingesta/modelos_meet.py`,
+  y `preprocesamiento/linea_tiempo.py` es el único que los traduce al dominio.
+- Las funciones de tiempo (`segundos_a_tiempo`, `tiempo_a_segundos`) viven en `dominio/modelos.py`.
 - El pipeline recibe una `FuenteDeReunion` (simulada o Meet) y no sabe cuál es.
 - Solo `persistencia/` escribe en Postgres.
 - Entre capas se pasan modelos Pydantic, **nunca diccionarios sueltos**.
@@ -80,6 +82,7 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 ```bash
 uv sync
 uv run qa ingest --modo simulado --reunion sim-2611
+uv run qa preprocesar --reunion sim-2611
 uv run pytest                          # unitarias
 uv run pytest -m integracion           # integración
 uv run ruff format . && uv run ruff check .
