@@ -12,6 +12,7 @@ segmentos), HU-20 y HU-21, y dejar sin asignar el tramo 15:20 a 16:20.
 from pathlib import Path
 
 import pytest
+from tests.conftest import LLAVE_CONFIGURADA
 
 from qa_historias import pipeline
 from qa_historias.agentes.cliente import ClienteOpenRouter
@@ -45,7 +46,9 @@ def dir_sim_2611_modulo() -> Path:
 @pytest.mark.parametrize("ejecucion", range(1, EJECUCIONES + 1))
 def test_criterio_rf07_con_modelo_real(dir_datos: Path, ejecucion: int) -> None:
     config = Configuracion()
-    cliente = ClienteOpenRouter(config.requerir("openrouter_api_key"), config.openrouter_url)
+    if not LLAVE_CONFIGURADA:
+        pytest.skip("QA_OPENROUTER_API_KEY no está en .env")
+    cliente = ClienteOpenRouter(LLAVE_CONFIGURADA, config.openrouter_url)
     resultado = pipeline.estructurar(
         "sim-2611",
         dir_datos,

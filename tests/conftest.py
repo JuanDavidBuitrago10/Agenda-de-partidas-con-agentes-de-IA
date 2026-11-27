@@ -12,7 +12,12 @@ DIR_SIM_2611 = RAIZ / "fixtures" / "reuniones" / "sim-2611"
 # URL de la base configurada en .env, leída antes de que las fixtures la anulen.
 # Las pruebas de base de datos la usan para derivar una base aparte (ver
 # tests/integracion/conftest.py); nunca escriben en la base de desarrollo.
-URL_BASE_CONFIGURADA = Configuracion().database_url
+_CONFIGURADA = Configuracion()
+URL_BASE_CONFIGURADA = _CONFIGURADA.database_url
+# Igual para la llave: solo la usan las pruebas de integración con modelos reales.
+LLAVE_CONFIGURADA = (
+    _CONFIGURADA.openrouter_api_key.get_secret_value() if _CONFIGURADA.openrouter_api_key else ""
+)
 
 
 @pytest.fixture(autouse=True)
