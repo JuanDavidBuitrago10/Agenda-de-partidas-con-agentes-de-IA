@@ -1,0 +1,75 @@
+# QA de historias de usuario desde Google Meet
+
+Al terminar una reunión de Meet donde se revisan historias de usuario con pantalla
+compartida, el sistema descarga la grabación y el transcript, organiza lo dicho y
+lo mostrado por historia de usuario, y ofrece un chat para que QA consulte cada
+historia con citas al minuto exacto.
+
+Es también un proyecto de aprendizaje: el código separa lo que **decide un modelo
+de lenguaje** (dos agentes) de lo que **ejecuta código determinista** (todo lo demás).
+
+La especificación completa está en [`requerimientos-qa-historias.pdf`](requerimientos-qa-historias.pdf).
+Las convenciones de código están en [`CLAUDE.md`](CLAUDE.md).
+
+## Arquitectura en una línea
+
+```
+Fuente (fixtures | Meet API) → Ingesta → Preprocesamiento → Agente estructurador → Validación → Postgres/pgvector ← Agente de QA ← Web
+```
+
+El orden de los pasos está fijo en `pipeline.py`. No hay agente orquestador, y
+ningún agente escribe en disco ni en la base.
+
+## Requisitos
+
+- [uv](https://docs.astral.sh/uv/) (instala Python 3.12 por su cuenta)
+- Docker con Compose (para Postgres + pgvector, desde la fase 4)
+- ffmpeg (solo para el modo real, fase 6)
+
+## Puesta en marcha
+
+```bash
+uv sync                      # crea .venv con Python 3.12 y las dependencias
+cp .env.example .env         # luego ajusta los valores
+uv run pytest                # pruebas unitarias (las de integración no corren por defecto)
+docker compose up -d         # Postgres + pgvector
+```
+
+## Calidad
+
+```bash
+uv run ruff format .         # formato
+uv run ruff check .          # lint
+uv run mypy                  # tipos en modo estricto
+uv run pytest -m integracion # pruebas que llaman a modelos o servicios reales
+```
+
+## Estado por fases
+
+| Fase | Entregable | Estado |
+|---|---|---|
+| 0. Base | Repositorio, config, modelos de dominio, docker compose, fixtures | ✅ |
+| 1. Ingesta simulada | `FuenteDeReunion` simulada y `qa ingest` | pendiente |
+| 2. Línea de tiempo | `linea_tiempo.py` | pendiente |
+| 3. Estructurador | Agente, prompt, validación y `qa estructurar` | pendiente |
+| 4. Persistencia | Migraciones, repositorios, embeddings y `qa guardar` | pendiente |
+| 5. QA | Agente de QA, API y web | pendiente |
+| 6. Google real | OAuth, Meet REST API, Drive, ffmpeg y visión | pendiente |
+| 7. Automatización | Workspace Events API y Pub/Sub | pendiente |
+
+## Fixtures
+
+`fixtures/reuniones/sim-2611/` contiene la reunión de ejemplo del apéndice A con
+la misma forma que las respuestas de la Meet REST API:
+
+| Archivo | Respuesta de la API |
+|---|---|
+| `conference_record.json` | `conferenceRecords.get` |
+| `participants.json` | `conferenceRecords.participants.list` (para saber quién habló) |
+| `recordings.json` | `conferenceRecords.recordings.list` |
+| `transcript_entries.json` | `conferenceRecords.transcripts.entries.list` |
+| `frames.json` | No es de Google: es la salida de visión de RF-05 (`t`, `frame`, `descripcion`, `ids_visibles`) |
+
+## Scopes de OAuth
+
+Se documentarán en la fase 6 (RF-02).

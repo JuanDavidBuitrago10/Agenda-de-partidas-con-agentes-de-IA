@@ -1,0 +1,25 @@
+# Postgres con pgvector (RNF-07).
+# Uso: docker compose up -d   |   las credenciales salen de .env (ver .env.example).
+# Las migraciones (esquema de la sección 7) se aplican desde la aplicación en la fase 4.
+services:
+  postgres:
+    # Imagen oficial de pgvector sobre Postgres 17, con versión fija para que
+    # todos usen la misma extensión.
+    image: pgvector/pgvector:0.8.0-pg17
+    container_name: qa-historias-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-qa}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
+      POSTGRES_DB: ${POSTGRES_DB:-qa_historias}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - datos_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  datos_postgres:

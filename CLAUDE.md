@@ -1,0 +1,82 @@
+# CLAUDE.md: convenciones del proyecto
+
+Proyecto de aprendizaje de agentes de IA. La especificación es
+`requerimientos-qa-historias.pdf`. Si algo no está claro en ella, **pregunta en vez de suponer**.
+
+## Principio central
+
+**Los agentes deciden; el código ejecuta los efectos.**
+
+- Hay exactamente dos agentes: el estructurador (`agentes/estructurador.py`) y el de QA (`agentes/qa.py`).
+- Los agentes solo devuelven datos (modelos Pydantic). Ninguno escribe en disco ni en la base.
+- Las herramientas del agente de QA (`agentes/herramientas_qa.py`) son de solo lectura.
+- El orden del pipeline está fijo en `pipeline.py`. **No crear un agente orquestador.**
+- Toda salida de un modelo se valida con Pydantic y con `dominio/validacion.py` antes de usarse.
+  Un registro inválido se rechaza y se reporta; nunca se corrige en silencio.
+
+## Capas y dependencias
+
+```
+dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeline.py  ←  cli.py, api/
+```
+
+- `dominio/` no importa nada del resto del proyecto ni de servicios externos.
+- Solo `ingesta/` sabe que existe Google. Los modelos de la Meet API viven en `ingesta/modelos_meet.py`.
+- El pipeline recibe una `FuenteDeReunion` (simulada o Meet) y no sabe cuál es.
+- Solo `persistencia/` escribe en Postgres.
+- Entre capas se pasan modelos Pydantic, **nunca diccionarios sueltos**.
+- Los contratos de `dominio/modelos.py` siguen la sección 6 tal cual. Cambiarlos requiere
+  explicarlo y tener aprobación antes.
+- La estructura de carpetas sigue la sección 8. Archivos nuevos fuera de ella se justifican antes.
+  Aprobado hasta ahora: `ingesta/modelos_meet.py` y `fixtures/.../participants.json`.
+
+## Configuración (RNF-02, RNF-03)
+
+- Todo sale de variables de entorno con prefijo `QA_` vía `config.py` (pydantic-settings).
+- **Ningún nombre de modelo de IA ni llave en el código**, tampoco como valor por defecto.
+  Usar `Configuracion.requerir("campo")` en el punto donde se necesita.
+- Cada variable nueva se agrega a `.env.example` (hay una prueba que lo verifica).
+
+## Modo simulado primero
+
+- Los fixtures tienen exactamente la forma de las respuestas reales de la API.
+- No tocar la API de Google hasta la fase 6.
+- Datos reales (videos, frames, transcripts) nunca entran a git (RNF-08): van en `datos/`.
+
+## Estilo de código
+
+- Python 3.12, `uv` para dependencias. Nunca `pip install` directo.
+- Identificadores, comentarios, docstrings y mensajes en **español**, como la especificación.
+  Excepción: los campos que reflejan una API externa (por ejemplo, `start_time` de Meet).
+- Comentar el *porqué* de las decisiones de arquitectura, no el *qué* evidente.
+- Tipos completos; mypy en modo estricto debe pasar.
+- Logs estructurados en JSON con el ID de reunión en cada línea (RNF-04), cuando haya logging.
+- Registrar los tokens de cada llamada a modelos por reunión (RNF-09).
+
+## Pruebas
+
+- pytest para cada requerimiento implementado. Nombres de prueba descriptivos en español.
+- `tests/unit/`: sin red, sin base de datos real, sin modelos reales.
+- `tests/integracion/`: marcadas con `@pytest.mark.integracion`; no corren por defecto (RNF-06).
+- Cobertura mínima de 80 % en validación, línea de tiempo y herramientas de QA (RNF-05).
+
+## Comandos
+
+```bash
+uv sync
+uv run pytest                          # unitarias
+uv run pytest -m integracion           # integración
+uv run ruff format . && uv run ruff check .
+uv run mypy
+docker compose up -d                   # Postgres + pgvector
+```
+
+Antes de dar por terminada una tarea: `ruff format`, `ruff check`, `mypy` y `pytest` en verde.
+
+## Forma de trabajar
+
+- Una fase a la vez, en el orden de la sección 9. No avanzar sin confirmación del usuario.
+- Antes de cada fase: listar los archivos a crear y por qué.
+- Al terminar cada fase: qué se hizo, decisiones y motivo, cómo correrlo, resultado de pruebas y preguntas.
+- Commits pequeños y frecuentes con mensajes en español en formato convencional
+  (`feat:`, `fix:`, `test:`, `docs:`, `chore:`), indicando la fase o el requerimiento (RF-xx).
