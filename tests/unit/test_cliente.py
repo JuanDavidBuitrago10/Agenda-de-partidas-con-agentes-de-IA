@@ -95,3 +95,82 @@ def test_la_llave_no_aparece_en_repr() -> None:
     config = Configuracion(openrouter_api_key="sk-secreta")  # type: ignore[arg-type]
     assert "sk-secreta" not in repr(config)
     assert config.requerir("openrouter_api_key") == "sk-secreta"
+
+
+# --- conversar: herramientas y streaming -------------------------------------------------------
+
+
+def trozo(contenido: str | None = None, llamadas: Any = None, uso: Any = None) -> Any:
+    delta = SimpleNamespace(content=contenido, tool_calls=llamadas)
+    opciones = [] if uso is not None else [SimpleNamespace(delta=delta)]
+    return SimpleNamespace(choices=opciones, usage=uso, model="proveedor/modelo-x")
+
+
+def parcial(indice: int, id_: str | None, nombre: str | None, argumentos: str | None) -> Any:
+    return SimpleNamespace(
+        index=indice, id=id_, function=SimpleNamespace(name=nombre, arguments=argumentos)
+    )
+
+
+def test_conversar_emite_texto_y_arma_llamadas() -> None:
+    uso = SimpleNamespace(prompt_tokens=10, completion_tokens=5, cost=0.001)
+    flujo = [
+        trozo("Voy a "),
+        trozo("buscar."),
+        trozo(llamadas=[parcial(0, "c1", "buscar", '{"tex')]),
+        trozo(llamadas=[parcial(0, None, None, 'to": "csv"}')]),
+        trozo(llamadas=[parcial(1, "c2", "listar_historias", "")]),
+        trozo(uso=uso),
+    ]
+    sdk = SdkFalso(respuesta=iter(flujo))
+    cliente = ClienteOpenRouter("llave", "https://ejemplo", sdk=sdk)
+    from qa_historias.agentes.cliente import (
+        DefinicionHerramienta,
+        RespuestaModelo,
+        TextoParcial,
+    )
+
+    definicion = DefinicionHerramienta(
+        nombre="buscar", descripcion="d", parametros={"type": "object"}
+    )
+    eventos = list(cliente.conversar("qa", MENSAJES, [definicion], "m", 0.0, 100))
+
+    assert [e.texto for e in eventos if isinstance(e, TextoParcial)] == ["Voy a ", "buscar."]
+    final = eventos[-1]
+    assert isinstance(final, RespuestaModelo)
+    assert final.texto == "Voy a buscar."
+    assert [(c.id, c.nombre, c.argumentos) for c in final.llamadas] == [
+        ("c1", "buscar", '{"texto": "csv"}'),
+        ("c2", "listar_historias", "{}"),
+    ]
+    assert final.consumo.tokens_entrada == 10
+    assert sdk.argumentos["stream"] is True
+    assert sdk.argumentos["tools"][0]["function"]["name"] == "buscar"
+
+
+def test_conversar_traduce_mensajes_de_herramientas() -> None:
+    from qa_historias.agentes.cliente import LlamadaPedida
+
+    sdk = SdkFalso(respuesta=iter([trozo("ok"), trozo(uso=SimpleNamespace())]))
+    cliente = ClienteOpenRouter("llave", "https://ejemplo", sdk=sdk)
+    mensajes = [
+        Mensaje(rol="user", contenido="hola"),
+        Mensaje(
+            rol="assistant", llamadas=[LlamadaPedida(id="c1", nombre="buscar", argumentos="{}")]
+        ),
+        Mensaje(rol="tool", contenido="[]", id_llamada="c1"),
+    ]
+    list(cliente.conversar("qa", mensajes, [], "m", 0.0, 100))
+    assert "tools" not in sdk.argumentos  # la API rechaza una lista vacía
+    enviados = sdk.argumentos["messages"]
+    assert enviados[1]["tool_calls"][0]["function"]["name"] == "buscar"
+    assert enviados[1]["content"] is None
+    assert enviados[2] == {"role": "tool", "tool_call_id": "c1", "content": "[]"}
+
+
+def test_conversar_error_del_sdk() -> None:
+    cliente = ClienteOpenRouter(
+        "llave", "https://ejemplo", sdk=SdkFalso(error=RuntimeError("caído"))
+    )
+    with pytest.raises(ErrorDelModelo, match="caído"):
+        list(cliente.conversar("qa", MENSAJES, [], "m", 0.0, 100))
