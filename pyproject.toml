@@ -17,6 +17,8 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "pgvector>=0.3",
     "sentence-transformers>=3.0",
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
 ]
 
 [project.scripts]
@@ -24,6 +26,7 @@ qa = "qa_historias.cli:app"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.27",
     "mypy>=1.13",
     "pytest>=8.3",
     "pytest-cov>=6.0",

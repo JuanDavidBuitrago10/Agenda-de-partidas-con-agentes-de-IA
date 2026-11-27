@@ -74,6 +74,18 @@ class Configuracion(BaseSettings):
     temperatura_estructurador: float = Field(default=0.0, ge=0, le=2)
     max_tokens_estructurador: int = Field(default=8000, gt=0)
 
+    # --- Agente de QA (fase 5) --------------------------------------------------------
+    temperatura_qa: float = Field(default=0.0, ge=0, le=2)
+    max_tokens_qa: int = Field(default=2000, gt=0)
+    # Tope de rondas modelo → herramientas → modelo, para que un agente confundido
+    # no llame herramientas sin fin. Lo decide el código, no el modelo.
+    max_rondas_qa: int = Field(default=6, gt=0)
+
+    # --- API y web (fase 5) -------------------------------------------------------------
+    host: str = "127.0.0.1"
+    puerto: int = 8000
+    dir_web: Path = Path("web")
+
     @field_validator("zona_horaria")
     @classmethod
     def _zona_existe(cls, valor: str) -> str:
