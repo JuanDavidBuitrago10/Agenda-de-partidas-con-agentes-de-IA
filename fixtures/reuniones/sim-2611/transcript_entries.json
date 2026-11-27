@@ -1,0 +1,244 @@
+{
+  "transcriptEntries": [
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-01",
+      "participant": "conferenceRecords/sim-2611/participants/p-laura",
+      "text": "Buenas, arrancamos el refinamiento. Hoy vemos tres historias: la 18, la 20 y la 21.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:00:15.000Z",
+      "endTime": "2026-11-26T15:00:42.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-02",
+      "participant": "conferenceRecords/sim-2611/participants/p-laura",
+      "text": "Empecemos por la HU-18, recuperar contraseña. Les comparto pantalla.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:00:42.000Z",
+      "endTime": "2026-11-26T15:01:10.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-03",
+      "participant": "conferenceRecords/sim-2611/participants/p-laura",
+      "text": "El usuario pone su correo y le llega un enlace para crear una contraseña nueva.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:01:10.000Z",
+      "endTime": "2026-11-26T15:01:48.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-04",
+      "participant": "conferenceRecords/sim-2611/participants/p-andres",
+      "text": "¿Cuánto tiempo dura vigente el enlace?",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:01:48.000Z",
+      "endTime": "2026-11-26T15:02:05.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-05",
+      "participant": "conferenceRecords/sim-2611/participants/p-laura",
+      "text": "Treinta minutos, y solo se puede usar una vez.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:02:05.000Z",
+      "endTime": "2026-11-26T15:02:40.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-06",
+      "participant": "conferenceRecords/sim-2611/participants/p-camila",
+      "text": "Entonces pruebo que un enlace usado dos veces muestre error, y uno vencido también.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:02:40.000Z",
+      "endTime": "2026-11-26T15:03:15.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-07",
+      "participant": "conferenceRecords/sim-2611/participants/p-laura",
+      "text": "Sí. Y si el correo no existe, igual mostramos el mismo mensaje de confirmación, por seguridad.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:03:15.000Z",
+      "endTime": "2026-11-26T15:03:50.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-08",
+      "participant": "conferenceRecords/sim-2611/participants/p-camila",
+      "text": "Anotado: no se debe revelar si el correo está registrado.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:03:50.000Z",
+      "endTime": "2026-11-26T15:04:30.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-09",
+      "participant": "conferenceRecords/sim-2611/participants/p-laura",
+      "text": "Listo, pasemos a la veinte, el login con Google.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:04:30.000Z",
+      "endTime": "2026-11-26T15:04:58.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-10",
+      "participant": "conferenceRecords/sim-2611/participants/p-laura",
+      "text": "Aquí está el botón nuevo en la pantalla de inicio.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:04:58.000Z",
+      "endTime": "2026-11-26T15:05:30.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-11",
+      "participant": "conferenceRecords/sim-2611/participants/p-andres",
+      "text": "Si el correo de Google ya existe con contraseña, ¿se vinculan las cuentas?",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:05:30.000Z",
+      "endTime": "2026-11-26T15:06:02.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-12",
+      "participant": "conferenceRecords/sim-2611/participants/p-laura",
+      "text": "Sí, se vinculan, pero le pedimos la contraseña una vez para confirmar.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:06:02.000Z",
+      "endTime": "2026-11-26T15:06:45.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-13",
+      "participant": "conferenceRecords/sim-2611/participants/p-camila",
+      "text": "¿Y si cancela en la ventana de Google?",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:06:45.000Z",
+      "endTime": "2026-11-26T15:07:10.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-14",
+      "participant": "conferenceRecords/sim-2611/participants/p-andres",
+      "text": "Vuelve al login sin mensaje de error, como si nada.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:07:10.000Z",
+      "endTime": "2026-11-26T15:07:52.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-15",
+      "participant": "conferenceRecords/sim-2611/participants/p-camila",
+      "text": "Ok, caso borde: cancelar el consentimiento de Google. ¿Y las cuentas de Google Workspace de otras empresas se permiten?",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:07:52.000Z",
+      "endTime": "2026-11-26T15:08:20.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-16",
+      "participant": "conferenceRecords/sim-2611/participants/p-laura",
+      "text": "Eso no lo tengo claro, lo confirmo con negocio.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:08:20.000Z",
+      "endTime": "2026-11-26T15:09:05.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-17",
+      "participant": "conferenceRecords/sim-2611/participants/p-laura",
+      "text": "Ah, antes de seguir, volviendo a lo de recuperar contraseña: el enlace también debe invalidarse si el usuario cambia la contraseña desde el perfil.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:09:05.000Z",
+      "endTime": "2026-11-26T15:09:40.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-18",
+      "participant": "conferenceRecords/sim-2611/participants/p-camila",
+      "text": "Perfecto, lo agrego a las pruebas de esa historia.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:09:40.000Z",
+      "endTime": "2026-11-26T15:10:20.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-19",
+      "participant": "conferenceRecords/sim-2611/participants/p-laura",
+      "text": "Ahora la HU-21, exportar el reporte de ventas a CSV.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:10:20.000Z",
+      "endTime": "2026-11-26T15:10:55.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-20",
+      "participant": "conferenceRecords/sim-2611/participants/p-laura",
+      "text": "Este es el reporte; el botón de exportar va arriba a la derecha.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:10:55.000Z",
+      "endTime": "2026-11-26T15:11:30.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-21",
+      "participant": "conferenceRecords/sim-2611/participants/p-andres",
+      "text": "El CSV respeta los filtros que tenga aplicados la tabla, ¿cierto?",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:11:30.000Z",
+      "endTime": "2026-11-26T15:11:58.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-22",
+      "participant": "conferenceRecords/sim-2611/participants/p-laura",
+      "text": "Exacto, exporta lo que se ve filtrado, no todo.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:11:58.000Z",
+      "endTime": "2026-11-26T15:12:40.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-23",
+      "participant": "conferenceRecords/sim-2611/participants/p-camila",
+      "text": "¿Hay límite de filas?",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:12:40.000Z",
+      "endTime": "2026-11-26T15:13:05.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-24",
+      "participant": "conferenceRecords/sim-2611/participants/p-andres",
+      "text": "Hasta cincuenta mil filas; si son más, se manda por correo.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:13:05.000Z",
+      "endTime": "2026-11-26T15:13:50.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-25",
+      "participant": "conferenceRecords/sim-2611/participants/p-camila",
+      "text": "Entonces pruebo con 49.999, 50.000 y 50.001 filas.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:13:50.000Z",
+      "endTime": "2026-11-26T15:14:35.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-26",
+      "participant": "conferenceRecords/sim-2611/participants/p-andres",
+      "text": "Y ojo con las tildes: el archivo va en UTF-8 con BOM para que Excel lo abra bien.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:14:35.000Z",
+      "endTime": "2026-11-26T15:15:20.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-27",
+      "participant": "conferenceRecords/sim-2611/participants/p-laura",
+      "text": "Una cosa más que salió con soporte: el mensaje de error cuando algo falla debería ser más claro.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:15:20.000Z",
+      "endTime": "2026-11-26T15:15:58.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-28",
+      "participant": "conferenceRecords/sim-2611/participants/p-camila",
+      "text": "¿Eso es de cuál historia?",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:15:58.000Z",
+      "endTime": "2026-11-26T15:16:20.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-29",
+      "participant": "conferenceRecords/sim-2611/participants/p-laura",
+      "text": "No sé, creo que aplica a varias. Lo revisamos después.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:16:20.000Z",
+      "endTime": "2026-11-26T15:17:30.000Z"
+    },
+    {
+      "name": "conferenceRecords/sim-2611/transcripts/tr-1/entries/e-30",
+      "participant": "conferenceRecords/sim-2611/participants/p-laura",
+      "text": "Bueno, eso es todo por hoy, gracias.",
+      "languageCode": "es-419",
+      "startTime": "2026-11-26T15:17:30.000Z",
+      "endTime": "2026-11-26T15:17:40.000Z"
+    }
+  ]
+}

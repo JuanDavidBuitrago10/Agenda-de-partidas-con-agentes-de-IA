@@ -1,0 +1,14 @@
+{
+  "recordings": [
+    {
+      "name": "conferenceRecords/sim-2611/recordings/rec-1",
+      "state": "FILE_GENERATED",
+      "startTime": "2026-11-26T15:00:00.000Z",
+      "endTime": "2026-11-26T15:18:40.000Z",
+      "driveDestination": {
+        "file": "sim-2611-video",
+        "exportUri": "https://drive.google.com/file/d/sim-2611-video/view"
+      }
+    }
+  ]
+}

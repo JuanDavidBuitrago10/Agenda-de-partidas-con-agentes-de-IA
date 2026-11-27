@@ -1,0 +1,32 @@
+{
+  "participants": [
+    {
+      "name": "conferenceRecords/sim-2611/participants/p-laura",
+      "earliestStartTime": "2026-11-26T15:00:00.000Z",
+      "latestEndTime": "2026-11-26T15:18:40.000Z",
+      "signedinUser": {
+        "user": "users/1001",
+        "displayName": "Laura"
+      }
+    },
+    {
+      "name": "conferenceRecords/sim-2611/participants/p-andres",
+      "earliestStartTime": "2026-11-26T15:00:00.000Z",
+      "latestEndTime": "2026-11-26T15:18:40.000Z",
+      "signedinUser": {
+        "user": "users/1002",
+        "displayName": "Andrés"
+      }
+    },
+    {
+      "name": "conferenceRecords/sim-2611/participants/p-camila",
+      "earliestStartTime": "2026-11-26T15:00:00.000Z",
+      "latestEndTime": "2026-11-26T15:18:40.000Z",
+      "signedinUser": {
+        "user": "users/1003",
+        "displayName": "Camila"
+      }
+    }
+  ],
+  "totalSize": 3
+}
