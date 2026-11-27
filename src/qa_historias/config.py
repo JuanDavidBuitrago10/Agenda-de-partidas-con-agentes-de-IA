@@ -38,6 +38,9 @@ class Configuracion(BaseSettings):
     # El modo solo decide qué implementación de FuenteDeReunion usa el pipeline.
     modo: Modo = "simulado"
 
+    # --- Logs (RNF-04) -------------------------------------------------------------
+    nivel_log: str = "INFO"
+
     # --- Rutas ----------------------------------------------------------------
     dir_fixtures: Path = Path("fixtures/reuniones")
     dir_datos: Path = Path("datos")
