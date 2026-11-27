@@ -85,6 +85,33 @@ Cada reunión ingerida tiene `datos/reuniones/<id>/estado.json` con la huella
 (SHA-256) de cada archivo y la fecha de cada paso terminado. Es lo que permite
 que una segunda ingesta no cambie nada (RF-03).
 
+## Web y agente de QA
+
+```bash
+uv run qa serve                                   # http://127.0.0.1:8000  (API en /docs)
+uv run qa ask "¿Cuál es el límite de filas del CSV?"
+```
+
+La web lista las historias, muestra el historial de cada una por reunión (con los
+casos de prueba enlazados al minuto del video, si la reunión tiene video) y tiene
+un chat con el agente de QA. Las conversaciones se guardan en la base; al recargar
+la página se recupera la última.
+
+API (documentación interactiva en `/docs`):
+
+| Método | Ruta | Qué devuelve |
+|---|---|---|
+| GET | `/historias` | Historias con sus reuniones y si alguna está en revisión |
+| GET | `/historias/{id}` | Registros por reunión y capturas clave |
+| GET | `/reuniones` | Reuniones procesadas |
+| POST | `/chat` | Respuesta del agente en streaming (SSE): `conversacion`, `texto`, `herramienta`, `fin`, `error` |
+| GET | `/conversaciones/{id}` | Conversación guardada, con las herramientas usadas en cada respuesta |
+
+El agente de QA solo tiene herramientas de lectura (`listar_historias`,
+`obtener_historia`, `buscar`, `ver_capturas`) y corren en transacciones
+`READ ONLY`. Cada pregunta cuesta del orden de USD 0,02 a 0,05 con
+`anthropic/claude-sonnet-5.5`.
+
 ## Calidad
 
 ```bash
@@ -93,6 +120,7 @@ uv run ruff check .          # lint
 uv run mypy                  # tipos en modo estricto
 uv run pytest -m integracion -s  # llaman a modelos reales (el LLM gasta tokens)
 uv run pytest -m db             # solo las de Postgres (base aparte <base>_pruebas)
+uv run pytest -m integracion -k apendice -s   # las 6 preguntas del apéndice B (modelo real)
 ```
 
 ## Estado por fases
@@ -104,7 +132,7 @@ uv run pytest -m db             # solo las de Postgres (base aparte <base>_prueb
 | 2. Línea de tiempo | `linea_tiempo.py` | ✅ |
 | 3. Estructurador | Agente, prompt, validación y `qa estructurar` | ✅ |
 | 4. Persistencia | Migraciones, repositorios, embeddings y `qa guardar` | ✅ |
-| 5. QA | Agente de QA, API y web | pendiente |
+| 5. QA | Agente de QA, API y web | ✅ |
 | 6. Google real | OAuth, Meet REST API, Drive, ffmpeg y visión | pendiente |
 | 7. Automatización | Workspace Events API y Pub/Sub | pendiente |
 

@@ -9,12 +9,15 @@ Proyecto de aprendizaje de agentes de IA. La especificación es
 
 - Hay exactamente dos agentes: el estructurador (`agentes/estructurador.py`) y el de QA (`agentes/qa.py`).
 - Los agentes solo devuelven datos (modelos Pydantic). Ninguno escribe en disco ni en la base.
-- Las herramientas del agente de QA (`agentes/herramientas_qa.py`) son de solo lectura.
+- Las herramientas del agente de QA (`agentes/herramientas_qa.py`) son de solo lectura y corren en
+  `SET TRANSACTION READ ONLY`. Nunca darle al agente una herramienta que escriba.
+- El agente de QA emite eventos (`EventoTexto`, `EventoHerramienta`, `EventoFin`); quien guarda la
+  conversación es la API (`api/app.py`).
 - El orden del pipeline está fijo en `pipeline.py`. **No crear un agente orquestador.**
 - Los agentes dependen de `agentes/cliente.py: ClienteLLM`, nunca del SDK directo. En pruebas
   unitarias se usa `tests/unit/clientes_falsos.py: ClienteGuionado`.
 - Los prompts viven en `agentes/prompts/*.md`. **Nunca** usar en un prompt ejemplos tomados de
-  `fixtures/` o del apéndice A: el criterio de la fase 3 se mide con esa reunión. Hay una prueba
+  `fixtures/`, del apéndice A ni del apéndice B: el criterio de la fase 3 se mide con esa reunión. Hay una prueba
   que lo verifica.
 - Toda salida de un modelo se valida con Pydantic y con `dominio/validacion.py` antes de usarse.
   Un registro inválido se rechaza y se reporta; nunca se corrige en silencio.
@@ -87,6 +90,8 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
   `QA_DATABASE_URL` y la llave en todas las pruebas para que nada toque recursos reales por accidente.
 - Pruebas `@pytest.mark.db`: Postgres real en una base aparte (`<base>_pruebas`), vaciada antes de
   cada prueba; se saltan si Postgres no responde. Verificar lo escrito **desde otra conexión**.
+- Las pruebas de integración leen la llave con `tests.conftest.LLAVE_CONFIGURADA` (la fixture global
+  la anula en el entorno).
 - Dobles de prueba: `tests/unit/clientes_falsos.py`, `embeddings_falsos.py`, `salida_referencia.py`.
 - `tests/integracion/`: marcadas con `@pytest.mark.integracion`; no corren por defecto (RNF-06).
 - Cobertura mínima de 80 % en validación, línea de tiempo y herramientas de QA (RNF-05).
@@ -100,6 +105,8 @@ uv run qa preprocesar --reunion sim-2611
 uv run qa estructurar --reunion sim-2611   # llama al modelo; deja estructura.json en disco
 uv run qa guardar --reunion sim-2611       # a Postgres
 uv run qa run --modo simulado --reunion sim-2611
+uv run qa serve                            # web + API en http://127.0.0.1:8000
+uv run qa ask "pregunta"
 uv run pytest                          # unitarias
 uv run pytest -m integracion           # integración
 uv run ruff format . && uv run ruff check .
