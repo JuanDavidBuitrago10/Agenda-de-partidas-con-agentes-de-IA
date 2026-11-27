@@ -1,0 +1,35 @@
+# --- Python / herramientas ---
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# --- Configuración local (RNF-02) ---
+# Las llaves y la configuración real viven solo en .env, nunca en git.
+.env
+.env.*
+!.env.example
+
+# --- Datos de reuniones (RNF-08) ---
+# Descargas, frames, transcripts y videos reales nunca se versionan.
+datos/*
+!datos/.gitkeep
+*.mp4
+*.webm
+
+# Credenciales de OAuth de Google (fase 6)
+credentials*.json
+token*.json
+
+# --- Editores / SO ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
