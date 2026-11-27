@@ -31,7 +31,7 @@ ningún agente escribe en disco ni en la base.
 ```bash
 uv sync                      # crea .venv con Python 3.12 y las dependencias
 cp .env.example .env         # luego ajusta los valores
-uv run pytest                # pruebas unitarias (las de integración no corren por defecto)
+uv run pytest                # unitarias + Postgres si está arriba (las de modelos reales no corren por defecto)
 docker compose up -d         # Postgres + pgvector
 ```
 
@@ -48,11 +48,25 @@ uv run qa preprocesar --reunion sim-2611
 
 ```bash
 uv run qa estructurar --reunion sim-2611 > resultado.json
-# stdout: el resultado validado en JSON (no se guarda nada)
+# stdout: el resultado validado en JSON; también queda en datos/reuniones/<id>/estructura.json
+#         (en disco, no en la base)
 # stderr: resumen legible, por ejemplo:
 # HU-18: Recuperar contraseña (00:00:42-00:04:30, 00:09:05-00:10:20)
 # Sin asignar 00:15:20-00:17:30: ...
 ```
+
+Base de datos (Postgres + pgvector):
+
+```bash
+docker compose up -d
+uv run qa migrar                          # aplica migraciones pendientes (también lo hacen los demás comandos)
+uv run qa guardar --reunion sim-2611      # lee linea_tiempo.json y estructura.json; no llama al modelo
+uv run qa run --modo simulado --reunion sim-2611   # todo de punta a punta
+```
+
+Reprocesar una reunión reemplaza sus registros, eventos y fragmentos en una sola
+transacción. La primera vez que se generan embeddings se descarga el modelo local
+(unos 470 MB).
 
 `qa estructurar` necesita `QA_OPENROUTER_API_KEY` y `QA_MODELO_ESTRUCTURADOR` en `.env`.
 Con `anthropic/claude-sonnet-5.5`, sim-2611 cuesta unos 11 500 tokens (≈ USD 0,06) por
@@ -77,7 +91,8 @@ que una segunda ingesta no cambie nada (RF-03).
 uv run ruff format .         # formato
 uv run ruff check .          # lint
 uv run mypy                  # tipos en modo estricto
-uv run pytest -m integracion -s  # llaman al modelo real (gastan tokens)
+uv run pytest -m integracion -s  # llaman a modelos reales (el LLM gasta tokens)
+uv run pytest -m db             # solo las de Postgres (base aparte <base>_pruebas)
 ```
 
 ## Estado por fases
@@ -88,7 +103,7 @@ uv run pytest -m integracion -s  # llaman al modelo real (gastan tokens)
 | 1. Ingesta simulada | `FuenteDeReunion` simulada y `qa ingest` | ✅ |
 | 2. Línea de tiempo | `linea_tiempo.py` | ✅ |
 | 3. Estructurador | Agente, prompt, validación y `qa estructurar` | ✅ |
-| 4. Persistencia | Migraciones, repositorios, embeddings y `qa guardar` | pendiente |
+| 4. Persistencia | Migraciones, repositorios, embeddings y `qa guardar` | ✅ |
 | 5. QA | Agente de QA, API y web | pendiente |
 | 6. Google real | OAuth, Meet REST API, Drive, ffmpeg y visión | pendiente |
 | 7. Automatización | Workspace Events API y Pub/Sub | pendiente |

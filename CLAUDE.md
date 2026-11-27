@@ -30,7 +30,12 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
   y `preprocesamiento/linea_tiempo.py` es el único que los traduce al dominio.
 - Las funciones de tiempo (`segundos_a_tiempo`, `tiempo_a_segundos`) viven en `dominio/modelos.py`.
 - El pipeline recibe una `FuenteDeReunion` (simulada o Meet) y no sabe cuál es.
-- Solo `persistencia/` escribe en Postgres.
+- Solo `persistencia/` escribe en Postgres. SQL a mano con psycopg 3, sin ORM; migraciones como
+  `persistencia/migraciones/NNN_nombre.sql` (nunca editar una ya aplicada: agregar otra).
+- Conexiones **siempre** con `persistencia/db.py: conectar()` (autocommit) y escrituras dentro de
+  `with conexion.transaction():`. Sin autocommit todo se deshace al cerrar (bug ya visto).
+- `qa estructurar` deja `estructura.json` en disco; `qa guardar` lo lee. El agente no escribe:
+  lo hace el pipeline.
 - Entre capas se pasan modelos Pydantic, **nunca diccionarios sueltos**.
 - Los contratos de `dominio/modelos.py` siguen la sección 6 tal cual. Cambiarlos requiere
   explicarlo y tener aprobación antes.
@@ -78,7 +83,11 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 ## Pruebas
 
 - pytest para cada requerimiento implementado. Nombres de prueba descriptivos en español.
-- `tests/unit/`: sin red, sin base de datos real, sin modelos reales.
+- `tests/unit/`: sin red, sin base de datos real, sin modelos reales. `tests/conftest.py` anula
+  `QA_DATABASE_URL` y la llave en todas las pruebas para que nada toque recursos reales por accidente.
+- Pruebas `@pytest.mark.db`: Postgres real en una base aparte (`<base>_pruebas`), vaciada antes de
+  cada prueba; se saltan si Postgres no responde. Verificar lo escrito **desde otra conexión**.
+- Dobles de prueba: `tests/unit/clientes_falsos.py`, `embeddings_falsos.py`, `salida_referencia.py`.
 - `tests/integracion/`: marcadas con `@pytest.mark.integracion`; no corren por defecto (RNF-06).
 - Cobertura mínima de 80 % en validación, línea de tiempo y herramientas de QA (RNF-05).
 
@@ -88,7 +97,9 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 uv sync
 uv run qa ingest --modo simulado --reunion sim-2611
 uv run qa preprocesar --reunion sim-2611
-uv run qa estructurar --reunion sim-2611   # llama al modelo, no guarda
+uv run qa estructurar --reunion sim-2611   # llama al modelo; deja estructura.json en disco
+uv run qa guardar --reunion sim-2611       # a Postgres
+uv run qa run --modo simulado --reunion sim-2611
 uv run pytest                          # unitarias
 uv run pytest -m integracion           # integración
 uv run ruff format . && uv run ruff check .
