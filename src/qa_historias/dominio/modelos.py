@@ -32,6 +32,23 @@ Tiempo = Annotated[str, Field(pattern=PATRON_TIEMPO)]
 PATRON_HISTORIA_ID = r"^HU-\d+$"
 
 
+def segundos_a_tiempo(segundos: int) -> str:
+    """``545`` → ``"00:09:05"``."""
+    if segundos < 0:
+        raise ValueError(f"Un tiempo no puede ser negativo: {segundos}")
+    horas, resto = divmod(segundos, 3600)
+    if horas > 99:
+        raise ValueError(f"Un tiempo no puede superar 99 horas: {segundos} s")
+    minutos, seg = divmod(resto, 60)
+    return f"{horas:02d}:{minutos:02d}:{seg:02d}"
+
+
+def tiempo_a_segundos(t: str) -> int:
+    """``"00:09:05"`` → ``545``. Útil para ordenar y comparar tiempos."""
+    horas, minutos, segundos = (int(parte) for parte in t.split(":"))
+    return horas * 3600 + minutos * 60 + segundos
+
+
 class Contrato(BaseModel):
     """Base de todos los contratos del dominio.
 
