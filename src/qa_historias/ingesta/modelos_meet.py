@@ -10,8 +10,11 @@ Decisiones:
 
 - Los nombres de campo en Python van en snake_case y se mapean al camelCase de
   la API con alias. Se valida con ``by_alias`` (el JSON real usa camelCase).
-- ``extra="ignore"``: si Google agrega campos nuevos, la ingesta no se rompe.
-  Solo modelamos los campos que el sistema usa.
+- ``extra="allow"``: si Google agrega campos nuevos, la ingesta no se rompe y
+  además los conserva al guardar la copia en ``datos/`` (RF-03: retener todo lo
+  descargado). Es lo contrario del dominio (``extra="forbid"``) a propósito:
+  allí un campo de más lo inventó nuestro agente y es un error; aquí lo agregó
+  Google y es información legítima. Solo tipamos los campos que el sistema usa.
 - Los tiempos son ``datetime`` con zona (RFC 3339, como los entrega la API).
   La conversión a ``hh:mm:ss`` relativos al inicio de la reunión ocurre en el
   preprocesamiento (fase 2), no aquí.
@@ -34,7 +37,7 @@ class ModeloMeet(BaseModel):
     model_config = ConfigDict(
         alias_generator=to_camel,
         populate_by_name=True,
-        extra="ignore",
+        extra="allow",
         frozen=True,
     )
 

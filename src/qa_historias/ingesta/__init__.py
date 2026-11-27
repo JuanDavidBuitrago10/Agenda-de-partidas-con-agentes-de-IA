@@ -1,6 +1,24 @@
 """Ingesta: obtiene grabación, transcript y metadatos de una reunión.
 
 Es la única capa que sabe que existe Google. Expone la interfaz
-``FuenteDeReunion`` (base.py, fase 1) con dos implementaciones: simulada
-(fixtures) y Meet (API real, fase 6). El resto del pipeline no sabe cuál se usó.
+``FuenteDeReunion`` (base.py) con dos implementaciones: simulada (fixtures) y
+Meet (API real, fase 6). ``crear_fuente`` es el único punto que elige entre
+ellas; el resto del pipeline recibe la fuente ya construida.
 """
+
+from qa_historias.config import Configuracion, Modo
+from qa_historias.ingesta.base import FuenteDeReunion
+
+
+class ModoNoDisponible(RuntimeError):
+    """El modo pedido todavía no está implementado."""
+
+
+def crear_fuente(modo: Modo, config: Configuracion) -> FuenteDeReunion:
+    if modo == "simulado":
+        # Import local: cada modo solo carga sus dependencias (el real traerá
+        # las librerías de Google, que el modo simulado no necesita).
+        from qa_historias.ingesta.simulada import FuenteSimulada
+
+        return FuenteSimulada(config.dir_fixtures)
+    raise ModoNoDisponible("El modo real (Meet REST API) se implementa en la fase 6.")
