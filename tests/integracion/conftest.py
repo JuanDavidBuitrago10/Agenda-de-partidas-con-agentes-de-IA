@@ -7,6 +7,7 @@ lugar de fallar.
 """
 
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -56,3 +57,30 @@ def conexion(url_pruebas: str) -> Iterator[psycopg.Connection[tuple[Any, ...]]]:
         yield conexion
     finally:
         conexion.close()
+
+
+@pytest.fixture
+def base_con_sim_2611(
+    conexion: psycopg.Connection[tuple[Any, ...]], tmp_path: Path, dir_sim_2611: Path
+) -> Path:
+    """Base de pruebas con sim-2611 guardada (salida de referencia, embeddings falsos).
+
+    Devuelve la carpeta ``datos`` usada. La conexión es la de la fixture ``conexion``.
+    """
+    import json
+    from zoneinfo import ZoneInfo
+
+    from tests.unit.clientes_falsos import ClienteGuionado
+    from tests.unit.embeddings_falsos import EmbeddingsFalsos
+    from tests.unit.salida_referencia import salida_referencia
+
+    from qa_historias import pipeline
+    from qa_historias.ingesta.simulada import FuenteSimulada
+
+    datos = tmp_path / "datos"
+    pipeline.ingerir(FuenteSimulada(dir_sim_2611.parent), "sim-2611", datos)
+    pipeline.preprocesar("sim-2611", datos, ZoneInfo("UTC"))
+    respuesta = json.dumps(salida_referencia(), ensure_ascii=False)
+    pipeline.estructurar("sim-2611", datos, ClienteGuionado(respuesta), "m", 0.0, 1000)
+    pipeline.guardar("sim-2611", datos, conexion, EmbeddingsFalsos())
+    return datos

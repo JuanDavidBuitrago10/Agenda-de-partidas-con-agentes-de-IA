@@ -21,7 +21,7 @@ Qué es un fragmento
 """
 
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
 import psycopg
@@ -347,3 +347,188 @@ def buscar(
         )
         for fila in filas
     ]
+
+
+# --- Lecturas para el agente de QA y la API (fase 5) --------------------------------------
+# Todas son SELECT. El agente las usa a través de herramientas_qa.py, que además
+# las corre dentro de una transacción READ ONLY.
+
+
+class ResumenHistoria(BaseModel):
+    id: str
+    titulo: str
+    reuniones: list[str]
+    en_revision: bool  # alguno de sus registros está marcado para revisión
+
+
+class RegistroEnReunion(BaseModel):
+    reunion_id: str
+    fecha: date
+    revision: bool
+    registro: RegistroDeHistoria
+
+
+class Captura(BaseModel):
+    reunion_id: str
+    fecha: date
+    t: Tiempo | None
+    frame: str
+    descripcion: str | None
+
+
+class ResumenReunion(BaseModel):
+    id: str
+    fecha: date
+    participantes: list[str]
+    procesada_en: datetime | None
+    historias: list[str]
+    tiene_video: bool
+
+
+def listar_historias(conexion: Conexion) -> list[ResumenHistoria]:
+    filas = conexion.execute(
+        """
+        SELECT h.id, h.titulo,
+               array_agg(r.reunion_id ORDER BY m.fecha, r.reunion_id),
+               bool_or(r.revision)
+        FROM historias h
+        JOIN registros_historia r ON r.historia_id = h.id
+        JOIN reuniones m ON m.id = r.reunion_id
+        GROUP BY h.id, h.titulo
+        ORDER BY (substring(h.id FROM 4))::int
+        """
+    ).fetchall()
+    return [ResumenHistoria(id=f[0], titulo=f[1], reuniones=f[2], en_revision=f[3]) for f in filas]
+
+
+def obtener_registros(conexion: Conexion, historia_id: str) -> list[RegistroEnReunion]:
+    """Historial de una historia: un registro por reunión, de la más antigua a la más reciente."""
+    filas = conexion.execute(
+        """
+        SELECT r.reunion_id, m.fecha, r.revision, r.datos
+        FROM registros_historia r JOIN reuniones m ON m.id = r.reunion_id
+        WHERE r.historia_id = %s
+        ORDER BY m.fecha, r.reunion_id
+        """,
+        (historia_id,),
+    ).fetchall()
+    return [
+        RegistroEnReunion(
+            reunion_id=f[0],
+            fecha=f[1],
+            revision=f[2],
+            registro=RegistroDeHistoria.model_validate(f[3]),
+        )
+        for f in filas
+    ]
+
+
+def obtener_capturas(conexion: Conexion, historia_id: str) -> list[Captura]:
+    """Capturas clave de una historia, con su minuto y descripción tomados de ``eventos``."""
+    filas = conexion.execute(
+        """
+        SELECT r.reunion_id, m.fecha, captura.frame, e.t, e.datos ->> 'descripcion'
+        FROM registros_historia r
+        JOIN reuniones m ON m.id = r.reunion_id
+        CROSS JOIN LATERAL jsonb_array_elements_text(r.datos -> 'capturas_clave') AS captura(frame)
+        LEFT JOIN eventos e
+               ON e.reunion_id = r.reunion_id AND e.tipo = 'pantalla'
+              AND e.datos ->> 'frame' = captura.frame
+        WHERE r.historia_id = %s
+        ORDER BY m.fecha, r.reunion_id, e.t
+        """,
+        (historia_id,),
+    ).fetchall()
+    return [
+        Captura(reunion_id=f[0], fecha=f[1], frame=f[2], t=_tiempo(f[3]), descripcion=f[4])
+        for f in filas
+    ]
+
+
+def listar_reuniones(conexion: Conexion) -> list[ResumenReunion]:
+    filas = conexion.execute(
+        """
+        SELECT m.id, m.fecha, m.participantes, m.procesada_en,
+               coalesce(array_agg(r.historia_id ORDER BY r.historia_id)
+                        FILTER (WHERE r.historia_id IS NOT NULL), '{}'),
+               m.ruta_video IS NOT NULL
+        FROM reuniones m LEFT JOIN registros_historia r ON r.reunion_id = m.id
+        GROUP BY m.id
+        ORDER BY m.fecha DESC, m.id
+        """
+    ).fetchall()
+    return [
+        ResumenReunion(
+            id=f[0],
+            fecha=f[1],
+            participantes=f[2],
+            procesada_en=f[3],
+            historias=f[4],
+            tiene_video=f[5],
+        )
+        for f in filas
+    ]
+
+
+def ruta_video(conexion: Conexion, reunion_id: str) -> str | None:
+    fila = conexion.execute(
+        "SELECT ruta_video FROM reuniones WHERE id = %s", (reunion_id,)
+    ).fetchone()
+    return None if fila is None else fila[0]
+
+
+# --- Conversaciones de QA (las escribe la API, nunca el agente) ------------------------------
+
+
+class HerramientaUsada(BaseModel):
+    """Registro de una llamada a herramienta, guardado junto a la respuesta (RF-10)."""
+
+    nombre: str
+    argumentos: dict[str, Any]
+    resultados: int | None = None  # cuántos elementos devolvió
+    error: str | None = None
+
+
+class MensajeConversacion(BaseModel):
+    rol: Literal["usuario", "asistente"]
+    texto: str
+    herramientas: list[HerramientaUsada] = []
+    en: datetime
+
+
+class Conversacion(BaseModel):
+    id: uuid.UUID
+    creada_en: datetime
+    mensajes: list[MensajeConversacion]
+
+
+def crear_conversacion(conexion: Conexion) -> uuid.UUID:
+    identificador = uuid.uuid4()
+    with conexion.transaction():
+        conexion.execute(
+            "INSERT INTO conversaciones_qa (id, mensajes) VALUES (%s, '[]'::jsonb)",
+            (identificador,),
+        )
+    return identificador
+
+
+def obtener_conversacion(conexion: Conexion, identificador: uuid.UUID) -> Conversacion | None:
+    fila = conexion.execute(
+        "SELECT id, creada_en, mensajes FROM conversaciones_qa WHERE id = %s", (identificador,)
+    ).fetchone()
+    if fila is None:
+        return None
+    return Conversacion(id=fila[0], creada_en=fila[1], mensajes=fila[2])
+
+
+def agregar_mensajes(
+    conexion: Conexion, identificador: uuid.UUID, mensajes: list[MensajeConversacion]
+) -> None:
+    nuevos = [m.model_dump(mode="json") for m in mensajes]
+    with conexion.transaction():
+        cursor = conexion.execute(
+            "UPDATE conversaciones_qa SET mensajes = mensajes || %s WHERE id = %s",
+            (Jsonb(nuevos), identificador),
+        )
+        if cursor.rowcount != 1:
+            raise LookupError(f"No existe la conversación {identificador}")
