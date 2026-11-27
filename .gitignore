@@ -23,6 +23,8 @@ datos/*
 !datos/.gitkeep
 *.mp4
 *.webm
+# Excepción: un MP4 corto y sintético de fixtures sí se puede versionar (RF-01).
+!fixtures/**/*.mp4
 
 # Credenciales de OAuth de Google (fase 6)
 credentials*.json

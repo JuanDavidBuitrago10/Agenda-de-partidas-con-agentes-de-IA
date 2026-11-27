@@ -9,9 +9,11 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
+    "typer>=0.15",
 ]
 
-# El comando `qa` (Typer) se registra en la fase 1, cuando exista cli.py.
+[project.scripts]
+qa = "qa_historias.cli:app"
 
 [dependency-groups]
 dev = [

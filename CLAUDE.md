@@ -29,7 +29,11 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
   explicarlo y tener aprobación antes.
 - Los contratos del dominio heredan de `Contrato` (`extra="forbid"`): un campo fuera del contrato es un error.
 - La estructura de carpetas sigue la sección 8. Archivos nuevos fuera de ella se justifican antes.
-  Aprobado hasta ahora: `ingesta/modelos_meet.py` y `fixtures/.../participants.json`.
+  Aprobado hasta ahora: `ingesta/modelos_meet.py`, `fixtures/.../participants.json` y `logs.py`.
+- Los nombres de archivo de una reunión (`ARCHIVO_*`) viven en `ingesta/base.py`; el pipeline
+  nunca importa de `ingesta/simulada.py` ni de `ingesta/meet.py`.
+- El estado por reunión (`datos/reuniones/<id>/estado.json`, `EstadoReunion` en `pipeline.py`)
+  registra huellas de archivos y pasos terminados; cada paso nuevo lo actualiza.
 
 ## Configuración (RNF-02, RNF-03)
 
@@ -51,7 +55,9 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
   Excepción: los campos que reflejan una API externa (por ejemplo, `start_time` de Meet).
 - Comentar el *porqué* de las decisiones de arquitectura, no el *qué* evidente.
 - Tipos completos; mypy en modo estricto debe pasar.
-- Logs estructurados en JSON con el ID de reunión en cada línea (RNF-04), cuando haya logging.
+- Logs: `log = logging.getLogger(__name__)` y el procesamiento de una reunión dentro de
+  `with contexto_reunion(id):` (de `logs.py`), así cada línea JSON lleva el `reunion_id` (RNF-04).
+  Logs a stderr; la salida para la persona, a stdout.
 - Registrar los tokens de cada llamada a modelos por reunión (RNF-09).
 
 ## Pruebas
@@ -65,6 +71,7 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 
 ```bash
 uv sync
+uv run qa ingest --modo simulado --reunion sim-2611
 uv run pytest                          # unitarias
 uv run pytest -m integracion           # integración
 uv run ruff format . && uv run ruff check .

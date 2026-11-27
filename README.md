@@ -35,6 +35,23 @@ uv run pytest                # pruebas unitarias (las de integración no corren 
 docker compose up -d         # Postgres + pgvector
 ```
 
+## Uso
+
+```bash
+uv run qa ingest --modo simulado --reunion sim-2611
+# Reunión sim-2611: 5 archivo(s) escrito(s) en datos/reuniones/sim-2611: ...
+uv run qa ingest --modo simulado --reunion sim-2611
+# Reunión sim-2611: sin cambios, ya estaba ingerida en datos/reuniones/sim-2611.
+```
+
+Los logs salen en JSON por stderr (una línea por evento, con `reunion_id`); el
+resumen para la persona sale por stdout. Para ver solo el resumen:
+`uv run qa ingest ... 2>/dev/null`.
+
+Cada reunión ingerida tiene `datos/reuniones/<id>/estado.json` con la huella
+(SHA-256) de cada archivo y la fecha de cada paso terminado. Es lo que permite
+que una segunda ingesta no cambie nada (RF-03).
+
 ## Calidad
 
 ```bash
@@ -49,7 +66,7 @@ uv run pytest -m integracion # pruebas que llaman a modelos o servicios reales
 | Fase | Entregable | Estado |
 |---|---|---|
 | 0. Base | Repositorio, config, modelos de dominio, docker compose, fixtures | ✅ |
-| 1. Ingesta simulada | `FuenteDeReunion` simulada y `qa ingest` | pendiente |
+| 1. Ingesta simulada | `FuenteDeReunion` simulada y `qa ingest` | ✅ |
 | 2. Línea de tiempo | `linea_tiempo.py` | pendiente |
 | 3. Estructurador | Agente, prompt, validación y `qa estructurar` | pendiente |
 | 4. Persistencia | Migraciones, repositorios, embeddings y `qa guardar` | pendiente |
