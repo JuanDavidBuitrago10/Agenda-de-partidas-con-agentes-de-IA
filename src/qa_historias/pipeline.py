@@ -6,7 +6,8 @@ función que recibe lo que necesita y ejecuta sus efectos (escribir en disco,
 en la base). Los agentes, cuando lleguen, se llaman desde aquí y solo
 devuelven datos.
 
-Pasos implementados: ingesta (fase 1) y preprocesamiento (fase 2).
+Pasos implementados: ingesta (fase 1), preprocesamiento (fase 2) y
+estructurador (fase 3).
 
 Estado por reunión (RF-03)
 --------------------------
@@ -27,7 +28,10 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field, TypeAdapter
 
-from qa_historias.dominio.modelos import EventoPantalla
+from qa_historias.agentes import estructurador as agente_estructurador
+from qa_historias.agentes.cliente import ClienteLLM, ConsumoLLM
+from qa_historias.dominio.modelos import EventoPantalla, LineaDeTiempo
+from qa_historias.dominio.validacion import ResultadoValidacion, validar_salida
 from qa_historias.ingesta.base import (
     ARCHIVO_FRAMES,
     ARCHIVO_GRABACIONES,
@@ -317,3 +321,67 @@ def preprocesar(
             extra={"eventos": resultado.eventos, "sin_cambios": sin_cambios},
         )
         return resultado
+
+
+# --- Paso 3: estructurador (RF-07, RF-08) -----------------------------------------------
+
+
+class ResultadoEstructuracion(BaseModel):
+    """Salida del agente ya validada, más lo que costó obtenerla."""
+
+    reunion_id: str
+    validacion: ResultadoValidacion
+    intentos: int
+    consumo: list[ConsumoLLM]
+
+
+def leer_linea_de_tiempo(dir_datos: Path, reunion_id: str) -> LineaDeTiempo:
+    corto = id_corto(reunion_id)
+    ruta = carpeta_reunion(dir_datos, corto) / ARCHIVO_LINEA_TIEMPO
+    if not ruta.is_file():
+        raise ReunionNoEncontrada(
+            f"La reunión {corto!r} no tiene línea de tiempo. Corre primero qa preprocesar."
+        )
+    return LineaDeTiempo.model_validate_json(ruta.read_text(encoding="utf-8"))
+
+
+def estructurar(
+    reunion_id: str,
+    dir_datos: Path,
+    cliente: ClienteLLM,
+    modelo: str,
+    temperatura: float,
+    max_tokens: int,
+) -> ResultadoEstructuracion:
+    """Llama al agente estructurador y valida su salida. **No guarda nada.**
+
+    Guardar es el paso 4 (``qa guardar``). Separarlos permite revisar lo que
+    propone el agente antes de que toque la base.
+    """
+    corto = id_corto(reunion_id)
+    with contexto_reunion(corto):
+        linea = leer_linea_de_tiempo(dir_datos, corto)
+        # El agente decide (devuelve JSON) ...
+        cruda = agente_estructurador.estructurar(linea, cliente, modelo, temperatura, max_tokens)
+        # ... y el código verifica (RF-08).
+        validacion = validar_salida(cruda.json_texto, linea)
+
+        for rechazo in validacion.rechazados:
+            log.warning("registro rechazado", extra={"rechazo": rechazo.model_dump()})
+        log.info(
+            "estructuración terminada",
+            extra={
+                "historias": [v.registro.historia_id for v in validacion.validos],
+                "en_revision": validacion.en_revision,
+                "rechazados": len(validacion.rechazados),
+                "intentos": cruda.intentos,
+                "tokens_entrada": sum(c.tokens_entrada for c in cruda.consumo),
+                "tokens_salida": sum(c.tokens_salida for c in cruda.consumo),
+            },
+        )
+        return ResultadoEstructuracion(
+            reunion_id=corto,
+            validacion=validacion,
+            intentos=cruda.intentos,
+            consumo=cruda.consumo,
+        )

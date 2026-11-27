@@ -15,7 +15,10 @@ import typer
 from pydantic import ValidationError
 
 from qa_historias import pipeline
-from qa_historias.config import Configuracion
+from qa_historias.agentes.cliente import ClienteLLM, ClienteOpenRouter, ErrorDelModelo
+from qa_historias.agentes.estructurador import RespuestaNoJson
+from qa_historias.config import Configuracion, ConfiguracionIncompleta
+from qa_historias.dominio.validacion import SalidaInvalida
 from qa_historias.ingesta import ModoNoDisponible, crear_fuente
 from qa_historias.ingesta.base import IdDeReunionInvalido, ReunionNoEncontrada
 from qa_historias.logs import configurar_logs
@@ -112,3 +115,59 @@ def preprocesar(
         f"({resultado.eventos_voz} de voz, {resultado.eventos_pantalla} de pantalla) "
         f"en {resultado.ruta}"
     )
+
+
+def crear_cliente(config: Configuracion) -> ClienteLLM:
+    """Único punto donde se construye el cliente real. Las pruebas lo reemplazan."""
+    return ClienteOpenRouter(config.requerir("openrouter_api_key"), config.openrouter_url)
+
+
+@app.command("estructurar")
+def estructurar(
+    reunion: Annotated[str, typer.Option("--reunion", help="ID de la reunión preprocesada.")],
+) -> None:
+    """Llama al agente estructurador y valida; imprime el resultado en JSON sin guardar."""
+    config = Configuracion()
+    try:
+        modelo = config.requerir("modelo_estructurador")
+        cliente = crear_cliente(config)
+        resultado = pipeline.estructurar(
+            reunion,
+            config.dir_datos,
+            cliente,
+            modelo,
+            config.temperatura_estructurador,
+            config.max_tokens_estructurador,
+        )
+    except ConfiguracionIncompleta as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=2) from error
+    except (
+        ReunionNoEncontrada,
+        IdDeReunionInvalido,
+        RespuestaNoJson,
+        SalidaInvalida,
+        ErrorDelModelo,
+    ) as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=1) from error
+
+    typer.echo(resultado.model_dump_json(indent=2))
+
+    # Resumen legible por stderr, para no ensuciar el JSON de stdout.
+    validacion = resultado.validacion
+    for valido in validacion.validos:
+        r = valido.registro
+        tramos = ", ".join(f"{s.inicio}-{s.fin}" for s in r.segmentos)
+        marca = "  [revisión]" if valido.revision else ""
+        typer.echo(f"{r.historia_id}: {r.titulo} ({tramos}){marca}", err=True)
+    for tramo in validacion.sin_asignar:
+        typer.echo(f"Sin asignar {tramo.inicio}-{tramo.fin}: {tramo.motivo}", err=True)
+    for rechazo in validacion.rechazados:
+        typer.echo(
+            f"RECHAZADO {rechazo.seccion}[{rechazo.indice}] {rechazo.historia_id or ''}: "
+            + "; ".join(rechazo.motivos),
+            err=True,
+        )
+    tokens = sum(c.tokens_entrada + c.tokens_salida for c in resultado.consumo)
+    typer.echo(f"Intentos: {resultado.intentos}. Tokens: {tokens}.", err=True)
