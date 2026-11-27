@@ -11,6 +11,11 @@ Proyecto de aprendizaje de agentes de IA. La especificación es
 - Los agentes solo devuelven datos (modelos Pydantic). Ninguno escribe en disco ni en la base.
 - Las herramientas del agente de QA (`agentes/herramientas_qa.py`) son de solo lectura.
 - El orden del pipeline está fijo en `pipeline.py`. **No crear un agente orquestador.**
+- Los agentes dependen de `agentes/cliente.py: ClienteLLM`, nunca del SDK directo. En pruebas
+  unitarias se usa `tests/unit/clientes_falsos.py: ClienteGuionado`.
+- Los prompts viven en `agentes/prompts/*.md`. **Nunca** usar en un prompt ejemplos tomados de
+  `fixtures/` o del apéndice A: el criterio de la fase 3 se mide con esa reunión. Hay una prueba
+  que lo verifica.
 - Toda salida de un modelo se valida con Pydantic y con `dominio/validacion.py` antes de usarse.
   Un registro inválido se rechaza y se reporta; nunca se corrige en silencio.
 
@@ -83,6 +88,7 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 uv sync
 uv run qa ingest --modo simulado --reunion sim-2611
 uv run qa preprocesar --reunion sim-2611
+uv run qa estructurar --reunion sim-2611   # llama al modelo, no guarda
 uv run pytest                          # unitarias
 uv run pytest -m integracion           # integración
 uv run ruff format . && uv run ruff check .

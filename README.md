@@ -46,6 +46,18 @@ uv run qa preprocesar --reunion sim-2611
 # Línea de tiempo de sim-2611 guardada: 40 eventos (30 de voz, 10 de pantalla) en ...
 ```
 
+```bash
+uv run qa estructurar --reunion sim-2611 > resultado.json
+# stdout: el resultado validado en JSON (no se guarda nada)
+# stderr: resumen legible, por ejemplo:
+# HU-18: Recuperar contraseña (00:00:42-00:04:30, 00:09:05-00:10:20)
+# Sin asignar 00:15:20-00:17:30: ...
+```
+
+`qa estructurar` necesita `QA_OPENROUTER_API_KEY` y `QA_MODELO_ESTRUCTURADOR` en `.env`.
+Con `anthropic/claude-sonnet-5.5`, sim-2611 cuesta unos 11 500 tokens (≈ USD 0,06) por
+ejecución; cada llamada deja una línea de log con tokens y costo.
+
 **Una llamada con varias grabaciones** produce una reunión por grabación: la
 primera conserva el ID de la llamada y las demás se llaman `<id>-rec-2`,
 `<id>-rec-3`, … Todos los minutos se miden desde el inicio de cada grabación,
@@ -65,7 +77,7 @@ que una segunda ingesta no cambie nada (RF-03).
 uv run ruff format .         # formato
 uv run ruff check .          # lint
 uv run mypy                  # tipos en modo estricto
-uv run pytest -m integracion # pruebas que llaman a modelos o servicios reales
+uv run pytest -m integracion -s  # llaman al modelo real (gastan tokens)
 ```
 
 ## Estado por fases
@@ -75,7 +87,7 @@ uv run pytest -m integracion # pruebas que llaman a modelos o servicios reales
 | 0. Base | Repositorio, config, modelos de dominio, docker compose, fixtures | ✅ |
 | 1. Ingesta simulada | `FuenteDeReunion` simulada y `qa ingest` | ✅ |
 | 2. Línea de tiempo | `linea_tiempo.py` | ✅ |
-| 3. Estructurador | Agente, prompt, validación y `qa estructurar` | pendiente |
+| 3. Estructurador | Agente, prompt, validación y `qa estructurar` | ✅ |
 | 4. Persistencia | Migraciones, repositorios, embeddings y `qa guardar` | pendiente |
 | 5. QA | Agente de QA, API y web | pendiente |
 | 6. Google real | OAuth, Meet REST API, Drive, ffmpeg y visión | pendiente |
