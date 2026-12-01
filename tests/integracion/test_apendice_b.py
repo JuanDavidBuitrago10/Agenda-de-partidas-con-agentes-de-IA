@@ -11,6 +11,7 @@ minutos), no se juzga el estilo.
 
 import json
 import re
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -18,17 +19,17 @@ from zoneinfo import ZoneInfo
 import psycopg
 import pytest
 from tests.conftest import LLAVE_CONFIGURADA
-from tests.unit.clientes_falsos import ClienteGuionado
+from tests.unit.clientes_falsos import ModeloGuionado
 from tests.unit.salida_referencia import salida_referencia
 
 from qa_historias import pipeline
 from qa_historias.agentes import qa
-from qa_historias.agentes.cliente import ClienteOpenRouter
-from qa_historias.agentes.herramientas_qa import HerramientasQA
+from qa_historias.agentes.cliente import crear_modelo_chat
+from qa_historias.agentes.herramientas_qa import crear_herramientas
 from qa_historias.config import Configuracion
 from qa_historias.ingesta.simulada import FuenteSimulada
 from qa_historias.persistencia.db import aplicar_migraciones, conectar
-from qa_historias.persistencia.embeddings import EmbeddingsLocales
+from qa_historias.persistencia.embeddings import EmbeddingsRemotos
 
 pytestmark = [pytest.mark.integracion, pytest.mark.db]
 
@@ -37,8 +38,10 @@ NO_SE_HABLO = "no se habló de eso en las reuniones registradas"
 
 @pytest.fixture(scope="module")
 def entorno(url_pruebas: str, tmp_path_factory: pytest.TempPathFactory) -> Any:
-    """Base con sim-2611 + embeddings reales + cliente real, una vez para las 6 preguntas."""
-    config = Configuracion()
+    """Base con sim-2611 + embeddings reales + modelo real, una vez para las 6 preguntas."""
+    if not LLAVE_CONFIGURADA:
+        pytest.skip("QA_OPENROUTER_API_KEY no está en .env")
+    config = Configuracion(openrouter_api_key=LLAVE_CONFIGURADA)  # type: ignore[arg-type]
     with psycopg.connect(url_pruebas, autocommit=True) as limpieza:
         limpieza.execute("DROP SCHEMA public CASCADE")
         limpieza.execute("CREATE SCHEMA public")
@@ -47,34 +50,30 @@ def entorno(url_pruebas: str, tmp_path_factory: pytest.TempPathFactory) -> Any:
 
     fixtures = Path(__file__).resolve().parents[2] / "fixtures" / "reuniones"
     datos = tmp_path_factory.mktemp("datos")
-    embeddings = EmbeddingsLocales(config.requerir("modelo_embeddings"))
+    embeddings = EmbeddingsRemotos.desde_configuracion(config)
     pipeline.ingerir(FuenteSimulada(fixtures), "sim-2611", datos)
     pipeline.preprocesar("sim-2611", datos, ZoneInfo("UTC"))
     respuesta = json.dumps(salida_referencia(), ensure_ascii=False)
-    pipeline.estructurar("sim-2611", datos, ClienteGuionado(respuesta), "m", 0.0, 1000)
+    pipeline.estructurar("sim-2611", datos, ModeloGuionado(respuesta), 2)
     pipeline.guardar("sim-2611", datos, conexion, embeddings)
 
-    if not LLAVE_CONFIGURADA:
-        pytest.skip("QA_OPENROUTER_API_KEY no está en .env")
-    cliente = ClienteOpenRouter(LLAVE_CONFIGURADA, config.openrouter_url)
-    yield conexion, embeddings, cliente, config
+    def fabrica() -> Any:
+        return nullcontext(conexion)
+
+    agente = qa.construir_agente(
+        crear_modelo_chat(config, "qa"),
+        crear_herramientas(fabrica, embeddings),
+        fabrica,
+        embeddings.modelo,
+        config.max_rondas_qa,
+        config.max_reintentos_llm,
+    )
+    yield agente
     conexion.close()
 
 
 def preguntar(entorno: Any, pregunta: str) -> qa.EventoFin:
-    conexion, embeddings, cliente, config = entorno
-    eventos = list(
-        qa.responder(
-            pregunta,
-            [],
-            cliente,
-            HerramientasQA(conexion, embeddings),
-            config.requerir("modelo_qa"),
-            config.temperatura_qa,
-            config.max_tokens_qa,
-            config.max_rondas_qa,
-        )
-    )
+    eventos = list(qa.responder(pregunta, [], entorno))
     fin = eventos[-1]
     assert isinstance(fin, qa.EventoFin)
     print(f"\n### {pregunta}\n{fin.texto}")

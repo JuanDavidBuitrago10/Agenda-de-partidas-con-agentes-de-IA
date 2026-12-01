@@ -8,7 +8,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from tests.conftest import RAIZ
-from tests.unit.clientes_falsos import ClienteGuionado, pedir
+from tests.unit.clientes_falsos import ModeloGuionado, pedir
 from tests.unit.embeddings_falsos import EmbeddingsFalsos
 
 from qa_historias.api import Servicios, crear_app
@@ -19,7 +19,7 @@ pytestmark = pytest.mark.db
 
 
 def crear_cliente_http(
-    url_pruebas: str, dir_datos: Path, modelo: ClienteGuionado | None = None
+    url_pruebas: str, dir_datos: Path, modelo: ModeloGuionado | None = None
 ) -> TestClient:
     config = Configuracion(
         dir_datos=dir_datos,
@@ -29,7 +29,7 @@ def crear_cliente_http(
     servicios = Servicios(
         config,
         fabrica_conexion=lambda: conectar(url_pruebas),
-        fabrica_cliente=lambda: modelo or ClienteGuionado(),
+        fabrica_modelo=lambda: modelo or ModeloGuionado(),
         fabrica_embeddings=EmbeddingsFalsos,
     )
     return TestClient(crear_app(servicios))
@@ -116,8 +116,8 @@ def test_video_no_sale_de_la_carpeta_de_datos(
 def test_chat_en_streaming_y_conversacion_guardada(
     url_pruebas: str, base_con_sim_2611: Path
 ) -> None:
-    modelo = ClienteGuionado(
-        [pedir("obtener_historia", '{"historia_id": "HU-21"}')],
+    modelo = ModeloGuionado(
+        [pedir("obtener_historia", {"historia_id": "HU-21"})],
         "Hasta 50.000 filas (reunión sim-2611, min 13:05).",
     )
     http = crear_cliente_http(url_pruebas, base_con_sim_2611, modelo)
@@ -144,7 +144,7 @@ def test_chat_en_streaming_y_conversacion_guardada(
 
 
 def test_chat_continua_una_conversacion(url_pruebas: str, base_con_sim_2611: Path) -> None:
-    modelo = ClienteGuionado("Primera.", "Segunda.")
+    modelo = ModeloGuionado("Primera.", "Segunda.")
     http = crear_cliente_http(url_pruebas, base_con_sim_2611, modelo)
     primera = eventos_sse(http.post("/chat", json={"mensaje": "uno"}).text)
     conversacion_id = primera[0][1]["id"]
@@ -152,7 +152,7 @@ def test_chat_continua_una_conversacion(url_pruebas: str, base_con_sim_2611: Pat
     http.post("/chat", json={"mensaje": "dos", "conversacion_id": conversacion_id})
 
     # El segundo turno le llegó al modelo con el historial.
-    contenidos = [m.contenido for m in modelo.llamadas[1][1:]]
+    contenidos = [m.content for m in modelo.llamadas[1][1:]]
     assert contenidos == ["uno", "Primera.", "dos"]
     guardada = http.get(f"/conversaciones/{conversacion_id}").json()
     assert [m["texto"] for m in guardada["mensajes"]] == ["uno", "Primera.", "dos", "Segunda."]
@@ -171,15 +171,14 @@ def test_chat_valida_la_entrada(http: TestClient) -> None:
 
 
 def test_chat_error_del_modelo_viaja_como_evento(url_pruebas: str, base_con_sim_2611: Path) -> None:
-    from qa_historias.agentes.cliente import ErrorDelModelo
+    import httpx
+    import openai
 
-    class ModeloCaido(ClienteGuionado):
-        def conversar(self, *args: Any, **kwargs: Any) -> Any:
-            raise ErrorDelModelo("El modelo no respondió")
-
-    http = crear_cliente_http(url_pruebas, base_con_sim_2611, ModeloCaido())
+    caido = openai.APIConnectionError(request=httpx.Request("POST", "http://x"))
+    http = crear_cliente_http(url_pruebas, base_con_sim_2611, ModeloGuionado(caido))
     eventos = eventos_sse(http.post("/chat", json={"mensaje": "hola"}).text)
-    assert eventos[-1] == ("error", {"mensaje": "El modelo no respondió"})
+    assert eventos[-1][0] == "error"
+    assert eventos[-1][1]["mensaje"].startswith("Falló la llamada al modelo del agente de QA")
     guardada = http.get(f"/conversaciones/{eventos[0][1]['id']}").json()
     assert guardada["mensajes"][1]["texto"].startswith("[Error]")
 
