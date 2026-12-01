@@ -533,6 +533,43 @@ class Conversacion(BaseModel):
     mensajes: list[MensajeConversacion]
 
 
+class ResumenConversacion(BaseModel):
+    """Una conversación en la lista para retomarla. ``titulo`` es su primera pregunta."""
+
+    id: uuid.UUID
+    creada_en: datetime
+    actualizada_en: datetime
+    titulo: str
+    mensajes: int
+
+
+def listar_conversaciones(conexion: Conexion, limite: int = 50) -> list[ResumenConversacion]:
+    """Las conversaciones con mensajes, de la más reciente a la más antigua.
+
+    Las vacías (creadas pero sin respuesta guardada) no se listan: no hay nada
+    que retomar.
+    """
+    filas = conexion.execute(
+        """
+        SELECT id, creada_en,
+               coalesce((mensajes -> -1 ->> 'en')::timestamptz, creada_en) AS actualizada_en,
+               mensajes -> 0 ->> 'texto',
+               jsonb_array_length(mensajes)
+        FROM conversaciones_qa
+        WHERE jsonb_array_length(mensajes) > 0
+        ORDER BY actualizada_en DESC, id
+        LIMIT %s
+        """,
+        (limite,),
+    ).fetchall()
+    return [
+        ResumenConversacion(
+            id=f[0], creada_en=f[1], actualizada_en=f[2], titulo=f[3] or "", mensajes=f[4]
+        )
+        for f in filas
+    ]
+
+
 def crear_conversacion(conexion: Conexion) -> uuid.UUID:
     identificador = uuid.uuid4()
     with conexion.transaction():

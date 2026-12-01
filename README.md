@@ -100,7 +100,8 @@ uv run qa ask "¿Cuál es el límite de filas del CSV?"
 La web lista las historias, muestra el historial de cada una por reunión (con los
 casos de prueba enlazados al minuto del video, si la reunión tiene video) y tiene
 un chat con el agente de QA. Las conversaciones se guardan en la base; al recargar
-la página se recupera la última.
+la página se recupera la última, y el panel **Conversaciones** junto al chat lista las
+anteriores para retomarlas (sus mensajes son el contexto que recibe el agente).
 
 API (documentación interactiva en `/docs`):
 
@@ -110,6 +111,7 @@ API (documentación interactiva en `/docs`):
 | GET | `/historias/{id}` | Registros por reunión y capturas clave |
 | GET | `/reuniones` | Reuniones procesadas |
 | POST | `/chat` | Respuesta del agente en streaming (SSE): `conversacion`, `texto`, `herramienta`, `fin`, `error` |
+| GET | `/conversaciones` | Conversaciones guardadas, la más reciente primero (`?limite=`, por defecto 50) |
 | GET | `/conversaciones/{id}` | Conversación guardada, con las herramientas usadas en cada respuesta |
 
 El agente de QA solo tiene herramientas de lectura (`listar_historias`,
@@ -132,7 +134,7 @@ un grafo LangGraph, y los 7 componentes de un sistema agéntico como middlewares
 | Plan | `Planificacion` | El modelo propone qué consultar (salida estructurada Pydantic) |
 | Reason | `Razonamiento` | Arma el prompt de cada ronda; en la ronda `QA_MAX_RONDAS_QA` quita las herramientas |
 | Act | `Accion` | Ejecuta las herramientas y registra cada llamada |
-| Memory | `Memoria` | De turnos anteriores solo recuerda preguntas y respuestas |
+| Memory | `Memoria` | Corto plazo: los mensajes de la conversación abierta (de turnos anteriores, solo preguntas y respuestas) |
 
 ### Depurar con LangGraph Studio y LangSmith
 
@@ -153,7 +155,7 @@ uv run ruff format .         # formato
 uv run ruff check .          # lint
 uv run mypy                  # tipos en modo estricto
 uv run pytest -m integracion -s  # llaman a modelos reales (el LLM gasta tokens)
-uv run pytest -m db             # solo las de Postgres (base aparte <base>_pruebas)
+uv run pytest -m "db and not integracion"   # solo Postgres (esquema `pruebas`), sin gastar tokens
 uv run pytest -m integracion -k apendice -s   # las 6 preguntas del apéndice B (modelo real)
 ```
 

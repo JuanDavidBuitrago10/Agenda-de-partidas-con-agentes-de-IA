@@ -25,6 +25,9 @@ def crear_cliente_http(
         dir_datos=dir_datos,
         dir_web=RAIZ / "web",
         modelo_qa="modelo-de-prueba",  # type: ignore[call-arg]
+        # Sin reintentos: el modelo guionado no repite respuestas (los reintentos
+        # tienen su propia prueba unitaria).
+        max_reintentos_llm=0,  # type: ignore[call-arg]
     )
     servicios = Servicios(
         config,
@@ -158,6 +161,30 @@ def test_chat_continua_una_conversacion(url_pruebas: str, base_con_sim_2611: Pat
     assert [m["texto"] for m in guardada["mensajes"]] == ["uno", "Primera.", "dos", "Segunda."]
 
 
+def test_lista_de_conversaciones_para_retomarlas(
+    url_pruebas: str, conexion: psycopg.Connection[tuple[Any, ...]], base_con_sim_2611: Path
+) -> None:
+    from qa_historias.persistencia import repositorios
+
+    vacia = repositorios.crear_conversacion(conexion)  # sin mensajes: no se lista
+    http = crear_cliente_http(
+        url_pruebas, base_con_sim_2611, ModeloGuionado("Uno.", "Dos.", "Tres.")
+    )
+    primera = eventos_sse(http.post("/chat", json={"mensaje": "¿Primera pregunta?"}).text)
+    segunda = eventos_sse(http.post("/chat", json={"mensaje": "¿Segunda pregunta?"}).text)
+    # Retomar la primera la vuelve la más reciente.
+    http.post("/chat", json={"mensaje": "¿Y algo más?", "conversacion_id": primera[0][1]["id"]})
+
+    lista = http.get("/conversaciones").json()
+    assert [c["id"] for c in lista] == [primera[0][1]["id"], segunda[0][1]["id"]]
+    assert str(vacia) not in {c["id"] for c in lista}
+    assert lista[0]["titulo"] == "¿Primera pregunta?"  # el título es la primera pregunta
+    assert (lista[0]["mensajes"], lista[1]["mensajes"]) == (4, 2)
+    assert lista[0]["actualizada_en"] >= lista[1]["actualizada_en"]
+    assert http.get("/conversaciones", params={"limite": 1}).json()[0]["id"] == lista[0]["id"]
+    assert http.get("/conversaciones", params={"limite": 0}).status_code == 422
+
+
 def test_chat_con_conversacion_inexistente(http: TestClient) -> None:
     respuesta = http.post(
         "/chat",
@@ -197,6 +224,7 @@ def test_documentacion_openapi(http: TestClient) -> None:
         "/historias",
         "/historias/{historia_id}",
         "/reuniones",
+        "/conversaciones",
         "/chat",
         "/conversaciones/{conversacion_id}",
     ]:

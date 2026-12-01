@@ -1,7 +1,7 @@
 """API HTTP con FastAPI (RF-11) que además sirve la web de QA (RF-12).
 
 Endpoints: ``GET /historias``, ``GET /historias/{id}``, ``GET /reuniones``,
-``POST /chat`` (streaming) y ``GET /conversaciones/{id}``. La documentación
+``POST /chat`` (streaming), ``GET /conversaciones`` y ``GET /conversaciones/{id}``. La documentación
 OpenAPI la genera FastAPI en ``/docs``.
 
 Decisiones:
@@ -25,7 +25,7 @@ from contextlib import asynccontextmanager, contextmanager, nullcontext
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from langchain_core.language_models import BaseChatModel
@@ -48,6 +48,7 @@ from qa_historias.persistencia.repositorios import (
     Conversacion,
     MensajeConversacion,
     RegistroEnReunion,
+    ResumenConversacion,
     ResumenHistoria,
     ResumenReunion,
 )
@@ -187,6 +188,13 @@ def crear_app(servicios: Servicios | None = None) -> FastAPI:
         if not ruta.is_relative_to(base) or not ruta.is_file():
             raise HTTPException(404, f"No se encontró el video de {reunion_id}")
         return FileResponse(ruta, media_type="video/mp4")
+
+    @app.get("/conversaciones", response_model=list[ResumenConversacion], tags=["chat"])
+    def listar_conversaciones(
+        conexion: ConexionDep, limite: Annotated[int, Query(ge=1, le=200)] = 50
+    ) -> list[ResumenConversacion]:
+        """Conversaciones guardadas, de la más reciente a la más antigua, para retomarlas."""
+        return repositorios.listar_conversaciones(conexion, limite)
 
     @app.get("/conversaciones/{conversacion_id}", response_model=Conversacion, tags=["chat"])
     def obtener_conversacion(conversacion_id: uuid.UUID, conexion: ConexionDep) -> Conversacion:

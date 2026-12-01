@@ -211,6 +211,22 @@ def test_error_del_proveedor_se_reporta_como_error_del_modelo() -> None:
         correr(ModeloGuionado(caido))
 
 
+def test_reintentos_agotados_tambien_son_error_del_modelo() -> None:
+    import httpx
+    import openai
+
+    def caido() -> Exception:
+        return openai.APIConnectionError(request=httpx.Request("POST", "http://x"))
+
+    modelo = ModeloGuionado(caido(), caido())
+    agente = qa.construir_agente(
+        modelo, herramientas_falsas([]), sin_base, "emb-1", 6, 1, lector_marcas=marcas
+    )
+    with pytest.raises(ErrorDelModelo):
+        list(qa.responder("hola", [], agente))
+    assert len(modelo.llamadas) == 2  # el intento + un reintento
+
+
 # --- Componentes -----------------------------------------------------------------------------
 
 

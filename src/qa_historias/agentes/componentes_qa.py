@@ -157,13 +157,18 @@ def resumir_marcas(marcas: MarcasDelEntorno) -> str:
 
 
 class Memoria(AgentMiddleware[EstadoQA, Any]):
-    """**Memory.** Decide qué recuerda el modelo.
+    """**Memory** de corto plazo: los mensajes de la conversación (el hilo).
 
-    Corto plazo: todo el turno actual (pregunta, llamadas y resultados). Largo
-    plazo: de los turnos anteriores solo las preguntas y las respuestas finales.
-    Los resultados de herramientas de turnos pasados no se reenvían: el agente
-    puede volver a consultar, y así el contexto no crece sin control. Quien
-    persiste la conversación es la API, nunca el agente.
+    La conversación guardada en ``conversaciones_qa.mensajes`` es el contexto: la
+    API la carga y se la pasa al agente en cada pregunta (la web permite retomar
+    una conversación anterior). Del turno actual el modelo ve todo (pregunta,
+    llamadas y resultados); de los turnos anteriores, solo preguntas y respuestas
+    finales: los resultados de herramientas pasados no se reenvían, el agente
+    puede volver a consultar y el contexto no crece sin control.
+
+    Largo plazo (lo que cruza conversaciones) no hay como memoria del agente: lo
+    durable son las historias en la base, que el agente consulta con herramientas.
+    Quien persiste la conversación es la API, nunca el agente.
     """
 
     state_schema = EstadoQA

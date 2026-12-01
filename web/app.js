@@ -3,7 +3,10 @@
 // Estructura:
 //   1. utilidades (fetch, escapar HTML, minutos)
 //   2. vistas: lista de historias y detalle de una historia (rutas con #)
-//   3. chat: envía a POST /chat y lee la respuesta en streaming (SSE)
+//   3. chat: envía a POST /chat y lee la respuesta en streaming (SSE); la lista
+//      lateral (GET /conversaciones) permite retomar una conversación anterior.
+//      Los mensajes de la conversación abierta son el contexto (memoria de corto
+//      plazo) que la API le pasa al agente en cada pregunta.
 //
 // La web es solo presentación: todo dato viene de la API.
 
@@ -164,6 +167,56 @@ function chatVacio() {
   contenedor.innerHTML = `<p class="vacio">Pregunta, por ejemplo, qué casos de prueba tiene una historia o qué quedó pendiente.</p>`;
 }
 
+// --- Conversaciones anteriores ------------------------------------------------
+
+const listaConversaciones = document.getElementById("lista-conversaciones");
+const panelConversaciones = document.getElementById("conversaciones");
+const alternarConversaciones = document.getElementById("alternar-conversaciones");
+
+function fecha(iso) {
+  return new Date(iso).toLocaleString("es", { dateStyle: "medium", timeStyle: "short" });
+}
+
+function marcarActual() {
+  const actual = localStorage.getItem(CLAVE_CONVERSACION);
+  for (const boton of listaConversaciones.querySelectorAll("button")) {
+    boton.setAttribute("aria-current", String(boton.dataset.id === actual));
+  }
+}
+
+async function cargarListaConversaciones() {
+  try {
+    const conversaciones = await api("/conversaciones");
+    if (!conversaciones.length) {
+      listaConversaciones.innerHTML = `<li class="vacio">Aún no hay conversaciones guardadas.</li>`;
+      return;
+    }
+    listaConversaciones.innerHTML = conversaciones.map((c) => `
+      <li><button type="button" data-id="${escapar(c.id)}" title="${escapar(c.titulo)}">
+        <span class="titulo">${escapar(c.titulo)}</span>
+        <span class="detalle">${fecha(c.actualizada_en)} · ${c.mensajes} mensaje${c.mensajes === 1 ? "" : "s"}</span>
+      </button></li>`).join("");
+    marcarActual();
+  } catch (error) {
+    listaConversaciones.innerHTML = `<li class="vacio">No se pudo cargar la lista: ${escapar(error.message)}</li>`;
+  }
+}
+
+listaConversaciones.addEventListener("click", (evento) => {
+  const elegido = evento.target.closest("button[data-id]");
+  // Mientras llega una respuesta no se cambia de conversación: se mezclarían.
+  if (!elegido || boton.disabled) return;
+  localStorage.setItem(CLAVE_CONVERSACION, elegido.dataset.id);
+  marcarActual();
+  cargarConversacion();
+  campo.focus();
+});
+
+alternarConversaciones.addEventListener("click", () => {
+  panelConversaciones.hidden = !panelConversaciones.hidden;
+  alternarConversaciones.setAttribute("aria-expanded", String(!panelConversaciones.hidden));
+});
+
 async function cargarConversacion() {
   const id = localStorage.getItem(CLAVE_CONVERSACION);
   if (!id) return chatVacio();
@@ -227,6 +280,7 @@ async function enviar(pregunta) {
   } finally {
     boton.disabled = false;
     campo.focus();
+    cargarListaConversaciones(); // la conversación nueva o actualizada sube al inicio
   }
 }
 
@@ -246,7 +300,9 @@ campo.addEventListener("keydown", (evento) => {
 });
 
 document.getElementById("nueva-conversacion").addEventListener("click", () => {
+  if (boton.disabled) return;
   localStorage.removeItem(CLAVE_CONVERSACION);
+  marcarActual();
   chatVacio();
 });
 
@@ -260,7 +316,7 @@ async function iniciar() {
       `${lista.length} reunión${lista.length === 1 ? "" : "es"} procesada${lista.length === 1 ? "" : "s"}`;
   } catch { /* la vista mostrará el error */ }
   window.addEventListener("hashchange", enrutar);
-  await Promise.all([enrutar(), cargarConversacion()]);
+  await Promise.all([enrutar(), cargarConversacion(), cargarListaConversaciones()]);
 }
 
 iniciar();
