@@ -2,27 +2,48 @@
 
 Decisiones:
 
-- **Modelo local por defecto** (sección 7): no depende de otra llave de API. El
+- **Embeddings remotos vía OpenRouter**: misma llave y URL que los modelos de
+  chat, sin descargar modelos ni instalar PyTorch. Se usa ``OpenAIEmbeddings``
+  de LangChain, porque OpenRouter expone la API de embeddings de OpenAI. El
   nombre del modelo sale de ``QA_MODELO_EMBEDDINGS`` (RNF-03).
 - **Interfaz propia**: el pipeline y la búsqueda dependen de
-  ``GeneradorEmbeddings``. Las pruebas usan uno falso y determinista, y cambiar
-  de proveedor (por ejemplo a una API) solo agrega una implementación.
-- **Carga diferida**: importar ``sentence_transformers`` trae PyTorch y tarda
-  varios segundos. Solo se hace al generar el primer vector, así los comandos
-  que no lo necesitan siguen siendo rápidos.
-- **Dimensión fija**: la columna es ``vector(384)``. Si el modelo configurado
-  produce otra dimensión, se falla con un mensaje claro en lugar de un error
+  ``GeneradorEmbeddings``. Las pruebas usan uno falso y determinista.
+- **Dimensión configurable pero verificada**: la columna es ``vector(N)`` (ver la
+  migración vigente) y ``QA_DIMS_EMBEDDINGS`` debe coincidir. Si el modelo
+  devuelve otra dimensión se falla con un mensaje claro, no con un error
   críptico de Postgres.
+- **Nada se trunca en silencio**: un texto que supera ``QA_MAX_TOKENS_EMBEDDINGS``
+  se rechaza. El conteo es una estimación (no hay tokenizador del modelo remoto),
+  conservadora a propósito.
 """
 
+import math
 from abc import ABC, abstractmethod
 from typing import Any
 
-DIMENSION = 384  # debe coincidir con vector(384) en la migración
+from langchain_openai import OpenAIEmbeddings
+from pydantic import SecretStr
+
+from qa_historias.config import Configuracion
+
+# Estimación conservadora: en español un token ronda los 4 caracteres; con 3 se
+# sobreestima, así un texto aceptado nunca supera el límite real.
+CARACTERES_POR_TOKEN = 3
+# Textos por petición: los fragmentos son cortos, y lotes moderados evitan
+# rechazos por tamaño de cuerpo en el proveedor.
+TAMANO_LOTE = 64
 
 
 class DimensionIncorrecta(ValueError):
     """El modelo de embeddings no produce vectores de la dimensión del esquema."""
+
+
+class TextoDemasiadoLargo(ValueError):
+    """Un texto supera el tope de tokens configurado para embeddings."""
+
+
+class ErrorDeEmbeddings(RuntimeError):
+    """El proveedor de embeddings respondió con un error."""
 
 
 class GeneradorEmbeddings(ABC):
@@ -31,39 +52,97 @@ class GeneradorEmbeddings(ABC):
     def modelo(self) -> str:
         """Nombre del modelo; se guarda en cada fragmento (RF-09)."""
 
+    @property
+    @abstractmethod
+    def dimension(self) -> int:
+        """Dimensión de los vectores; debe coincidir con la columna ``vector(N)``."""
+
     @abstractmethod
     def generar(self, textos: list[str]) -> list[list[float]]:
-        """Un vector de ``DIMENSION`` floats por texto, en el mismo orden."""
+        """Un vector de ``dimension`` floats por texto, en el mismo orden."""
 
 
-class EmbeddingsLocales(GeneradorEmbeddings):
-    """sentence-transformers en la máquina local."""
+def estimar_tokens(texto: str) -> int:
+    return math.ceil(len(texto) / CARACTERES_POR_TOKEN)
 
-    def __init__(self, modelo: str) -> None:
+
+class EmbeddingsRemotos(GeneradorEmbeddings):
+    """Embeddings de un modelo remoto en OpenRouter, a través de LangChain."""
+
+    def __init__(
+        self,
+        modelo: str,
+        api_key: str,
+        url: str,
+        dimension: int,
+        max_tokens: int,
+        cliente: Any = None,
+    ) -> None:
         self._nombre = modelo
-        self._modelo: Any = None
+        self._dimension = dimension
+        self._max_tokens = max_tokens
+        # ``cliente`` permite inyectar un doble en las pruebas (sin red). Se tipa
+        # como Any: basta con que tenga ``embed_documents``.
+        self._cliente: Any = (
+            cliente
+            if cliente is not None
+            else OpenAIEmbeddings(
+                model=modelo,
+                openai_api_key=SecretStr(api_key),
+                openai_api_base=url,
+                # El chequeo de contexto de LangChain usa tiktoken, que solo sirve
+                # para modelos de OpenAI: aquí el tope lo aplica ``generar``.
+                check_embedding_ctx_length=False,
+                chunk_size=TAMANO_LOTE,
+            )
+        )
+
+    @classmethod
+    def desde_configuracion(cls, config: Configuracion) -> "EmbeddingsRemotos":
+        """Único punto donde se construye el generador real desde ``.env``."""
+        return cls(
+            modelo=config.requerir("modelo_embeddings"),
+            api_key=config.requerir("openrouter_api_key"),
+            url=config.openrouter_url,
+            dimension=config.dims_embeddings,
+            max_tokens=config.max_tokens_embeddings,
+        )
 
     @property
     def modelo(self) -> str:
         return self._nombre
 
-    def _cargar(self) -> Any:
-        if self._modelo is None:
-            from sentence_transformers import SentenceTransformer
-
-            self._modelo = SentenceTransformer(self._nombre)
-            dimension = self._modelo.get_embedding_dimension()
-            if dimension != DIMENSION:
-                raise DimensionIncorrecta(
-                    f"El modelo {self._nombre} produce vectores de {dimension} dimensiones; "
-                    f"el esquema usa {DIMENSION}. Elige otro modelo o agrega una migración."
-                )
-        return self._modelo
+    @property
+    def dimension(self) -> int:
+        return self._dimension
 
     def generar(self, textos: list[str]) -> list[list[float]]:
         if not textos:
             return []
-        # Normalizados: con la distancia coseno de pgvector el orden no cambia,
-        # y los vectores quedan comparables entre sí.
-        vectores = self._cargar().encode(textos, normalize_embeddings=True)
+        for indice, texto in enumerate(textos):
+            tokens = estimar_tokens(texto)
+            if tokens > self._max_tokens:
+                raise TextoDemasiadoLargo(
+                    f"El texto {indice} tiene unos {tokens} tokens; el tope es "
+                    f"{self._max_tokens} (QA_MAX_TOKENS_EMBEDDINGS). Divide el fragmento."
+                )
+        try:
+            vectores: list[list[float]] = self._cliente.embed_documents(textos)
+        except Exception as error:  # el SDK tiene muchas excepciones; todas son "falló"
+            raise ErrorDeEmbeddings(
+                f"Falló la llamada al modelo de embeddings {self._nombre}: {error}"
+            ) from error
+
+        if len(vectores) != len(textos):
+            raise ErrorDeEmbeddings(
+                f"El modelo {self._nombre} devolvió {len(vectores)} vectores para "
+                f"{len(textos)} textos"
+            )
+        for vector in vectores:
+            if len(vector) != self._dimension:
+                raise DimensionIncorrecta(
+                    f"El modelo {self._nombre} produce vectores de {len(vector)} dimensiones; "
+                    f"se esperaban {self._dimension} (QA_DIMS_EMBEDDINGS y la columna "
+                    "vector(N)). Elige otro modelo o agrega una migración."
+                )
         return [[float(x) for x in vector] for vector in vectores]
