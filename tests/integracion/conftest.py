@@ -70,7 +70,7 @@ def base_con_sim_2611(
     import json
     from zoneinfo import ZoneInfo
 
-    from tests.unit.clientes_falsos import ClienteGuionado
+    from tests.unit.clientes_falsos import ModeloGuionado
     from tests.unit.embeddings_falsos import EmbeddingsFalsos
     from tests.unit.salida_referencia import salida_referencia
 
@@ -81,6 +81,6 @@ def base_con_sim_2611(
     pipeline.ingerir(FuenteSimulada(dir_sim_2611.parent), "sim-2611", datos)
     pipeline.preprocesar("sim-2611", datos, ZoneInfo("UTC"))
     respuesta = json.dumps(salida_referencia(), ensure_ascii=False)
-    pipeline.estructurar("sim-2611", datos, ClienteGuionado(respuesta), "m", 0.0, 1000)
+    pipeline.estructurar("sim-2611", datos, ModeloGuionado(respuesta), 2)
     pipeline.guardar("sim-2611", datos, conexion, EmbeddingsFalsos())
     return datos

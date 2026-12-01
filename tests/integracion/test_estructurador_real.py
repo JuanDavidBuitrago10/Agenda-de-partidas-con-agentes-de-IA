@@ -15,7 +15,7 @@ import pytest
 from tests.conftest import LLAVE_CONFIGURADA
 
 from qa_historias import pipeline
-from qa_historias.agentes.cliente import ClienteOpenRouter
+from qa_historias.agentes.cliente import crear_modelo_chat
 from qa_historias.config import Configuracion
 from qa_historias.dominio.modelos import tiempo_a_segundos
 from qa_historias.ingesta.simulada import FuenteSimulada
@@ -45,17 +45,15 @@ def dir_sim_2611_modulo() -> Path:
 
 @pytest.mark.parametrize("ejecucion", range(1, EJECUCIONES + 1))
 def test_criterio_rf07_con_modelo_real(dir_datos: Path, ejecucion: int) -> None:
-    config = Configuracion()
     if not LLAVE_CONFIGURADA:
         pytest.skip("QA_OPENROUTER_API_KEY no está en .env")
-    cliente = ClienteOpenRouter(LLAVE_CONFIGURADA, config.openrouter_url)
+    config = Configuracion(openrouter_api_key=LLAVE_CONFIGURADA)  # type: ignore[arg-type]
     resultado = pipeline.estructurar(
         "sim-2611",
         dir_datos,
-        cliente,
-        config.requerir("modelo_estructurador"),
-        config.temperatura_estructurador,
-        config.max_tokens_estructurador,
+        crear_modelo_chat(config, "estructurador"),
+        config.max_intentos_estructurador,
+        config.max_reintentos_llm,
     )
     validacion = resultado.validacion
     historias = {v.registro.historia_id: v.registro for v in validacion.validos}
