@@ -65,10 +65,15 @@ uv run qa run --modo simulado --reunion sim-2611   # todo de punta a punta
 ```
 
 Reprocesar una reunión reemplaza sus registros, eventos y fragmentos en una sola
-transacción. La primera vez que se generan embeddings se descarga el modelo local
-(unos 470 MB).
+transacción. Los embeddings son remotos (OpenRouter, `QA_MODELO_EMBEDDINGS`, misma
+llave que los modelos de chat) y la columna es `vector(1024)` (`QA_DIMS_EMBEDDINGS`).
+La migración 002 borró los fragmentos de 384 dimensiones: después de aplicarla, corre
+`qa guardar` de nuevo en cada reunión.
 
 `qa estructurar` necesita `QA_OPENROUTER_API_KEY` y `QA_MODELO_ESTRUCTURADOR` en `.env`.
+Si la respuesta no es JSON, se reintenta mostrando el error al modelo hasta
+`QA_MAX_INTENTOS_ESTRUCTURADOR` veces; los fallos transitorios del proveedor se
+reintentan aparte (`QA_MAX_REINTENTOS_LLM`).
 Con `anthropic/claude-sonnet-5.5`, sim-2611 cuesta unos 11 500 tokens (≈ USD 0,06) por
 ejecución; cada llamada deja una línea de log con tokens y costo.
 
@@ -108,9 +113,38 @@ API (documentación interactiva en `/docs`):
 | GET | `/conversaciones/{id}` | Conversación guardada, con las herramientas usadas en cada respuesta |
 
 El agente de QA solo tiene herramientas de lectura (`listar_historias`,
-`obtener_historia`, `buscar`, `ver_capturas`) y corren en transacciones
-`READ ONLY`. Cada pregunta cuesta del orden de USD 0,02 a 0,05 con
-`anthropic/claude-sonnet-5.5`.
+`obtener_historia`, `buscar`, `ver_capturas`, cada una un `@tool` de LangChain con
+argumentos Pydantic) y corren en transacciones `READ ONLY`. Cada pregunta cuesta
+del orden de USD 0,02 a 0,05 con `anthropic/claude-sonnet-5.5`.
+
+### Cómo está armado el agente de QA
+
+Es el único agente del proyecto que necesita ser agéntico (el estructurador es una
+sola llamada sin herramientas). Se arma con `create_agent` de LangChain, que produce
+un grafo LangGraph, y los 7 componentes de un sistema agéntico como middlewares
+(`agentes/componentes_qa.py`):
+
+| Componente | Middleware | Qué hace |
+|---|---|---|
+| Goal | `Objetivo` | Fija la pregunta y cuándo está resuelta |
+| Coordinate | `Coordinacion` | Lee las marcas que dejó el pipeline en la base (estigmergia, sin mensajes entre agentes) |
+| Sense | `Percepcion` | Extrae IDs y pistas de la pregunta; resume lo que devolvieron las herramientas |
+| Plan | `Planificacion` | El modelo propone qué consultar (salida estructurada Pydantic) |
+| Reason | `Razonamiento` | Arma el prompt de cada ronda; en la ronda `QA_MAX_RONDAS_QA` quita las herramientas |
+| Act | `Accion` | Ejecuta las herramientas y registra cada llamada |
+| Memory | `Memoria` | De turnos anteriores solo recuerda preguntas y respuestas |
+
+### Depurar con LangGraph Studio y LangSmith
+
+```bash
+uv run langgraph dev        # abre Studio con el grafo "agente_qa" (langgraph.json)
+```
+
+Studio usa la base y los modelos de `.env`. Para trazas en LangSmith, pon
+`LANGSMITH_TRACING=true` y `LANGSMITH_API_KEY` en `.env` (sirven para `qa ask`,
+`qa serve`, `qa estructurar` y `langgraph dev`). Ojo: con trazas activas, las
+preguntas y los transcripts salen hacia LangSmith; `LANGSMITH_HIDE_INPUTS=true` y
+`LANGSMITH_HIDE_OUTPUTS=true` los ocultan.
 
 ## Calidad
 

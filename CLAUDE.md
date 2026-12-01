@@ -8,14 +8,23 @@ Proyecto de aprendizaje de agentes de IA. La especificación es
 **Los agentes deciden; el código ejecuta los efectos.**
 
 - Hay exactamente dos agentes: el estructurador (`agentes/estructurador.py`) y el de QA (`agentes/qa.py`).
+- Solo el de QA es agéntico: `create_agent` de LangChain + los 7 componentes (Goal, Sense, Reason,
+  Plan, Act, Memory, Coordinate) como middlewares en `agentes/componentes_qa.py`. El estructurador
+  es una cadena LangChain simple (una llamada + reintentos), sin grafo.
+- Coordinate es por estigmergia: el agente de QA **lee** las marcas que el pipeline dejó en la base
+  (`repositorios.marcas_del_entorno`). No hay mensajes entre agentes ni A2A.
 - Los agentes solo devuelven datos (modelos Pydantic). Ninguno escribe en disco ni en la base.
-- Las herramientas del agente de QA (`agentes/herramientas_qa.py`) son de solo lectura y corren en
-  `SET TRANSACTION READ ONLY`. Nunca darle al agente una herramienta que escriba.
+- Las herramientas del agente de QA (`agentes/herramientas_qa.py`) son `@tool` con `args_schema`
+  Pydantic v2, de solo lectura, y corren en `SET TRANSACTION READ ONLY`. Nunca darle al agente una
+  herramienta que escriba.
 - El agente de QA emite eventos (`EventoTexto`, `EventoHerramienta`, `EventoFin`); quien guarda la
   conversación es la API (`api/app.py`).
 - El orden del pipeline está fijo en `pipeline.py`. **No crear un agente orquestador.**
-- Los agentes dependen de `agentes/cliente.py: ClienteLLM`, nunca del SDK directo. En pruebas
-  unitarias se usa `tests/unit/clientes_falsos.py: ClienteGuionado`.
+- Los agentes dependen de `BaseChatModel` (LangChain), nunca del SDK de un proveedor. El modelo
+  real se construye solo en `agentes/cliente.py: crear_modelo_chat` (OpenRouter vía `ChatOpenAI`).
+  En pruebas unitarias se usa `tests/unit/clientes_falsos.py: ModeloGuionado`.
+- El tope de rondas del agente de QA (`QA_MAX_RONDAS_QA`) y los reintentos (`QA_MAX_INTENTOS_*`,
+  `QA_MAX_REINTENTOS_LLM`) los decide el código, no el modelo.
 - Los prompts viven en `agentes/prompts/*.md`. **Nunca** usar en un prompt ejemplos tomados de
   `fixtures/`, del apéndice A ni del apéndice B: el criterio de la fase 3 se mide con esa reunión. Hay una prueba
   que lo verifica.
@@ -44,7 +53,8 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
   explicarlo y tener aprobación antes.
 - Los contratos del dominio heredan de `Contrato` (`extra="forbid"`): un campo fuera del contrato es un error.
 - La estructura de carpetas sigue la sección 8. Archivos nuevos fuera de ella se justifican antes.
-  Aprobado hasta ahora: `ingesta/modelos_meet.py`, `fixtures/.../participants.json` y `logs.py`.
+  Aprobado hasta ahora: `ingesta/modelos_meet.py`, `fixtures/.../participants.json`, `logs.py`,
+  `langgraph.json`, `agentes/componentes_qa.py` y `agentes/prompts/planificador.md`.
 - Los nombres de archivo de una reunión (`ARCHIVO_*`) viven en `ingesta/base.py`; el pipeline
   nunca importa de `ingesta/simulada.py` ni de `ingesta/meet.py`.
 - El estado por reunión (`datos/reuniones/<id>/estado.json`, `EstadoReunion` en `pipeline.py`)
@@ -64,6 +74,10 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 - **Ningún nombre de modelo de IA ni llave en el código**, tampoco como valor por defecto.
   Usar `Configuracion.requerir("campo")` en el punto donde se necesita.
 - Cada variable nueva se agrega a `.env.example` (hay una prueba que lo verifica).
+- Excepción al prefijo: `LANGSMITH_*` las lee el SDK de LangSmith. `config.py: activar_trazas()` las
+  copia del `.env` al entorno; las pruebas las apagan (`LANGSMITH_TRACING=false`).
+- Embeddings remotos (OpenRouter, `persistencia/embeddings.py: EmbeddingsRemotos`).
+  `QA_DIMS_EMBEDDINGS` debe coincidir con la columna `vector(N)` de la migración vigente.
 
 ## Modo simulado primero
 
@@ -81,7 +95,8 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 - Logs: `log = logging.getLogger(__name__)` y el procesamiento de una reunión dentro de
   `with contexto_reunion(id):` (de `logs.py`), así cada línea JSON lleva el `reunion_id` (RNF-04).
   Logs a stderr; la salida para la persona, a stdout.
-- Registrar los tokens de cada llamada a modelos por reunión (RNF-09).
+- Registrar los tokens de cada llamada a modelos por reunión (RNF-09): `RegistroConsumo` se pasa
+  como *callback* **por invocación**, nunca fijo en el modelo (que se comparte entre peticiones).
 
 ## Pruebas
 
@@ -92,7 +107,8 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
   cada prueba; se saltan si Postgres no responde. Verificar lo escrito **desde otra conexión**.
 - Las pruebas de integración leen la llave con `tests.conftest.LLAVE_CONFIGURADA` (la fixture global
   la anula en el entorno).
-- Dobles de prueba: `tests/unit/clientes_falsos.py`, `embeddings_falsos.py`, `salida_referencia.py`.
+- Dobles de prueba: `tests/unit/clientes_falsos.py` (`ModeloGuionado`), `embeddings_falsos.py`,
+  `salida_referencia.py`.
 - `tests/integracion/`: marcadas con `@pytest.mark.integracion`; no corren por defecto (RNF-06).
 - Cobertura mínima de 80 % en validación, línea de tiempo y herramientas de QA (RNF-05).
 
@@ -107,6 +123,7 @@ uv run qa guardar --reunion sim-2611       # a Postgres
 uv run qa run --modo simulado --reunion sim-2611
 uv run qa serve                            # web + API en http://127.0.0.1:8000
 uv run qa ask "pregunta"
+uv run langgraph dev                       # Studio para depurar el agente de QA (langgraph.json)
 uv run pytest                          # unitarias
 uv run pytest -m integracion           # integración
 uv run ruff format . && uv run ruff check .
