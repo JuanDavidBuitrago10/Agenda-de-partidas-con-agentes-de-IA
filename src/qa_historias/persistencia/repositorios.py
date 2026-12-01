@@ -470,6 +470,37 @@ def listar_reuniones(conexion: Conexion) -> list[ResumenReunion]:
     ]
 
 
+class MarcasDelEntorno(BaseModel):
+    """Lo que el pipeline dejó en la base y que el agente de QA lee para orientarse.
+
+    Es la coordinación por estigmergia: el estructurador y el agente de QA no se
+    hablan; el primero deja marcas (registros, revisiones, tramos sin historia,
+    fragmentos con su modelo de embeddings) y el segundo las percibe.
+    """
+
+    reuniones: list[ResumenReunion]
+    historias: list[ResumenHistoria]
+    tramos_sin_historia: int
+    modelos_embedding: list[str]
+
+
+def marcas_del_entorno(conexion: Conexion) -> MarcasDelEntorno:
+    fila = conexion.execute(
+        """
+        SELECT count(*) FILTER (WHERE historia_id IS NULL),
+               coalesce(array_agg(DISTINCT modelo_embedding), '{}')
+        FROM fragmentos
+        """
+    ).fetchone()
+    sin_historia, modelos = (0, []) if fila is None else (fila[0], fila[1])
+    return MarcasDelEntorno(
+        reuniones=listar_reuniones(conexion),
+        historias=listar_historias(conexion),
+        tramos_sin_historia=sin_historia,
+        modelos_embedding=[m for m in modelos if m],
+    )
+
+
 def ruta_video(conexion: Conexion, reunion_id: str) -> str | None:
     fila = conexion.execute(
         "SELECT ruta_video FROM reuniones WHERE id = %s", (reunion_id,)
