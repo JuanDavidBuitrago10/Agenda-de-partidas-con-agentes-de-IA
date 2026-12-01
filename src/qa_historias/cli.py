@@ -9,7 +9,7 @@ reunión, 2 modo no disponible.
 """
 
 from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from enum import StrEnum
 from typing import Annotated
 
@@ -21,7 +21,7 @@ from qa_historias import pipeline
 from qa_historias.agentes import qa as agente_qa
 from qa_historias.agentes.cliente import ErrorDelModelo, NombreAgente, crear_modelo_chat
 from qa_historias.agentes.estructurador import RespuestaNoJson
-from qa_historias.agentes.herramientas_qa import crear_herramientas
+from qa_historias.agentes.herramientas_qa import conexion_compartida, crear_herramientas
 from qa_historias.config import Configuracion, ConfiguracionIncompleta, activar_trazas
 from qa_historias.dominio.validacion import SalidaInvalida
 from qa_historias.ingesta import ModoNoDisponible, crear_fuente
@@ -329,10 +329,7 @@ def ask(
         modelo = crear_modelo(config, "qa")
         embeddings = crear_embeddings(config)
         with _abrir_base(config) as conexion:
-
-            def fabrica() -> nullcontext[Conexion]:
-                # Las herramientas reusan la conexión del comando (no la cierran).
-                return nullcontext(conexion)
+            fabrica = conexion_compartida(conexion)
 
             agente = agente_qa.construir_agente(
                 modelo,
