@@ -9,6 +9,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from qa_historias.preprocesamiento.audio import (
@@ -18,6 +19,7 @@ from qa_historias.preprocesamiento.audio import (
     TramoPlaneado,
     extraer_audio,
     inspeccionar,
+    leer_muestras,
     planear_bloques,
     preparar_audio,
 )
@@ -179,3 +181,20 @@ def test_preparar_audio_otra_vez_no_deja_bloques_viejos(tmp_path: Path) -> None:
     preparar_audio(video, tmp_path, HOLGADO)
 
     assert sorted(p.name for p in (tmp_path / CARPETA_AUDIO).iterdir()) == ["audio.ogg"]
+
+
+@requiere_ffmpeg
+def test_leer_muestras_devuelve_float32_mono_a_16_khz(tmp_path: Path) -> None:
+    audio = tmp_path / "a.ogg"
+    extraer_audio(_mp4(tmp_path / "v.mp4", 3), audio)
+
+    muestras = leer_muestras(audio)
+
+    assert muestras.dtype == np.float32
+    assert len(muestras) == pytest.approx(3 * 16_000, rel=0.05)
+    assert 0 < float(np.abs(muestras).max()) <= 1.0  # el tono se oye y no satura
+
+
+def test_leer_muestras_de_un_archivo_inexistente_falla_claro(tmp_path: Path) -> None:
+    with pytest.raises(ErrorDeAudio, match="No existe"):
+        leer_muestras(tmp_path / "no.ogg")

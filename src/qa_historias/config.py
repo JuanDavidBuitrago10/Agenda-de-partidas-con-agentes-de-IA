@@ -93,7 +93,17 @@ class Configuracion(BaseSettings):
     # en bloques de igual duración, cada uno con este solape sobre el siguiente.
     max_segundos_bloque: int = Field(default=600, gt=0)
     max_mb_bloque: int = Field(default=20, gt=0)
-    solape_segundos_bloque: int = Field(default=3, ge=0)
+    # La unión corta en la mitad del solape: cada palabra cerca del corte conserva
+    # al menos la mitad del solape de contexto a cada lado.
+    solape_segundos_bloque: int = Field(default=10, ge=0)
+
+    # --- Transcripción del audio (preprocesamiento/transcripcion*.py) ---------------
+    # Motor: hoy solo "local" (faster-whisper). Una API remota se agregaría aquí.
+    transcriptor: Literal["local"] = "local"
+    # Sin valor por defecto (RNF-03): por ejemplo small, medium o large-v3.
+    modelo_transcripcion: str | None = None
+    idioma_transcripcion: str = "es"
+    dispositivo_transcripcion: Literal["cpu", "cuda", "auto"] = "cpu"
 
     # --- Agente de QA (fase 5) --------------------------------------------------------
     temperatura_qa: float = Field(default=0.0, ge=0, le=2)

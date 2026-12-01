@@ -29,6 +29,8 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
+from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field
 
 log = logging.getLogger(__name__)
@@ -127,15 +129,44 @@ def planear_bloques(
 # --- ffmpeg / ffprobe ------------------------------------------------------------------
 
 
-def _ejecutar(comando: list[str]) -> str:
+def _ejecutar_bytes(comando: list[str]) -> bytes:
     if shutil.which(comando[0]) is None:
         raise ErrorDeAudio(f"No se encontró {comando[0]}. Instala ffmpeg para procesar videos.")
     try:
-        resultado = subprocess.run(comando, capture_output=True, text=True, check=True)
+        resultado = subprocess.run(comando, capture_output=True, check=True)
     except subprocess.CalledProcessError as error:
-        detalle = (error.stderr or "").strip().splitlines()[-1:] or ["sin detalle"]
+        texto = (error.stderr or b"").decode("utf-8", errors="replace")
+        detalle = texto.strip().splitlines()[-1:] or ["sin detalle"]
         raise ErrorDeAudio(f"{comando[0]} falló: {detalle[0]}") from error
     return resultado.stdout
+
+
+def _ejecutar(comando: list[str]) -> str:
+    return _ejecutar_bytes(comando).decode("utf-8")
+
+
+def leer_muestras(ruta: Path) -> NDArray[np.float32]:
+    """Decodifica un audio a muestras ``float32`` mono a 16 kHz, lo que espera Whisper.
+
+    Se decodifica con el mismo ffmpeg del resto del módulo en lugar del
+    decodificador interno de faster-whisper (PyAV): así hay una sola herramienta
+    de audio y no dependemos de que las versiones de faster-whisper y PyAV sean
+    compatibles entre sí (con PyAV 19 no lo son). Un bloque de 10 minutos ocupa
+    unos 38 MB en memoria.
+    """
+    if not ruta.is_file():
+        raise ErrorDeAudio(f"No existe el archivo {ruta}")
+    crudo = _ejecutar_bytes(
+        [
+            "ffmpeg", "-v", "error",
+            "-i", str(ruta),
+            "-f", "f32le",
+            "-ac", str(CANALES),
+            "-ar", str(FRECUENCIA_HZ),
+            "-",
+        ]
+    )  # fmt: skip
+    return np.frombuffer(crudo, dtype=np.float32)
 
 
 def inspeccionar(ruta: Path) -> InfoMedio:
