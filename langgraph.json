@@ -1,0 +1,9 @@
+{
+  "$schema": "https://langgra.ph/schema.json",
+  "dependencies": ["."],
+  "graphs": {
+    "agente_qa": "./src/qa_historias/agentes/qa.py:crear_grafo_dev"
+  },
+  "env": ".env",
+  "python_version": "3.12"
+}
