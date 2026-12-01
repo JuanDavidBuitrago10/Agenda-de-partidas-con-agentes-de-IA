@@ -148,6 +148,13 @@ Studio usa la base y los modelos de `.env`. Para trazas en LangSmith, pon
 preguntas y los transcripts salen hacia LangSmith; `LANGSMITH_HIDE_INPUTS=true` y
 `LANGSMITH_HIDE_OUTPUTS=true` los ocultan.
 
+## Subir videos (web-videos)
+
+La web para subir videos `.mp4` y la API para descargarlos **no** son parte de
+`qa_historias`: son un servicio aparte que vive en la carpeta
+[`web-videos/`](web-videos/). Para saber cómo usarla, ponerla en marcha o exponerla
+con ngrok, lee [`web-videos/README.md`](web-videos/README.md).
+
 ## Calidad
 
 ```bash
