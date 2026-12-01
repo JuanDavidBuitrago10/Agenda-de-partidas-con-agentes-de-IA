@@ -1,13 +1,18 @@
 """API HTTP y web de subida.
 
 Rutas (todas las de /api exigen la cabecera X-API-Key):
-    GET  /api/videos                        nombres de los videos
-    GET  /api/videos/descargar              todos los videos en un ZIP
-    GET  /api/videos/descargar?nombre=a.mp4&nombre=b.mp4   los elegidos en un ZIP
-    GET  /api/videos/{nombre}               un video
-    PUT  /api/videos/{nombre}               subir un video (cuerpo = bytes del mp4)
-    DELETE /api/videos/{nombre}             eliminar un video
-    GET  /                                  web para subir
+    GET  /api/videos                  nombres de los videos
+    GET  /api/videos/descargar-todo   todos los videos en un ZIP
+    POST /api/videos/descargar        {"nombres": [...]}  los elegidos en un ZIP
+    POST /api/videos/descargar-uno    {"nombre": "..."}   un video
+    POST /api/videos/eliminar         {"nombre": "..."}   eliminar un video
+    PUT  /api/videos/{nombre}         subir un video (cuerpo = bytes del mp4)
+    GET  /                            web para subir
+
+Los nombres viajan en un cuerpo JSON y no en la URL: así no hay que codificar espacios
+ni tildes, y no quedan registrados en los logs de acceso de ngrok ni de uvicorn.
+La subida es la excepción: su cuerpo es el mp4 mismo (hasta 2 GB), y meterlo en un JSON
+obligaría a codificarlo en base64 y a tenerlo entero en memoria.
 """
 
 import logging
@@ -15,10 +20,11 @@ import secrets
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.security import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
 
 from web_videos.almacen import (
     Almacen,
@@ -36,6 +42,7 @@ from web_videos.config import Configuracion
 log = logging.getLogger(__name__)
 
 DIR_ESTATICO = Path(__file__).parent / "estatico"
+MAX_NOMBRES_POR_SOLICITUD = 1000
 
 _CODIGOS: dict[type[ErrorAlmacen], int] = {
     NombreInvalido: status.HTTP_400_BAD_REQUEST,
@@ -49,6 +56,35 @@ _CODIGOS: dict[type[ErrorAlmacen], int] = {
 _cabecera_llave = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
+class SolicitudVideo(BaseModel):
+    """Cuerpo para operar sobre un solo video."""
+
+    # forbid: un campo mal escrito (p. ej. "name") da 422 en vez de ignorarse en silencio.
+    model_config = ConfigDict(extra="forbid")
+
+    nombre: str = Field(examples=["clase 1.mp4"])
+
+
+class SolicitudVideos(BaseModel):
+    """Cuerpo para descargar varios videos en un ZIP."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    nombres: list[str] = Field(
+        min_length=1, max_length=MAX_NOMBRES_POR_SOLICITUD, examples=[["a.mp4", "b.mp4"]]
+    )
+
+
+def _respuesta_zip(almacen: Almacen, nombres: list[str]) -> StreamingResponse:
+    partes = almacen.zip_en_flujo(nombres)
+    log.info("Descarga ZIP de %d video(s)", len(set(nombres)))
+    return StreamingResponse(
+        partes,
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="videos.zip"'},
+    )
+
+
 def crear_app(config: Configuracion | None = None) -> FastAPI:
     config = config or Configuracion()
     # Falla al arrancar, no en la primera petición, si no hay llave.
@@ -60,7 +96,7 @@ def crear_app(config: Configuracion | None = None) -> FastAPI:
         if recibida is None or not secrets.compare_digest(recibida.encode(), llave):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Llave inválida o ausente.")
 
-    app = FastAPI(title="Web de videos", version="0.1.0")
+    app = FastAPI(title="Web de videos", version="0.2.0")
     api = APIRouter(prefix="/api", dependencies=[Depends(verificar_llave)], tags=["videos"])
 
     @app.exception_handler(ErrorAlmacen)
@@ -71,27 +107,26 @@ def crear_app(config: Configuracion | None = None) -> FastAPI:
     def listar() -> list[InfoVideo]:
         return almacen.listar()
 
-    # Va antes de /videos/{nombre} para que "descargar" no se tome como un nombre.
-    @api.get("/videos/descargar", response_class=StreamingResponse)
-    def descargar_zip(
-        nombre: Annotated[list[str] | None, Query(description="Repetible. Sin él: todos.")] = None,
-    ) -> StreamingResponse:
-        nombres = nombre or [video.nombre for video in almacen.listar()]
+    @api.get("/videos/descargar-todo", response_class=StreamingResponse)
+    def descargar_todo() -> StreamingResponse:
+        nombres = [video.nombre for video in almacen.listar()]
         if not nombres:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "No hay videos para descargar.")
-        partes = almacen.zip_en_flujo(nombres)
-        log.info("Descarga ZIP de %d video(s)", len(set(nombres)))
-        return StreamingResponse(
-            partes,
-            media_type="application/zip",
-            headers={"Content-Disposition": 'attachment; filename="videos.zip"'},
-        )
+        return _respuesta_zip(almacen, nombres)
 
-    @api.get("/videos/{nombre}", response_class=FileResponse)
-    def descargar(nombre: str) -> FileResponse:
-        ruta = almacen.ruta(nombre)
+    @api.post("/videos/descargar", response_class=StreamingResponse)
+    def descargar_varios(solicitud: SolicitudVideos) -> StreamingResponse:
+        return _respuesta_zip(almacen, solicitud.nombres)
+
+    @api.post("/videos/descargar-uno", response_class=FileResponse)
+    def descargar_uno(solicitud: SolicitudVideo) -> FileResponse:
+        ruta = almacen.ruta(solicitud.nombre)
         log.info("Descarga de %s", ruta.name)
         return FileResponse(ruta, media_type="video/mp4", filename=ruta.name)
+
+    @api.post("/videos/eliminar", status_code=status.HTTP_204_NO_CONTENT)
+    def eliminar(solicitud: SolicitudVideo) -> None:
+        almacen.eliminar(solicitud.nombre)
 
     @api.put("/videos/{nombre}", response_model=InfoVideo, status_code=status.HTTP_201_CREATED)
     async def subir(nombre: str, request: Request) -> InfoVideo:
@@ -99,10 +134,6 @@ def crear_app(config: Configuracion | None = None) -> FastAPI:
         if largo is not None and largo.isdigit() and int(largo) > almacen.max_bytes:
             raise VideoMuyGrande(f"El video supera el máximo de {config.max_mb} MB.")
         return await almacen.guardar(nombre, request.stream())
-
-    @api.delete("/videos/{nombre}", status_code=status.HTTP_204_NO_CONTENT)
-    def eliminar(nombre: str) -> None:
-        almacen.eliminar(nombre)
 
     app.include_router(api)
     app.mount("/", StaticFiles(directory=DIR_ESTATICO, html=True), name="web")

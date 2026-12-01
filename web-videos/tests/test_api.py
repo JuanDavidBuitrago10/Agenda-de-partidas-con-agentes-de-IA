@@ -25,17 +25,20 @@ def _subir(cliente: TestClient, nombre: str, datos: bytes = MP4) -> int:
     ("metodo", "ruta"),
     [
         ("GET", "/api/videos"),
-        ("GET", "/api/videos/descargar"),
-        ("GET", "/api/videos/a.mp4"),
+        ("GET", "/api/videos/descargar-todo"),
+        ("POST", "/api/videos/descargar"),
+        ("POST", "/api/videos/descargar-uno"),
+        ("POST", "/api/videos/eliminar"),
         ("PUT", "/api/videos/a.mp4"),
-        ("DELETE", "/api/videos/a.mp4"),
     ],
 )
 def test_toda_la_api_exige_la_llave(
     config: Configuracion, cabeceras: dict[str, str], metodo: str, ruta: str
 ) -> None:
+    # Con un cuerpo válido: el 401 tiene que salir por la llave, no por el cuerpo.
+    cuerpo = MP4 if metodo == "PUT" else b'{"nombre": "a.mp4", "nombres": ["a.mp4"]}'
     with TestClient(crear_app(config)) as cliente:
-        respuesta = cliente.request(metodo, ruta, headers=cabeceras, content=MP4)
+        respuesta = cliente.request(metodo, ruta, headers=cabeceras, content=cuerpo)
 
     assert respuesta.status_code == 401
     assert list(config.dir_almacen.glob("*.mp4")) == []
@@ -111,7 +114,7 @@ def test_un_nombre_con_ruta_no_escribe_fuera_del_almacen(
 def test_descarga_un_video_por_nombre(cliente: TestClient) -> None:
     _subir(cliente, "Reunión.mp4")
 
-    respuesta = cliente.get("/api/videos/Reunión.mp4")
+    respuesta = cliente.post("/api/videos/descargar-uno", json={"nombre": "Reunión.mp4"})
 
     assert respuesta.status_code == 200
     assert respuesta.content == MP4
@@ -120,14 +123,16 @@ def test_descarga_un_video_por_nombre(cliente: TestClient) -> None:
 
 
 def test_descargar_un_video_que_no_existe_da_404(cliente: TestClient) -> None:
-    assert cliente.get("/api/videos/nada.mp4").status_code == 404
+    respuesta = cliente.post("/api/videos/descargar-uno", json={"nombre": "nada.mp4"})
+
+    assert respuesta.status_code == 404
 
 
 def test_descarga_todos_los_videos_en_un_zip(cliente: TestClient) -> None:
     _subir(cliente, "a.mp4", MP4 + b"a")
     _subir(cliente, "b.mp4", MP4 + b"b")
 
-    respuesta = cliente.get("/api/videos/descargar")
+    respuesta = cliente.get("/api/videos/descargar-todo")
 
     assert respuesta.status_code == 200
     assert respuesta.headers["content-type"] == "application/zip"
@@ -140,8 +145,9 @@ def test_descarga_solo_los_videos_pedidos_en_un_zip(cliente: TestClient) -> None
     for nombre in ("a.mp4", "b.mp4", "c.mp4"):
         _subir(cliente, nombre)
 
-    respuesta = cliente.get("/api/videos/descargar", params={"nombre": ["a.mp4", "c.mp4"]})
+    respuesta = cliente.post("/api/videos/descargar", json={"nombres": ["a.mp4", "c.mp4"]})
 
+    assert respuesta.status_code == 200
     with zipfile.ZipFile(io.BytesIO(respuesta.content)) as zf:
         assert zf.namelist() == ["a.mp4", "c.mp4"]
 
@@ -149,13 +155,53 @@ def test_descarga_solo_los_videos_pedidos_en_un_zip(cliente: TestClient) -> None
 def test_el_zip_con_un_nombre_inexistente_da_404(cliente: TestClient) -> None:
     _subir(cliente, "a.mp4")
 
-    respuesta = cliente.get("/api/videos/descargar", params={"nombre": ["a.mp4", "x.mp4"]})
+    respuesta = cliente.post("/api/videos/descargar", json={"nombres": ["a.mp4", "x.mp4"]})
 
     assert respuesta.status_code == 404
 
 
 def test_descargar_todo_sin_videos_da_404(cliente: TestClient) -> None:
-    assert cliente.get("/api/videos/descargar").status_code == 404
+    assert cliente.get("/api/videos/descargar-todo").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("ruta", "cuerpo"),
+    [
+        ("/api/videos/descargar", {}),
+        ("/api/videos/descargar", {"nombres": []}),
+        ("/api/videos/descargar", {"nombres": "a.mp4"}),
+        ("/api/videos/descargar", {"nombres": ["a.mp4"], "extra": 1}),
+        ("/api/videos/descargar-uno", {}),
+        ("/api/videos/descargar-uno", {"name": "a.mp4"}),
+        ("/api/videos/descargar-uno", {"nombre": ["a.mp4"]}),
+        ("/api/videos/eliminar", {"nombre": "a.mp4", "forzar": True}),
+    ],
+)
+def test_un_cuerpo_json_mal_formado_da_422(
+    cliente: TestClient, ruta: str, cuerpo: dict[str, object]
+) -> None:
+    _subir(cliente, "a.mp4")
+
+    assert cliente.post(ruta, json=cuerpo).status_code == 422
+    assert [v["nombre"] for v in cliente.get("/api/videos").json()] == ["a.mp4"]
+
+
+def test_un_cuerpo_que_no_es_json_da_422(cliente: TestClient) -> None:
+    respuesta = cliente.post(
+        "/api/videos/descargar-uno",
+        content=b"nombre=a.mp4",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+
+    assert respuesta.status_code == 422
+
+
+def test_las_rutas_viejas_con_el_nombre_en_la_url_ya_no_existen(cliente: TestClient) -> None:
+    _subir(cliente, "a.mp4")
+
+    assert cliente.get("/api/videos/a.mp4").status_code in (404, 405)
+    assert cliente.delete("/api/videos/a.mp4").status_code == 405
+    assert [v["nombre"] for v in cliente.get("/api/videos").json()] == ["a.mp4"]
 
 
 # --- Comando generar-llave ----------------------------------------------------
@@ -193,24 +239,26 @@ def test_elimina_un_video_por_nombre(cliente: TestClient, config: Configuracion)
     _subir(cliente, "a.mp4")
     _subir(cliente, "b.mp4")
 
-    respuesta = cliente.delete("/api/videos/a.mp4")
+    respuesta = cliente.post("/api/videos/eliminar", json={"nombre": "a.mp4"})
 
     assert respuesta.status_code == 204
     assert [v["nombre"] for v in cliente.get("/api/videos").json()] == ["b.mp4"]
     assert not (config.dir_almacen / "a.mp4").exists()
-    assert cliente.get("/api/videos/a.mp4").status_code == 404
+    respuesta = cliente.post("/api/videos/descargar-uno", json={"nombre": "a.mp4"})
+    assert respuesta.status_code == 404
 
 
 def test_eliminar_un_video_que_no_existe_da_404(cliente: TestClient) -> None:
-    assert cliente.delete("/api/videos/nada.mp4").status_code == 404
+    assert cliente.post("/api/videos/eliminar", json={"nombre": "nada.mp4"}).status_code == 404
 
 
 def test_eliminar_con_nombre_invalido_da_400(cliente: TestClient) -> None:
-    assert cliente.delete("/api/videos/video.avi").status_code == 400
+    assert cliente.post("/api/videos/eliminar", json={"nombre": "video.avi"}).status_code == 400
+    assert cliente.post("/api/videos/eliminar", json={"nombre": "../a.mp4"}).status_code == 400
 
 
 def test_tras_eliminar_se_puede_volver_a_subir_el_mismo_nombre(cliente: TestClient) -> None:
     _subir(cliente, "a.mp4")
-    cliente.delete("/api/videos/a.mp4")
+    cliente.post("/api/videos/eliminar", json={"nombre": "a.mp4"})
 
     assert _subir(cliente, "a.mp4") == 201
