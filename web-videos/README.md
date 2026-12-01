@@ -26,12 +26,45 @@ Si no hay una llave de al menos 32 caracteres, el servidor no arranca.
 
 El servidor escucha solo en `127.0.0.1`; ngrok es lo que lo publica.
 
-```bash
-ngrok config add-authtoken <tu-token>   # una sola vez
-ngrok http 8001
+### Instalación (una sola vez, Windows)
+
+```powershell
+winget install --id Ngrok.Ngrok --exact --source winget
+ngrok update        # winget trae una versión vieja; ngrok rechaza agentes desactualizados
 ```
 
-ngrok entrega una URL pública, por ejemplo `https://abcd-1234.ngrok-free.app`:
+Después de instalar, abre una terminal nueva para que el PATH reconozca `ngrok`.
+
+### Token (una sola vez)
+
+1. Crea una cuenta en https://dashboard.ngrok.com/signup.
+2. Copia tu token desde https://dashboard.ngrok.com/get-started/your-authtoken.
+3. Guárdalo en la configuración de ngrok:
+
+```bash
+ngrok config add-authtoken <tu-token>
+ngrok config check   # debe decir "Valid configuration file at ..."
+```
+
+ngrok **no lee el `.env`**: el token queda en su propio archivo
+(`%LOCALAPPDATA%\ngrok\ngrok.yml` en Windows), fuera del repositorio.
+
+### Arrancar
+
+En dos terminales:
+
+```bash
+cd web-videos && uv run videos serve     # terminal 1
+ngrok http 8001                          # terminal 2
+```
+
+ngrok muestra la URL pública en la línea *Forwarding*, por ejemplo
+`https://<tu-dominio>.ngrok-free.dev`. También se puede consultar en http://127.0.0.1:4040.
+
+Las cuentas gratuitas tienen un dominio asignado (`*.ngrok-free.dev`) que se conserva entre
+reinicios. Para fijarlo explícitamente: `ngrok http 8001 --url=<tu-dominio>.ngrok-free.dev`.
+
+### Uso a través de ngrok
 
 - **La persona que sube** abre esa URL en el navegador y pega la llave. Con el plan
   gratuito, ngrok muestra una pantalla de aviso la primera vez; basta con pulsar *Visit Site*.
@@ -41,8 +74,8 @@ ngrok entrega una URL pública, por ejemplo `https://abcd-1234.ngrok-free.app`:
 Ten en cuenta:
 
 - Revisa los límites de transferencia de tu plan de ngrok: 2 GB por video se acaban rápido.
-- La URL gratuita cambia cada vez que reinicias ngrok. Si el cliente necesita una fija,
-  usa el dominio estático que da ngrok.
+- El servicio solo está disponible mientras las dos terminales sigan abiertas.
+- Comparte la llave (`VIDEOS_API_KEY` en `.env`) por un canal privado, nunca en un chat público.
 
 ## API
 
@@ -74,7 +107,7 @@ La documentación interactiva está en `/docs`; usa el botón *Authorize* para p
 ### Ejemplos (PowerShell: usar `curl.exe`)
 
 ```bash
-URL=https://abcd-1234.ngrok-free.app
+URL=https://<tu-dominio>.ngrok-free.dev
 LLAVE=...   # la de .env
 
 curl.exe -H "X-API-Key: $LLAVE" $URL/api/videos
