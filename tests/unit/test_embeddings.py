@@ -68,7 +68,20 @@ def test_desde_configuracion(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("QA_DIMS_EMBEDDINGS", "1024")
     embeddings = EmbeddingsRemotos.desde_configuracion(Configuracion())
     assert (embeddings.modelo, embeddings.dimension) == ("prov/emb", 1024)
-    cliente = embeddings._cliente
-    assert cliente.model == "prov/emb"
-    assert cliente.openai_api_base == Configuracion().openrouter_url
-    assert cliente.check_embedding_ctx_length is False
+    for tipo in ("document", "query"):
+        cliente = embeddings._clientes[tipo]  # type: ignore[index]
+        assert cliente.model == "prov/emb"
+        assert cliente.openai_api_base == Configuracion().openrouter_url
+        assert cliente.check_embedding_ctx_length is False
+        # Perplexity (y otros) exigen input_type; LangChain no lo manda solo.
+        assert cliente.model_kwargs == {"extra_body": {"input_type": tipo}}
+
+
+def test_consulta_y_documentos_usan_su_propio_tipo() -> None:
+    embeddings = EmbeddingsRemotos("prov/emb", "llave", "https://x", 4, 100)
+    documentos, consultas = ProveedorFalso(), ProveedorFalso()
+    embeddings._clientes = {"document": documentos, "query": consultas}
+    embeddings.generar(["a", "b"])
+    assert embeddings.generar_consulta("¿qué?") == [0.0] * 4
+    assert documentos.pedidos == [["a", "b"]]
+    assert consultas.pedidos == [["¿qué?"]]

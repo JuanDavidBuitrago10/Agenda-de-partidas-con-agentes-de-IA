@@ -12,6 +12,11 @@ Decisiones:
   migración vigente) y ``QA_DIMS_EMBEDDINGS`` debe coincidir. Si el modelo
   devuelve otra dimensión se falla con un mensaje claro, no con un error
   críptico de Postgres.
+- **Documentos y consultas por separado** (como ``embed_documents`` y
+  ``embed_query`` de LangChain): algunos modelos (por ejemplo, los de Perplexity)
+  exigen ``input_type`` y producen vectores distintos para lo que se indexa y
+  para lo que se busca. Se manda siempre: ``document`` al guardar, ``query`` al
+  buscar.
 - **Nada se trunca en silencio**: un texto que supera ``QA_MAX_TOKENS_EMBEDDINGS``
   se rechaza. El conteo es una estimación (no hay tokenizador del modelo remoto),
   conservadora a propósito.
@@ -19,7 +24,7 @@ Decisiones:
 
 import math
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, Literal
 
 from langchain_openai import OpenAIEmbeddings
 from pydantic import SecretStr
@@ -46,6 +51,9 @@ class ErrorDeEmbeddings(RuntimeError):
     """El proveedor de embeddings respondió con un error."""
 
 
+TipoEntrada = Literal["document", "query"]
+
+
 class GeneradorEmbeddings(ABC):
     @property
     @abstractmethod
@@ -59,7 +67,12 @@ class GeneradorEmbeddings(ABC):
 
     @abstractmethod
     def generar(self, textos: list[str]) -> list[list[float]]:
-        """Un vector de ``dimension`` floats por texto, en el mismo orden."""
+        """Un vector de ``dimension`` floats por texto **a indexar**, en el mismo orden."""
+
+    def generar_consulta(self, texto: str) -> list[float]:
+        """El vector de un texto **de búsqueda**. Por defecto, igual que un documento."""
+        [vector] = self.generar([texto])
+        return vector
 
 
 def estimar_tokens(texto: str) -> int:
@@ -81,21 +94,25 @@ class EmbeddingsRemotos(GeneradorEmbeddings):
         self._nombre = modelo
         self._dimension = dimension
         self._max_tokens = max_tokens
-        # ``cliente`` permite inyectar un doble en las pruebas (sin red). Se tipa
-        # como Any: basta con que tenga ``embed_documents``.
-        self._cliente: Any = (
-            cliente
-            if cliente is not None
-            else OpenAIEmbeddings(
+
+        def crear(tipo: TipoEntrada) -> Any:
+            # ``cliente`` permite inyectar un doble en las pruebas (sin red). Se tipa
+            # como Any: basta con que tenga ``embed_documents``.
+            if cliente is not None:
+                return cliente
+            return OpenAIEmbeddings(
                 model=modelo,
                 openai_api_key=SecretStr(api_key),
                 openai_api_base=url,
                 # El chequeo de contexto de LangChain usa tiktoken, que solo sirve
-                # para modelos de OpenAI: aquí el tope lo aplica ``generar``.
+                # para modelos de OpenAI: aquí el tope lo aplica ``_generar``.
                 check_embedding_ctx_length=False,
                 chunk_size=TAMANO_LOTE,
+                # ``input_type`` no es un parámetro del SDK de OpenAI: va en el cuerpo.
+                model_kwargs={"extra_body": {"input_type": tipo}},
             )
-        )
+
+        self._clientes: dict[TipoEntrada, Any] = {t: crear(t) for t in ("document", "query")}
 
     @classmethod
     def desde_configuracion(cls, config: Configuracion) -> "EmbeddingsRemotos":
@@ -117,6 +134,13 @@ class EmbeddingsRemotos(GeneradorEmbeddings):
         return self._dimension
 
     def generar(self, textos: list[str]) -> list[list[float]]:
+        return self._generar(textos, "document")
+
+    def generar_consulta(self, texto: str) -> list[float]:
+        [vector] = self._generar([texto], "query")
+        return vector
+
+    def _generar(self, textos: list[str], tipo: TipoEntrada) -> list[list[float]]:
         if not textos:
             return []
         for indice, texto in enumerate(textos):
@@ -127,7 +151,7 @@ class EmbeddingsRemotos(GeneradorEmbeddings):
                     f"{self._max_tokens} (QA_MAX_TOKENS_EMBEDDINGS). Divide el fragmento."
                 )
         try:
-            vectores: list[list[float]] = self._cliente.embed_documents(textos)
+            vectores: list[list[float]] = self._clientes[tipo].embed_documents(textos)
         except Exception as error:  # el SDK tiene muchas excepciones; todas son "falló"
             raise ErrorDeEmbeddings(
                 f"Falló la llamada al modelo de embeddings {self._nombre}: {error}"

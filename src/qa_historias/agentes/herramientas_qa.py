@@ -150,7 +150,7 @@ def crear_herramientas(fabrica: FabricaConexion, embeddings: GeneradorEmbeddings
             texto=texto, historia_id=historia_id, reunion_id=reunion_id, tipo=tipo, limite=limite
         )
         # El vector se calcula fuera de la transacción: es una llamada de red.
-        [vector] = embeddings.generar([args.texto])
+        vector = embeddings.generar_consulta(args.texto)
         encontrados = en_solo_lectura(
             fabrica,
             lambda c: repositorios.buscar(

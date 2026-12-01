@@ -59,7 +59,7 @@ def test_buscar_devuelve_fragmentos_relevantes(
     pipeline.estructurar("sim-2611", datos, ModeloGuionado(respuesta), 2)
     pipeline.guardar("sim-2611", datos, conexion, embeddings)  # type: ignore[arg-type]
 
-    [vector] = embeddings.generar([pregunta])
+    vector = embeddings.generar_consulta(pregunta)
     resultados = repositorios.buscar(conexion, vector, embeddings.modelo, limite=5)  # type: ignore[arg-type]
 
     print(f"\n{pregunta}")
