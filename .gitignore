@@ -35,3 +35,6 @@ token*.json
 .idea/
 .DS_Store
 Thumbs.db
+
+# Estado local de `uv run langgraph dev`
+.langgraph_api/

@@ -5,7 +5,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
-from tests.unit.clientes_falsos import ClienteGuionado
+from tests.unit.clientes_falsos import ModeloGuionado
 from tests.unit.salida_referencia import salida_referencia
 from typer.testing import CliRunner
 
@@ -30,9 +30,7 @@ def archivos(carpeta: Path) -> dict[str, bytes]:
 
 
 def test_estructura_y_valida(dir_datos: Path) -> None:
-    resultado = pipeline.estructurar(
-        "sim-2611", dir_datos, ClienteGuionado(JSON_VALIDO), "m", 0.0, 1000
-    )
+    resultado = pipeline.estructurar("sim-2611", dir_datos, ModeloGuionado(JSON_VALIDO), 2)
     validos = [v.registro.historia_id for v in resultado.validacion.validos]
     assert validos == ["HU-18", "HU-20", "HU-21"]
     assert resultado.intentos == 1
@@ -43,9 +41,7 @@ def test_solo_deja_estructura_json_en_disco(dir_datos: Path) -> None:
     # `qa guardar` lo lea. Ningún otro archivo cambia (salvo estado.json).
     carpeta = dir_datos / "reuniones" / "sim-2611"
     antes = archivos(carpeta)
-    resultado = pipeline.estructurar(
-        "sim-2611", dir_datos, ClienteGuionado(JSON_VALIDO), "m", 0.0, 1000
-    )
+    resultado = pipeline.estructurar("sim-2611", dir_datos, ModeloGuionado(JSON_VALIDO), 2)
     despues = archivos(carpeta)
 
     cambiados = {n for n in despues if antes.get(n) != despues[n]}
@@ -57,16 +53,14 @@ def test_solo_deja_estructura_json_en_disco(dir_datos: Path) -> None:
 def test_rechazos_se_reportan_sin_tumbar_el_resto(dir_datos: Path) -> None:
     salida = salida_referencia()
     salida["historias"][2]["historia_id"] = "HU-99"
-    resultado = pipeline.estructurar(
-        "sim-2611", dir_datos, ClienteGuionado(json.dumps(salida)), "m", 0.0, 1000
-    )
+    resultado = pipeline.estructurar("sim-2611", dir_datos, ModeloGuionado(json.dumps(salida)), 2)
     assert len(resultado.validacion.validos) == 2
     assert resultado.validacion.rechazados[0].historia_id == "HU-99"
 
 
 def test_sin_linea_de_tiempo(tmp_path: Path) -> None:
     with pytest.raises(ReunionNoEncontrada, match="qa preprocesar"):
-        pipeline.estructurar("sim-2611", tmp_path, ClienteGuionado(), "m", 0.0, 1000)
+        pipeline.estructurar("sim-2611", tmp_path, ModeloGuionado(), 2)
 
 
 # --- CLI ----------------------------------------------------------------------------------
@@ -82,10 +76,10 @@ def entorno_cli(dir_datos: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def usar_cliente(monkeypatch: pytest.MonkeyPatch, *respuestas: str) -> None:
-    def falso(config: Configuracion) -> ClienteGuionado:
-        return ClienteGuionado(*respuestas)
+    def falso(config: Configuracion, agente: str) -> ModeloGuionado:
+        return ModeloGuionado(*respuestas)
 
-    monkeypatch.setattr(cli, "crear_cliente", falso)
+    monkeypatch.setattr(cli, "crear_modelo", falso)
 
 
 @pytest.mark.usefixtures("entorno_cli")

@@ -9,19 +9,20 @@ reunión, 2 modo no disponible.
 """
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from enum import StrEnum
 from typing import Annotated
 
 import typer
+from langchain_core.language_models import BaseChatModel
 from pydantic import ValidationError
 
 from qa_historias import pipeline
 from qa_historias.agentes import qa as agente_qa
-from qa_historias.agentes.cliente import ClienteLLM, ClienteOpenRouter, ErrorDelModelo
+from qa_historias.agentes.cliente import ErrorDelModelo, NombreAgente, crear_modelo_chat
 from qa_historias.agentes.estructurador import RespuestaNoJson
-from qa_historias.agentes.herramientas_qa import HerramientasQA
-from qa_historias.config import Configuracion, ConfiguracionIncompleta
+from qa_historias.agentes.herramientas_qa import crear_herramientas
+from qa_historias.config import Configuracion, ConfiguracionIncompleta, activar_trazas
 from qa_historias.dominio.validacion import SalidaInvalida
 from qa_historias.ingesta import ModoNoDisponible, crear_fuente
 from qa_historias.ingesta.base import IdDeReunionInvalido, ReunionNoEncontrada
@@ -29,8 +30,10 @@ from qa_historias.logs import configurar_logs
 from qa_historias.persistencia.db import BaseNoDisponible, aplicar_migraciones, conectar
 from qa_historias.persistencia.embeddings import (
     DimensionIncorrecta,
-    EmbeddingsLocales,
+    EmbeddingsRemotos,
+    ErrorDeEmbeddings,
     GeneradorEmbeddings,
+    TextoDemasiadoLargo,
 )
 from qa_historias.persistencia.repositorios import Conexion
 from qa_historias.preprocesamiento.linea_tiempo import LineaDeTiempoInvalida
@@ -51,6 +54,7 @@ class ModoCli(StrEnum):
 def principal() -> None:
     """Se ejecuta antes de cualquier comando."""
     configurar_logs(Configuracion().nivel_log)
+    activar_trazas()
 
 
 @app.command("ingest")
@@ -138,9 +142,9 @@ def preprocesar(
         )
 
 
-def crear_cliente(config: Configuracion) -> ClienteLLM:
-    """Único punto donde se construye el cliente real. Las pruebas lo reemplazan."""
-    return ClienteOpenRouter(config.requerir("openrouter_api_key"), config.openrouter_url)
+def crear_modelo(config: Configuracion, agente: NombreAgente) -> BaseChatModel:
+    """Único punto donde la CLI construye un modelo real. Las pruebas lo reemplazan."""
+    return crear_modelo_chat(config, agente)
 
 
 @app.command("estructurar")
@@ -150,15 +154,13 @@ def estructurar(
     """Llama al agente y valida; imprime el resultado y lo deja en disco (no en la base)."""
     config = Configuracion()
     try:
-        modelo = config.requerir("modelo_estructurador")
-        cliente = crear_cliente(config)
+        modelo = crear_modelo(config, "estructurador")
         resultado = pipeline.estructurar(
             reunion,
             config.dir_datos,
-            cliente,
             modelo,
-            config.temperatura_estructurador,
-            config.max_tokens_estructurador,
+            config.max_intentos_estructurador,
+            config.max_reintentos_llm,
         )
     except ConfiguracionIncompleta as error:
         typer.echo(f"Error: {error}", err=True)
@@ -214,7 +216,7 @@ def _abrir_base(config: Configuracion) -> Iterator[Conexion]:
 
 def crear_embeddings(config: Configuracion) -> GeneradorEmbeddings:
     """Único punto donde se construye el generador real. Las pruebas lo reemplazan."""
-    return EmbeddingsLocales(config.requerir("modelo_embeddings"))
+    return EmbeddingsRemotos.desde_configuracion(config)
 
 
 @app.command("migrar")
@@ -233,8 +235,9 @@ def guardar(
     """Persiste registros, eventos y fragmentos con embeddings (RF-09)."""
     config = Configuracion()
     try:
-        embeddings = crear_embeddings(config)
+        # Primero la base: sin ella no hay dónde guardar, y es el error más útil.
         with _abrir_base(config) as conexion:
+            embeddings = crear_embeddings(config)
             resumen = pipeline.guardar(reunion, config.dir_datos, conexion, embeddings)
     except ConfiguracionIncompleta as error:
         typer.echo(f"Error: {error}", err=True)
@@ -266,8 +269,7 @@ def run(
     config = Configuracion()
     try:
         fuente = crear_fuente(modo.value if modo is not None else config.modo, config)
-        modelo = config.requerir("modelo_estructurador")
-        cliente = crear_cliente(config)
+        modelo = crear_modelo(config, "estructurador")
         embeddings = crear_embeddings(config)
         with _abrir_base(config) as conexion:
             llamada = pipeline.ingerir(fuente, reunion, config.dir_datos)
@@ -280,10 +282,9 @@ def run(
                 estructura = pipeline.estructurar(
                     rid,
                     config.dir_datos,
-                    cliente,
                     modelo,
-                    config.temperatura_estructurador,
-                    config.max_tokens_estructurador,
+                    config.max_intentos_estructurador,
+                    config.max_reintentos_llm,
                 )
                 resumen = pipeline.guardar(rid, config.dir_datos, conexion, embeddings)
                 typer.echo(
@@ -306,6 +307,8 @@ def run(
         SalidaInvalida,
         ErrorDelModelo,
         DimensionIncorrecta,
+        TextoDemasiadoLargo,
+        ErrorDeEmbeddings,
         pipeline.PreprocesamientoNoDisponible,
         LineaDeTiempoInvalida,
     ) as error:
@@ -323,21 +326,23 @@ def ask(
     """Pregunta al agente de QA desde la terminal. No guarda la conversación."""
     config = Configuracion()
     try:
-        modelo = config.requerir("modelo_qa")
-        cliente = crear_cliente(config)
+        modelo = crear_modelo(config, "qa")
         embeddings = crear_embeddings(config)
         with _abrir_base(config) as conexion:
-            herramientas = HerramientasQA(conexion, embeddings)
-            for evento in agente_qa.responder(
-                pregunta,
-                [],
-                cliente,
-                herramientas,
+
+            def fabrica() -> nullcontext[Conexion]:
+                # Las herramientas reusan la conexión del comando (no la cierran).
+                return nullcontext(conexion)
+
+            agente = agente_qa.construir_agente(
                 modelo,
-                config.temperatura_qa,
-                config.max_tokens_qa,
+                crear_herramientas(fabrica, embeddings),
+                fabrica,
+                embeddings.modelo,
                 config.max_rondas_qa,
-            ):
+                config.max_reintentos_llm,
+            )
+            for evento in agente_qa.responder(pregunta, [], agente):
                 if isinstance(evento, agente_qa.EventoTexto):
                     typer.echo(evento.texto, nl=False)
                 elif isinstance(evento, agente_qa.EventoHerramienta):
@@ -348,7 +353,7 @@ def ask(
     except ConfiguracionIncompleta as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
-    except ErrorDelModelo as error:
+    except (ErrorDelModelo, ErrorDeEmbeddings) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from error
 

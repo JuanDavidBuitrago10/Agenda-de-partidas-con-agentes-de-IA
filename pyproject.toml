@@ -13,12 +13,14 @@ dependencies = [
     # zoneinfo necesita la base de zonas horarias; Windows no la trae.
     "tzdata>=2024.1",
     # SDK de OpenAI apuntando a OpenRouter (API compatible).
-    "openai>=1.50",
     "psycopg[binary]>=3.2",
     "pgvector>=0.3",
-    "sentence-transformers>=3.0",
     "fastapi>=0.115",
     "uvicorn>=0.32",
+    "langchain>=1",
+    "langchain-openai>=1.8.5",
+    "langgraph>=1.2.25",
+    "langsmith>=0.16.3",
 ]
 
 [project.scripts]
@@ -27,6 +29,7 @@ qa = "qa_historias.cli:app"
 [dependency-groups]
 dev = [
     "httpx>=0.27",
+    "langgraph-cli[inmem]>=0.4.44",
     "mypy>=1.13",
     "pytest>=8.3",
     "pytest-cov>=6.0",

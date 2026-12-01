@@ -1,14 +1,14 @@
 """API HTTP con FastAPI (RF-11) que además sirve la web de QA (RF-12).
 
 Endpoints: ``GET /historias``, ``GET /historias/{id}``, ``GET /reuniones``,
-``POST /chat`` (streaming) y ``GET /conversaciones/{id}``. La documentación
+``POST /chat`` (streaming), ``GET /conversaciones`` y ``GET /conversaciones/{id}``. La documentación
 OpenAPI la genera FastAPI en ``/docs``.
 
 Decisiones:
 
 - **La API es código, no agente**: consulta la base, llama al agente de QA y
   **guarda la conversación** (el agente solo emite eventos).
-- **Servicios inyectables**: conexión, cliente del modelo y embeddings vienen de
+- **Servicios inyectables**: conexión, modelo de chat y embeddings vienen de
   un objeto ``Servicios``. En producción se construyen desde la configuración;
   en las pruebas se reemplazan por dobles.
 - **Streaming con Server-Sent Events**: ``POST /chat`` responde
@@ -21,28 +21,34 @@ import json
 import logging
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, Field
 
 from qa_historias.agentes import qa as agente_qa
-from qa_historias.agentes.cliente import ClienteLLM, ClienteOpenRouter, ErrorDelModelo
-from qa_historias.agentes.herramientas_qa import HerramientasQA
-from qa_historias.config import Configuracion
+from qa_historias.agentes.cliente import ErrorDelModelo, crear_modelo_chat
+from qa_historias.agentes.herramientas_qa import crear_herramientas
+from qa_historias.config import Configuracion, activar_trazas
 from qa_historias.persistencia import repositorios
 from qa_historias.persistencia.db import aplicar_migraciones, conectar
-from qa_historias.persistencia.embeddings import EmbeddingsLocales, GeneradorEmbeddings
+from qa_historias.persistencia.embeddings import (
+    EmbeddingsRemotos,
+    ErrorDeEmbeddings,
+    GeneradorEmbeddings,
+)
 from qa_historias.persistencia.repositorios import (
     Captura,
     Conexion,
     Conversacion,
     MensajeConversacion,
     RegistroEnReunion,
+    ResumenConversacion,
     ResumenHistoria,
     ResumenReunion,
 )
@@ -60,25 +66,24 @@ class Servicios:
         self,
         config: Configuracion,
         fabrica_conexion: Callable[[], Conexion],
-        fabrica_cliente: Callable[[], ClienteLLM],
+        fabrica_modelo: Callable[[], BaseChatModel],
         fabrica_embeddings: Callable[[], GeneradorEmbeddings],
     ) -> None:
         self.config = config
         self._fabrica_conexion = fabrica_conexion
-        self._fabrica_cliente = fabrica_cliente
+        self._fabrica_modelo = fabrica_modelo
         self._fabrica_embeddings = fabrica_embeddings
-        self._cliente: ClienteLLM | None = None
+        self._modelo: BaseChatModel | None = None
         self._embeddings: GeneradorEmbeddings | None = None
 
     @classmethod
     def desde_configuracion(cls, config: Configuracion) -> "Servicios":
+        activar_trazas()
         return cls(
             config,
             fabrica_conexion=lambda: conectar(config.requerir("database_url")),
-            fabrica_cliente=lambda: ClienteOpenRouter(
-                config.requerir("openrouter_api_key"), config.openrouter_url
-            ),
-            fabrica_embeddings=lambda: EmbeddingsLocales(config.requerir("modelo_embeddings")),
+            fabrica_modelo=lambda: crear_modelo_chat(config, "qa"),
+            fabrica_embeddings=lambda: EmbeddingsRemotos.desde_configuracion(config),
         )
 
     @contextmanager
@@ -90,10 +95,10 @@ class Servicios:
             conexion.close()
 
     @property
-    def cliente(self) -> ClienteLLM:
-        if self._cliente is None:
-            self._cliente = self._fabrica_cliente()
-        return self._cliente
+    def modelo(self) -> BaseChatModel:
+        if self._modelo is None:
+            self._modelo = self._fabrica_modelo()
+        return self._modelo
 
     @property
     def embeddings(self) -> GeneradorEmbeddings:
@@ -184,6 +189,13 @@ def crear_app(servicios: Servicios | None = None) -> FastAPI:
             raise HTTPException(404, f"No se encontró el video de {reunion_id}")
         return FileResponse(ruta, media_type="video/mp4")
 
+    @app.get("/conversaciones", response_model=list[ResumenConversacion], tags=["chat"])
+    def listar_conversaciones(
+        conexion: ConexionDep, limite: Annotated[int, Query(ge=1, le=200)] = 50
+    ) -> list[ResumenConversacion]:
+        """Conversaciones guardadas, de la más reciente a la más antigua, para retomarlas."""
+        return repositorios.listar_conversaciones(conexion, limite)
+
     @app.get("/conversaciones/{conversacion_id}", response_model=Conversacion, tags=["chat"])
     def obtener_conversacion(conversacion_id: uuid.UUID, conexion: ConexionDep) -> Conversacion:
         conversacion = repositorios.obtener_conversacion(conexion, conversacion_id)
@@ -241,16 +253,22 @@ def _flujo_chat(
     pregunta_registrada = MensajeConversacion(rol="usuario", texto=pregunta, en=datetime.now(UTC))
     with servicios.conexion() as conexion:
         try:
-            herramientas = HerramientasQA(conexion, servicios.embeddings)
-            for evento in agente_qa.responder(
-                pregunta,
-                previos,
-                servicios.cliente,
-                herramientas,
-                config.requerir("modelo_qa"),
-                config.temperatura_qa,
-                config.max_tokens_qa,
+            embeddings = servicios.embeddings
+
+            def fabrica() -> nullcontext[Conexion]:
+                # Las herramientas reusan la conexión de la petición (no la cierran).
+                return nullcontext(conexion)
+
+            agente = agente_qa.construir_agente(
+                servicios.modelo,
+                crear_herramientas(fabrica, embeddings),
+                fabrica,
+                embeddings.modelo,
                 config.max_rondas_qa,
+                config.max_reintentos_llm,
+            )
+            for evento in agente_qa.responder(
+                pregunta, previos, agente, {"conversacion_id": str(conversacion_id)}
             ):
                 if isinstance(evento, agente_qa.EventoTexto):
                     yield _sse("texto", {"texto": evento.texto})
@@ -278,7 +296,9 @@ def _flujo_chat(
         except Exception as error:  # el cliente ya recibió 200: el error viaja como evento
             log.exception("falló el chat")
             mensaje = (
-                str(error) if isinstance(error, ErrorDelModelo) else "Error interno del servidor"
+                str(error)
+                if isinstance(error, ErrorDelModelo | ErrorDeEmbeddings)
+                else "Error interno del servidor"
             )
             repositorios.agregar_mensajes(
                 conexion,

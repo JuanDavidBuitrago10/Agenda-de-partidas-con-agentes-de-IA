@@ -15,6 +15,7 @@ Decisiones:
   secreto ni un nombre de modelo, así que sí tiene valor por defecto.
 """
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -68,11 +69,24 @@ class Configuracion(BaseSettings):
     openrouter_api_key: SecretStr | None = None
     openrouter_url: str = "https://openrouter.ai/api/v1"
 
+    # --- Reintentos ante fallos transitorios del proveedor ----------------------------
+    # Timeouts, 429, 5xx: los reintenta el código con espera exponencial
+    # (ModelRetryMiddleware / ToolRetryMiddleware). No confundir con las rondas del agente.
+    max_reintentos_llm: int = Field(default=2, ge=0)
+
     # --- Estructurador --------------------------------------------------------------
     # Temperatura 0: misma línea de tiempo, misma salida (en lo posible). El
     # criterio de la fase 3 pide acertar 3 de 3 ejecuciones.
     temperatura_estructurador: float = Field(default=0.0, ge=0, le=2)
     max_tokens_estructurador: int = Field(default=8000, gt=0)
+    # Intentos para obtener JSON válido (RF-08): el primero + los reintentos con el error.
+    max_intentos_estructurador: int = Field(default=2, gt=0)
+
+    # --- Embeddings remotos (OpenRouter) ------------------------------------------------
+    # La dimensión debe coincidir con la columna vector(N) de la migración vigente.
+    dims_embeddings: int = Field(default=1024, gt=0)
+    # Tope de tokens por texto. Un texto más largo se rechaza: nunca se trunca en silencio.
+    max_tokens_embeddings: int = Field(default=8000, gt=0)
 
     # --- Agente de QA (fase 5) --------------------------------------------------------
     temperatura_qa: float = Field(default=0.0, ge=0, le=2)
@@ -120,3 +134,41 @@ class Configuracion(BaseSettings):
 def obtener_configuracion() -> Configuracion:
     """Instancia única por proceso. En pruebas se crea ``Configuracion()`` directo."""
     return Configuracion()
+
+
+class ConfiguracionTrazas(BaseSettings):
+    """Variables de LangSmith. Llevan su prefijo propio (``LANGSMITH_``) porque las
+    lee directamente el SDK de LangSmith, no el proyecto."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="LANGSMITH_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    tracing: str | None = None
+    api_key: SecretStr | None = None
+    endpoint: str | None = None
+    project: str | None = None
+    hide_inputs: str | None = None
+    hide_outputs: str | None = None
+    agent_id: str | None = None
+    agent_environment: str | None = None
+
+
+def activar_trazas() -> bool:
+    """Copia ``LANGSMITH_*`` del ``.env`` al entorno del proceso.
+
+    pydantic-settings lee el ``.env`` pero no exporta nada a ``os.environ``, y el
+    SDK de LangSmith solo mira ``os.environ``. Lo que ya está en el entorno gana
+    (así ``tests/conftest.py`` puede apagar las trazas). Devuelve si quedan activas.
+    """
+    trazas = ConfiguracionTrazas()
+    for campo in ConfiguracionTrazas.model_fields:
+        valor = getattr(trazas, campo)
+        if isinstance(valor, SecretStr):
+            valor = valor.get_secret_value()
+        if valor:
+            os.environ.setdefault(f"LANGSMITH_{campo.upper()}", str(valor))
+    return os.environ.get("LANGSMITH_TRACING", "").lower() == "true"

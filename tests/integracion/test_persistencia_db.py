@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
-from tests.unit.clientes_falsos import ClienteGuionado
+from tests.unit.clientes_falsos import ModeloGuionado
 from tests.unit.embeddings_falsos import EmbeddingsFalsos
 from tests.unit.salida_referencia import salida_referencia
 
@@ -30,9 +30,7 @@ def preparar(fixtures: Path, dir_datos: Path, salida: dict[str, Any] | None = No
     for parte in llamada.reuniones:
         pipeline.preprocesar(parte.reunion_id, dir_datos, UTC)
         respuesta = json.dumps(salida or salida_referencia(), ensure_ascii=False)
-        pipeline.estructurar(
-            parte.reunion_id, dir_datos, ClienteGuionado(respuesta), "m", 0.0, 1000
-        )
+        pipeline.estructurar(parte.reunion_id, dir_datos, ModeloGuionado(respuesta), 2)
         ids.append(parte.reunion_id)
     return ids
 
@@ -184,7 +182,7 @@ def test_historia_en_dos_reuniones_tiene_dos_registros(
         pipeline.ingerir(FuenteSimulada(fixtures), llamada, datos)
         pipeline.preprocesar(llamada, datos, UTC)
         respuesta = json.dumps(salida_referencia(), ensure_ascii=False)
-        pipeline.estructurar(llamada, datos, ClienteGuionado(respuesta), "m", 0.0, 1000)
+        pipeline.estructurar(llamada, datos, ModeloGuionado(respuesta), 2)
         pipeline.guardar(llamada, datos, conexion, EmbeddingsFalsos())
 
     filas = conexion.execute(
@@ -257,11 +255,11 @@ def test_lo_guardado_sobrevive_al_cerrar_la_conexion(url_pruebas: str, dir_datos
     # Regresión: sin autocommit, todo quedaba en una transacción implícita que se
     # deshacía al cerrar. Las otras pruebas no lo veían porque leían por la misma
     # conexión que escribió.
+    from tests.integracion.conftest import reiniciar_esquema_de_pruebas
+
     from qa_historias.persistencia.db import conectar
 
-    with psycopg.connect(url_pruebas, autocommit=True) as limpieza:
-        limpieza.execute("DROP SCHEMA public CASCADE")
-        limpieza.execute("CREATE SCHEMA public")
+    reiniciar_esquema_de_pruebas(url_pruebas)
 
     escritura = conectar(url_pruebas)
     aplicar_migraciones(escritura)
@@ -274,4 +272,7 @@ def test_lo_guardado_sobrevive_al_cerrar_la_conexion(url_pruebas: str, dir_datos
         assert contar(lectura, "eventos") == 40
         assert contar(lectura, "fragmentos") == resumen.fragmentos
         aplicadas = lectura.execute("SELECT nombre FROM migraciones_aplicadas").fetchall()
-        assert [f[0] for f in aplicadas] == ["001_esquema_inicial.sql"]
+        assert [f[0] for f in aplicadas] == [
+            "001_esquema_inicial.sql",
+            "002_embeddings_1024.sql",
+        ]

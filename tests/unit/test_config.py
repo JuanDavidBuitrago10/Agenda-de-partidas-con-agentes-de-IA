@@ -70,3 +70,19 @@ def test_zona_horaria_invalida(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("QA_ZONA_HORARIA", "Marte/Olympus")
     with pytest.raises(ValueError, match="Zona horaria"):
         Configuracion()
+
+
+def test_activar_trazas_respeta_el_entorno(monkeypatch: pytest.MonkeyPatch) -> None:
+    # conftest deja LANGSMITH_TRACING=false: lo del entorno gana sobre el .env.
+    from qa_historias.config import activar_trazas
+
+    assert activar_trazas() is False
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    assert activar_trazas() is True
+
+
+def test_env_example_documenta_langsmith() -> None:
+    texto = (RAIZ / ".env.example").read_text(encoding="utf-8")
+    for variable in ("LANGSMITH_TRACING=", "LANGSMITH_API_KEY=", "LANGSMITH_PROJECT="):
+        assert f"\n{variable}" in texto
+    assert "\nLANGSMITH_API_KEY=\n" in texto  # la llave nunca va en el ejemplo

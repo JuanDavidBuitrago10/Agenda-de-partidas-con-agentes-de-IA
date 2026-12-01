@@ -9,7 +9,10 @@ import hashlib
 import math
 import re
 
-from qa_historias.persistencia.embeddings import DIMENSION, GeneradorEmbeddings
+from qa_historias.persistencia.embeddings import GeneradorEmbeddings
+
+# Igual que la columna vector(1024) de la migración 002.
+DIMENSION = 1024
 
 
 class EmbeddingsFalsos(GeneradorEmbeddings):
@@ -20,6 +23,10 @@ class EmbeddingsFalsos(GeneradorEmbeddings):
     @property
     def modelo(self) -> str:
         return self._nombre
+
+    @property
+    def dimension(self) -> int:
+        return DIMENSION
 
     def generar(self, textos: list[str]) -> list[list[float]]:
         self.llamadas += 1

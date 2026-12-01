@@ -1,30 +1,42 @@
 """Herramientas del agente de QA (RF-10). **Todas son de solo lectura.**
 
-El agente decide cuál usar y con qué argumentos; este módulo las ejecuta.
+Son ``@tool`` de LangChain cuyos argumentos son modelos Pydantic v2
+(``args_schema``): el esquema que ve el modelo y la validación de lo que manda
+salen de la misma clase. Si los argumentos son inválidos o la herramienta no
+existe, el nodo de herramientas le devuelve el error **al modelo** (para que
+corrija) en lugar de romper la conversación.
+
 Solo lectura, en dos capas:
 
 1. Ninguna herramienta llama a funciones de escritura de ``repositorios``.
 2. Cada ejecución corre dentro de una transacción ``READ ONLY`` de Postgres: si
    por error una consulta intentara escribir, la base la rechazaría.
 
-Los argumentos que manda el modelo se validan con Pydantic. Si son inválidos o
-la herramienta no existe, se le devuelve el error **al modelo** (para que
-corrija) en lugar de romper la conversación.
+Cada herramienta responde ``(contenido, artefacto)``: el contenido (JSON) es
+para el modelo; el artefacto (``HerramientaUsada``) es para los eventos y para
+guardar junto a la respuesta. Así el registro no depende de volver a parsear lo
+que vio el modelo.
+
+La conexión llega como **fábrica** (``FabricaConexion``): la API presta la
+conexión de la petición; ``langgraph dev`` abre una por llamada.
 """
 
 import json
 from collections.abc import Callable
-from typing import Any, Literal, Protocol
+from contextlib import AbstractContextManager
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from langchain_core.tools import BaseTool, tool
+from pydantic import BaseModel, ConfigDict, Field
 
-from qa_historias.agentes.cliente import DefinicionHerramienta
 from qa_historias.dominio.modelos import PATRON_HISTORIA_ID
 from qa_historias.persistencia import repositorios
 from qa_historias.persistencia.embeddings import GeneradorEmbeddings
-from qa_historias.persistencia.repositorios import Conexion, HerramientaUsada
+from qa_historias.persistencia.repositorios import Conexion, HerramientaUsada, MarcasDelEntorno
 
-# --- Argumentos ----------------------------------------------------------------------
+FabricaConexion = Callable[[], AbstractContextManager[Conexion]]
+
+# --- Argumentos (Pydantic v2) -------------------------------------------------------------
 
 
 class _Args(BaseModel):
@@ -52,146 +64,115 @@ class ArgsBuscar(_Args):
     limite: int = Field(default=8, ge=1, le=20)
 
 
-class ResultadoHerramienta(BaseModel):
-    """Lo que vuelve al modelo (texto JSON) y lo que se registra junto a la respuesta."""
+NOMBRES_HERRAMIENTAS = ("listar_historias", "obtener_historia", "buscar", "ver_capturas")
 
-    para_el_modelo: str
-    registro: HerramientaUsada
+Resultado = tuple[str, HerramientaUsada]
 
 
-class EjecutorHerramientas(Protocol):
-    """Lo que el agente necesita de sus herramientas. Las pruebas usan uno falso."""
-
-    @property
-    def definiciones(self) -> list[DefinicionHerramienta]: ...
-
-    def ejecutar(self, nombre: str, argumentos_json: str) -> ResultadoHerramienta: ...
+# --- Ejecución de solo lectura -------------------------------------------------------------
 
 
-# --- Definiciones que ve el modelo -----------------------------------------------------------
-
-_DESCRIPCIONES: dict[str, tuple[str, type[_Args]]] = {
-    "listar_historias": (
-        "Lista todas las historias de usuario registradas, con las reuniones donde se "
-        "discutieron y si alguna está marcada para revisión.",
-        ArgsListarHistorias,
-    ),
-    "obtener_historia": (
-        "Devuelve el registro completo de una historia en cada reunión: segmentos, resumen, "
-        "comportamiento esperado, casos de prueba con su minuto, casos borde, preguntas "
-        "abiertas, confianza y si está marcado para revisión.",
-        ArgsHistoria,
-    ),
-    "buscar": (
-        "Búsqueda semántica en lo dicho y mostrado en las reuniones (y en los tramos que no "
-        "se asignaron a ninguna historia). Devuelve fragmentos con reunión, fecha, minuto e "
-        "historia (null si no se asignó a ninguna).",
-        ArgsBuscar,
-    ),
-    "ver_capturas": (
-        "Lista las capturas de pantalla clave de una historia, con reunión, minuto y descripción.",
-        ArgsHistoria,
-    ),
-}
+def en_solo_lectura[T](fabrica: FabricaConexion, consulta: Callable[[Conexion], T]) -> T:
+    """Corre ``consulta`` dentro de una transacción ``READ ONLY``."""
+    with fabrica() as conexion, conexion.transaction():
+        conexion.execute("SET TRANSACTION READ ONLY")
+        return consulta(conexion)
 
 
-def _esquema(modelo: type[_Args]) -> dict[str, Any]:
-    esquema = modelo.model_json_schema()
-    esquema.pop("title", None)
-    return esquema
+def _resultado(nombre: str, argumentos: _Args, datos: Any) -> Resultado:
+    cantidad = len(datos) if isinstance(datos, list) else None
+    if isinstance(datos, dict) and "registros" in datos:
+        cantidad = len(datos["registros"])
+    return (
+        json.dumps(datos, ensure_ascii=False, default=str),
+        HerramientaUsada(
+            nombre=nombre,
+            argumentos=argumentos.model_dump(exclude_none=True),
+            resultados=cantidad,
+        ),
+    )
 
 
-DEFINICIONES = [
-    DefinicionHerramienta(nombre=nombre, descripcion=descripcion, parametros=_esquema(args))
-    for nombre, (descripcion, args) in _DESCRIPCIONES.items()
-]
+def leer_marcas(fabrica: FabricaConexion) -> MarcasDelEntorno:
+    """Marcas que dejó el pipeline (estigmergia), leídas en solo lectura."""
+    return en_solo_lectura(fabrica, repositorios.marcas_del_entorno)
 
 
-# --- Implementación ---------------------------------------------------------------------------
+# --- Herramientas ----------------------------------------------------------------------------
 
 
-class HerramientasQA:
-    def __init__(self, conexion: Conexion, embeddings: GeneradorEmbeddings) -> None:
-        self._conexion = conexion
-        self._embeddings = embeddings
+def crear_herramientas(fabrica: FabricaConexion, embeddings: GeneradorEmbeddings) -> list[BaseTool]:
+    """Las cuatro herramientas, ligadas a una fuente de conexiones y a los embeddings."""
 
-    @property
-    def definiciones(self) -> list[DefinicionHerramienta]:
-        return DEFINICIONES
-
-    def ejecutar(self, nombre: str, argumentos_json: str) -> ResultadoHerramienta:
-        try:
-            crudos = json.loads(argumentos_json or "{}")
-        except json.JSONDecodeError as error:
-            return _error(nombre, {}, f"Los argumentos no son JSON válido: {error}")
-        if not isinstance(crudos, dict):
-            return _error(nombre, {}, "Los argumentos deben ser un objeto JSON")
-
-        implementaciones: dict[str, Callable[[Any], Any]] = {
-            "listar_historias": self._listar_historias,
-            "obtener_historia": self._obtener_historia,
-            "buscar": self._buscar,
-            "ver_capturas": self._ver_capturas,
-        }
-        if nombre not in implementaciones:
-            return _error(nombre, crudos, f"No existe la herramienta {nombre!r}")
-        try:
-            argumentos = _DESCRIPCIONES[nombre][1].model_validate(crudos)
-        except ValidationError as error:
-            return _error(nombre, crudos, f"Argumentos inválidos: {error.errors()}")
-
-        with self._conexion.transaction():
-            self._conexion.execute("SET TRANSACTION READ ONLY")
-            resultado = implementaciones[nombre](argumentos)
-
-        cantidad = len(resultado) if isinstance(resultado, list) else None
-        if isinstance(resultado, dict) and "registros" in resultado:
-            cantidad = len(resultado["registros"])
-        return ResultadoHerramienta(
-            para_el_modelo=json.dumps(resultado, ensure_ascii=False, default=str),
-            registro=HerramientaUsada(
-                nombre=nombre,
-                argumentos=argumentos.model_dump(exclude_none=True),
-                resultados=cantidad,
-            ),
+    @tool(
+        "listar_historias",
+        args_schema=ArgsListarHistorias,
+        response_format="content_and_artifact",
+    )
+    def listar_historias() -> Resultado:
+        """Lista todas las historias de usuario registradas, con las reuniones donde se
+        discutieron y si alguna está marcada para revisión."""
+        datos = en_solo_lectura(
+            fabrica,
+            lambda c: [h.model_dump(mode="json") for h in repositorios.listar_historias(c)],
         )
+        return _resultado("listar_historias", ArgsListarHistorias(), datos)
 
-    def _listar_historias(self, _: ArgsListarHistorias) -> list[dict[str, Any]]:
-        return [h.model_dump(mode="json") for h in repositorios.listar_historias(self._conexion)]
-
-    def _obtener_historia(self, args: ArgsHistoria) -> dict[str, Any]:
-        registros = repositorios.obtener_registros(self._conexion, args.historia_id)
-        if not registros:
-            return {
-                "historia_id": args.historia_id,
-                "registros": [],
-                "nota": "Esa historia no está en las reuniones registradas.",
-            }
-        return {
+    @tool("obtener_historia", args_schema=ArgsHistoria, response_format="content_and_artifact")
+    def obtener_historia(historia_id: str) -> Resultado:
+        """Devuelve el registro completo de una historia en cada reunión: segmentos, resumen,
+        comportamiento esperado, casos de prueba con su minuto, casos borde, preguntas
+        abiertas, confianza y si está marcado para revisión."""
+        args = ArgsHistoria(historia_id=historia_id)
+        registros = en_solo_lectura(
+            fabrica, lambda c: repositorios.obtener_registros(c, args.historia_id)
+        )
+        datos: dict[str, Any] = {
             "historia_id": args.historia_id,
             "registros": [r.model_dump(mode="json") for r in registros],
         }
+        if not registros:
+            datos["nota"] = "Esa historia no está en las reuniones registradas."
+        return _resultado("obtener_historia", args, datos)
 
-    def _buscar(self, args: ArgsBuscar) -> list[dict[str, Any]]:
-        [vector] = self._embeddings.generar([args.texto])
-        encontrados = repositorios.buscar(
-            self._conexion,
-            vector,
-            self._embeddings.modelo,
-            limite=args.limite,
-            historia_id=args.historia_id,
-            reunion_id=args.reunion_id,
-            tipo=args.tipo,
+    @tool("buscar", args_schema=ArgsBuscar, response_format="content_and_artifact")
+    def buscar(
+        texto: str,
+        historia_id: str | None = None,
+        reunion_id: str | None = None,
+        tipo: Literal["voz", "pantalla", "registro"] | None = None,
+        limite: int = 8,
+    ) -> Resultado:
+        """Búsqueda semántica en lo dicho y mostrado en las reuniones (y en los tramos que no
+        se asignaron a ninguna historia). Devuelve fragmentos con reunión, fecha, minuto e
+        historia (null si no se asignó a ninguna)."""
+        args = ArgsBuscar(
+            texto=texto, historia_id=historia_id, reunion_id=reunion_id, tipo=tipo, limite=limite
         )
-        return [f.model_dump(mode="json") for f in encontrados]
+        # El vector se calcula fuera de la transacción: es una llamada de red.
+        vector = embeddings.generar_consulta(args.texto)
+        encontrados = en_solo_lectura(
+            fabrica,
+            lambda c: repositorios.buscar(
+                c,
+                vector,
+                embeddings.modelo,
+                limite=args.limite,
+                historia_id=args.historia_id,
+                reunion_id=args.reunion_id,
+                tipo=args.tipo,
+            ),
+        )
+        return _resultado("buscar", args, [f.model_dump(mode="json") for f in encontrados])
 
-    def _ver_capturas(self, args: ArgsHistoria) -> list[dict[str, Any]]:
-        capturas = repositorios.obtener_capturas(self._conexion, args.historia_id)
-        return [c.model_dump(mode="json") for c in capturas]
+    @tool("ver_capturas", args_schema=ArgsHistoria, response_format="content_and_artifact")
+    def ver_capturas(historia_id: str) -> Resultado:
+        """Lista las capturas de pantalla clave de una historia, con reunión, minuto y
+        descripción."""
+        args = ArgsHistoria(historia_id=historia_id)
+        capturas = en_solo_lectura(
+            fabrica, lambda c: repositorios.obtener_capturas(c, args.historia_id)
+        )
+        return _resultado("ver_capturas", args, [c.model_dump(mode="json") for c in capturas])
 
-
-def _error(nombre: str, argumentos: dict[str, Any], mensaje: str) -> ResultadoHerramienta:
-    return ResultadoHerramienta(
-        para_el_modelo=json.dumps({"error": mensaje}, ensure_ascii=False),
-        registro=HerramientaUsada(nombre=nombre, argumentos=argumentos, error=mensaje),
-    )
+    return [listar_historias, obtener_historia, buscar, ver_capturas]

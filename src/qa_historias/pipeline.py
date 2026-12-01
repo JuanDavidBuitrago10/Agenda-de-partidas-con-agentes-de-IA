@@ -26,10 +26,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, Field, TypeAdapter
 
 from qa_historias.agentes import estructurador as agente_estructurador
-from qa_historias.agentes.cliente import ClienteLLM, ConsumoLLM
+from qa_historias.agentes.cliente import ConsumoLLM
 from qa_historias.dominio.modelos import EventoPantalla, LineaDeTiempo
 from qa_historias.dominio.validacion import ResultadoValidacion, validar_salida
 from qa_historias.ingesta.base import (
@@ -353,10 +354,9 @@ def leer_linea_de_tiempo(dir_datos: Path, reunion_id: str) -> LineaDeTiempo:
 def estructurar(
     reunion_id: str,
     dir_datos: Path,
-    cliente: ClienteLLM,
-    modelo: str,
-    temperatura: float,
-    max_tokens: int,
+    modelo: BaseChatModel,
+    max_intentos: int,
+    max_reintentos_llm: int = 0,
 ) -> ResultadoEstructuracion:
     """Llama al agente estructurador, valida su salida y la deja en disco.
 
@@ -370,7 +370,7 @@ def estructurar(
     with contexto_reunion(corto):
         linea = leer_linea_de_tiempo(dir_datos, corto)
         # El agente decide (devuelve JSON) ...
-        cruda = agente_estructurador.estructurar(linea, cliente, modelo, temperatura, max_tokens)
+        cruda = agente_estructurador.estructurar(linea, modelo, max_intentos, max_reintentos_llm)
         # ... y el código verifica (RF-08).
         validacion = validar_salida(cruda.json_texto, linea)
 

@@ -10,8 +10,9 @@
   <!--
     Web de QA (RF-12), sin framework: HTML + CSS + JavaScript.
     - Columna izquierda: lista de historias o detalle de una historia (rutas con #).
-    - Columna derecha: chat con el agente de QA. La conversación se guarda en el
-      servidor; el navegador solo recuerda su ID para recuperarla al recargar.
+    - Columna derecha: chat con el agente de QA y, a su lado, la lista de
+      conversaciones guardadas para retomar una anterior. Las conversaciones viven
+      en el servidor; el navegador solo recuerda el ID de la abierta.
   -->
   <header class="barra">
     <a class="marca" href="#/">QA de historias</a>
@@ -24,13 +25,24 @@
     <aside class="panel chat" aria-label="Chat de QA">
       <div class="chat-cabecera">
         <h2>Chat de QA</h2>
-        <button type="button" class="boton-secundario" id="nueva-conversacion">Nueva conversación</button>
+        <div class="acciones">
+          <button type="button" class="boton-secundario" id="alternar-conversaciones"
+                  aria-controls="conversaciones" aria-expanded="true">Conversaciones</button>
+          <button type="button" class="boton-secundario" id="nueva-conversacion">Nueva conversación</button>
+        </div>
       </div>
-      <div class="mensajes" id="mensajes"></div>
-      <form class="entrada" id="formulario">
-        <textarea id="pregunta" rows="2" placeholder="Pregunta sobre las historias… (Enter para enviar)" required></textarea>
-        <button type="submit" id="enviar">Enviar</button>
-      </form>
+      <div class="chat-cuerpo">
+        <nav class="conversaciones" id="conversaciones" aria-label="Conversaciones anteriores">
+          <ul id="lista-conversaciones"></ul>
+        </nav>
+        <div class="chat-principal">
+          <div class="mensajes" id="mensajes"></div>
+          <form class="entrada" id="formulario">
+            <textarea id="pregunta" rows="2" placeholder="Pregunta sobre las historias… (Enter para enviar)" required></textarea>
+            <button type="submit" id="enviar">Enviar</button>
+          </form>
+        </div>
+      </div>
     </aside>
   </main>
 
