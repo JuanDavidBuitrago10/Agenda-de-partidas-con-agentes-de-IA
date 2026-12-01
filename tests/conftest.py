@@ -29,6 +29,8 @@ def sin_efectos_externos(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setenv("QA_DATABASE_URL", "")
     monkeypatch.setenv("QA_OPENROUTER_API_KEY", "")
+    # Ninguna prueba manda trazas a LangSmith (activar_trazas respeta el entorno).
+    monkeypatch.setenv("LANGSMITH_TRACING", "false")
 
 
 @pytest.fixture
