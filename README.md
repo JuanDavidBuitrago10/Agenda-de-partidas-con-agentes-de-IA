@@ -35,6 +35,90 @@ uv run pytest                # unitarias + Postgres si está arriba (las de mode
 docker compose up -d         # Postgres + pgvector
 ```
 
+## Configuración inicial
+
+El repositorio se explora con un grafo de conocimiento de
+[Graphify](https://github.com/safishamsi/graphify) (paquete `graphifyy`). Cada
+desarrollador genera su propio grafo en `graphify-out/` (no se versiona, está en
+`.gitignore`) y unos ganchos de Git lo mantienen al día. Los ganchos viven en
+`.git/hooks/`, que Git no comparte, así que hay que instalarlos una vez en cada
+copia del repositorio.
+
+### 1. Instalar Graphify
+
+```bash
+uv tool install --python 3.12 graphifyy
+graphify --help              # comprobar que quedó en el PATH
+```
+
+Se fija Python 3.12 porque con versiones más nuevas `tree-sitter` no trae paquete
+compilado y la instalación falla pidiendo `gcc`.
+
+### 2. Correr el script de configuración
+
+```bash
+scripts/setup_hooks.sh
+```
+
+El script:
+
+1. Verifica que `graphify` esté instalado (si no, dice cómo instalarlo y se detiene).
+2. Corre `graphify hook install`.
+3. Agrega el bloque del proyecto (`scripts/hooks/post-merge`) a `.git/hooks/post-merge`.
+4. Si todavía no hay grafo, crea el primero con `graphify update .`.
+5. Muestra el estado con `graphify hook status`.
+
+Se puede correr las veces que haga falta: cada gancho usa bloques con marcadores,
+así que nada se duplica y lo que ya hubiera en un gancho se conserva. Vuelve a
+correrlo si cambia `scripts/hooks/post-merge` o si actualizas Graphify.
+
+### 3. Qué hace cada gancho
+
+| Gancho | Cuándo corre | Qué hace |
+|---|---|---|
+| `post-commit` (Graphify) | Después de cada commit | Reconstruye el grafo en segundo plano |
+| `post-checkout` (Graphify) | Al cambiar de rama | Reconstruye el grafo en segundo plano |
+| `post-merge` (Graphify) | Después de `git pull` o `git merge` | Reconstruye el grafo en segundo plano |
+| `post-rewrite` (Graphify) | Después de `git pull --rebase` | Reconstruye el grafo en segundo plano |
+| `post-merge` (proyecto) | Después de `git pull` o `git merge` | Avisa si falta `graphify` o `graphify-out/`; si el bloque de Graphify no está, corre `graphify update .` |
+
+- Ninguno bloquea Git: si Graphify falta o falla, se muestra un aviso y la
+  operación sigue normal.
+- Las reconstrucciones en segundo plano escriben su log en
+  `~/.cache/graphify-rebuild.log`.
+- Para saltarse los ganchos una vez: `GRAPHIFY_SKIP_HOOK=1 git pull`.
+- Los ganchos **solo reextraen código** (análisis estructural, sin modelo de IA).
+  Los cambios en documentos (`README.md`, `CLAUDE.md`, prompts, el PDF) no se
+  reflejan solos; ver el paso siguiente.
+
+### 4. Actualizar el grafo a mano (solo si hace falta)
+
+En el uso normal no hay que correr nada: los ganchos actualizan el grafo en cada
+commit, cambio de rama y pull. Estos comandos son para los casos que no cubren.
+
+| Situación | Comando |
+|---|---|
+| Editaste código y quieres consultar el grafo **antes de hacer commit** | `graphify update .` |
+| Un gancho mostró un aviso (por ejemplo, "no existe graphify-out/" o "falló") | `graphify update .` |
+| Hiciste pull con `GRAPHIFY_SKIP_HOOK=1` o sospechas que el grafo está viejo | `graphify update .` |
+| Borraste o moviste mucho código y `graphify update .` se niega a escribir ("refused to shrink") | `graphify update . --force` |
+| El grafo no se actualiza solo y quieres saber si los ganchos están instalados | `graphify hook status` |
+| Cambiaron documentos de forma importante (`README.md`, `CLAUDE.md`, prompts, el PDF) | `/graphify . --update` en Claude Code |
+
+- `graphify update .` solo reextrae código: es rápido y no usa modelo.
+- `--force` existe porque Graphify se niega a reemplazar el grafo por uno más
+  pequeño, para no perder nodos por error. Úsalo solo cuando la reducción es
+  intencional.
+- Lo normal en `graphify hook status` es ver los cuatro ganchos como `installed` y
+  `merge driver: not registered` (el script lo quita a propósito).
+- `/graphify . --update` usa un modelo y consume tokens, porque los ganchos no
+  leen documentos. Conviene correrlo de vez en cuando (por ejemplo, al cerrar una
+  fase), no en cada cambio.
+
+**Regla práctica:** si cambiaste código, no hagas nada. Si cambiaste documentos,
+corre `/graphify . --update` cuando el cambio importe. Si aparece un aviso,
+revisa `graphify hook status` y corre `graphify update .`.
+
 ## Uso
 
 ```bash

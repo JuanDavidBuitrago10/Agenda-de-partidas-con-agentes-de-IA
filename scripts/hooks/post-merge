@@ -1,0 +1,50 @@
+#!/bin/sh
+# Gancho post-merge del proyecto: mantiene el grafo de Graphify al día después de
+# cada `git pull` o `git merge`. No se usa directamente: `scripts/setup_hooks.sh`
+# copia el bloque marcado de abajo a `.git/hooks/post-merge`, junto al bloque que
+# instala `graphify hook install`, sin borrar nada de lo que ya hubiera.
+# qa-post-merge-start
+# Bloque del proyecto (scripts/hooks/post-merge). Lo instala scripts/setup_hooks.sh.
+# Corre en un subshell para que sus `exit` no terminen el resto del gancho.
+# Nunca devuelve error: un problema con Graphify no debe afectar el pull.
+(
+    _qa_aviso() {
+        printf '\n[graphify] AVISO: %s\n\n' "$1" >&2
+    }
+
+    # Se puede apagar puntualmente, igual que los ganchos de Graphify.
+    [ "${GRAPHIFY_SKIP_HOOK:-0}" = "1" ] && exit 0
+
+    _qa_gancho="$0"
+    _qa_raiz=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+    cd "$_qa_raiz" || exit 0
+
+    if ! command -v graphify >/dev/null 2>&1; then
+        _qa_aviso "graphify no está instalado (o no está en el PATH): el grafo puede
+  no haberse actualizado tras el pull.
+  Instálalo con:  uv tool install --python 3.12 graphifyy
+  y luego corre:  scripts/setup_hooks.sh"
+        exit 0
+    fi
+
+    # Si el bloque post-merge de Graphify está en este mismo gancho, él ya
+    # reconstruye el grafo en segundo plano; correr `graphify update .` aquí
+    # haría el trabajo dos veces. Solo falta cubrir el caso en que su bloque
+    # se salta en silencio: cuando todavía no existe graphify-out/.
+    if grep -q '^# graphify-merge-hook-start' "$_qa_gancho" 2>/dev/null; then
+        if [ ! -d graphify-out ]; then
+            _qa_aviso "no existe graphify-out/, así que el grafo no se reconstruyó.
+  Créalo con:  graphify update ."
+        fi
+        exit 0
+    fi
+
+    # Sin el bloque de Graphify, este gancho hace la actualización él mismo.
+    echo "[graphify] Actualizando el grafo tras el merge (graphify update .)..."
+    if ! graphify update .; then
+        _qa_aviso "'graphify update .' falló; el pull terminó bien, pero el grafo
+  puede estar desactualizado. Reintenta a mano con:  graphify update ."
+    fi
+    exit 0
+)
+# qa-post-merge-end

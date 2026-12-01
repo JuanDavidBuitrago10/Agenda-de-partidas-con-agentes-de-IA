@@ -69,7 +69,8 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 - Los contratos del dominio heredan de `Contrato` (`extra="forbid"`): un campo fuera del contrato es un error.
 - La estructura de carpetas sigue la sección 8. Archivos nuevos fuera de ella se justifican antes.
   Aprobado hasta ahora: `ingesta/modelos_meet.py`, `fixtures/.../participants.json`, `logs.py`,
-  `langgraph.json`, `agentes/componentes_qa.py` y `agentes/prompts/planificador.md`.
+  `langgraph.json`, `agentes/componentes_qa.py`, `agentes/prompts/planificador.md` y
+  `scripts/` (ganchos de Graphify: `setup_hooks.sh` y `hooks/post-merge`).
 - Los nombres de archivo de una reunión (`ARCHIVO_*`) viven en `ingesta/base.py`; el pipeline
   nunca importa de `ingesta/simulada.py` ni de `ingesta/meet.py`.
 - El estado por reunión (`datos/reuniones/<id>/estado.json`, `EstadoReunion` en `pipeline.py`)
