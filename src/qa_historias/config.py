@@ -88,6 +88,13 @@ class Configuracion(BaseSettings):
     # Tope de tokens por texto. Un texto más largo se rechaza: nunca se trunca en silencio.
     max_tokens_embeddings: int = Field(default=8000, gt=0)
 
+    # --- Audio para transcribir (preprocesamiento/audio.py) ----------------------------
+    # Si el audio extraído de un MP4 pasa de cualquiera de los dos máximos, se parte
+    # en bloques de igual duración, cada uno con este solape sobre el siguiente.
+    max_segundos_bloque: int = Field(default=600, gt=0)
+    max_mb_bloque: int = Field(default=20, gt=0)
+    solape_segundos_bloque: int = Field(default=3, ge=0)
+
     # --- Agente de QA (fase 5) --------------------------------------------------------
     temperatura_qa: float = Field(default=0.0, ge=0, le=2)
     max_tokens_qa: int = Field(default=2000, gt=0)
