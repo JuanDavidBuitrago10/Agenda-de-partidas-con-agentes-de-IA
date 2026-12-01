@@ -13,6 +13,7 @@ from web_videos.almacen import (
     NoEsMp4,
     NombreInvalido,
     VideoDuplicado,
+    VideoEnUso,
     VideoMuyGrande,
     VideoNoEncontrado,
     validar_nombre,
@@ -134,3 +135,17 @@ def test_el_zip_falla_antes_de_empezar_si_un_nombre_no_existe(almacen: Almacen) 
 
     with pytest.raises(VideoNoEncontrado):
         almacen.zip_en_flujo(["a.mp4", "no-existe.mp4"])
+
+
+def test_eliminar_un_video_en_uso_se_informa_como_en_uso(
+    almacen: Almacen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _guardar(almacen, "a.mp4", MP4)
+
+    def bloqueado(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("archivo abierto por otro proceso")
+
+    monkeypatch.setattr(Path, "unlink", bloqueado)
+
+    with pytest.raises(VideoEnUso):
+        almacen.eliminar("a.mp4")

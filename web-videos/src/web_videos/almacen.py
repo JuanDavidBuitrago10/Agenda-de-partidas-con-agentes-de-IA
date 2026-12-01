@@ -55,6 +55,10 @@ class VideoNoEncontrado(ErrorAlmacen):
     pass
 
 
+class VideoEnUso(ErrorAlmacen):
+    pass
+
+
 class InfoVideo(BaseModel):
     nombre: str
     tamano_bytes: int
@@ -147,6 +151,21 @@ class Almacen:
 
         log.info("Video guardado: %s (%d bytes)", nombre, total)
         return self._info(destino)
+
+    def eliminar(self, nombre: str) -> None:
+        ruta = self.ruta(nombre)
+        try:
+            ruta.unlink()
+        except FileNotFoundError as error:
+            # Otra petición lo borró entre ruta() y unlink().
+            raise VideoNoEncontrado(f"No existe el video {nombre!r}.") from error
+        except PermissionError as error:
+            # En Windows no se puede borrar un archivo abierto: pasa si alguien lo
+            # está descargando en este momento.
+            raise VideoEnUso(
+                f"El video {ruta.name!r} se está descargando; intenta de nuevo más tarde."
+            ) from error
+        log.info("Video eliminado: %s", ruta.name)
 
     def zip_en_flujo(self, nombres: list[str]) -> Iterator[bytes]:
         """Valida todos los nombres ya y devuelve un generador con el ZIP por partes.

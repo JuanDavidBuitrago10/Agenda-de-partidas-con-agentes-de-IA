@@ -28,6 +28,7 @@ def _subir(cliente: TestClient, nombre: str, datos: bytes = MP4) -> int:
         ("GET", "/api/videos/descargar"),
         ("GET", "/api/videos/a.mp4"),
         ("PUT", "/api/videos/a.mp4"),
+        ("DELETE", "/api/videos/a.mp4"),
     ],
 )
 def test_toda_la_api_exige_la_llave(
@@ -183,3 +184,33 @@ def test_generar_llave_no_reemplaza_una_existente_sin_forzar(tmp_path: Path) -> 
     resultado = CliRunner().invoke(cli, ["generar-llave", "--forzar"])
     assert resultado.exit_code == 0
     assert "ya-existe" not in (tmp_path / ".env").read_text()
+
+
+# --- Eliminación --------------------------------------------------------------
+
+
+def test_elimina_un_video_por_nombre(cliente: TestClient, config: Configuracion) -> None:
+    _subir(cliente, "a.mp4")
+    _subir(cliente, "b.mp4")
+
+    respuesta = cliente.delete("/api/videos/a.mp4")
+
+    assert respuesta.status_code == 204
+    assert [v["nombre"] for v in cliente.get("/api/videos").json()] == ["b.mp4"]
+    assert not (config.dir_almacen / "a.mp4").exists()
+    assert cliente.get("/api/videos/a.mp4").status_code == 404
+
+
+def test_eliminar_un_video_que_no_existe_da_404(cliente: TestClient) -> None:
+    assert cliente.delete("/api/videos/nada.mp4").status_code == 404
+
+
+def test_eliminar_con_nombre_invalido_da_400(cliente: TestClient) -> None:
+    assert cliente.delete("/api/videos/video.avi").status_code == 400
+
+
+def test_tras_eliminar_se_puede_volver_a_subir_el_mismo_nombre(cliente: TestClient) -> None:
+    _subir(cliente, "a.mp4")
+    cliente.delete("/api/videos/a.mp4")
+
+    assert _subir(cliente, "a.mp4") == 201

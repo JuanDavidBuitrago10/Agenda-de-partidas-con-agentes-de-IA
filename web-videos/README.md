@@ -53,6 +53,7 @@ Ten en cuenta:
 | `GET` | `/api/videos/descargar?nombre=a.mp4&nombre=b.mp4` | Descarga **los elegidos** en `videos.zip`. |
 | `GET` | `/api/videos/{nombre}` | Descarga un solo video (`video/mp4`). |
 | `PUT` | `/api/videos/{nombre}` | Sube un video. El cuerpo son los bytes del mp4. |
+| `DELETE` | `/api/videos/{nombre}` | Elimina un video. Responde `204` sin cuerpo. |
 
 El ZIP se arma mientras se envía, sin copiar los videos a memoria. Por eso no trae
 `Content-Length` y el cliente no sabe el tamaño total por adelantado.
@@ -64,7 +65,7 @@ Códigos de error:
 | `401` | La llave falta o no coincide. |
 | `400` | El nombre no es válido: debe terminar en `.mp4` y usar solo letras, números, espacios y `- _ . ( ) [ ]`. |
 | `404` | El video no existe. |
-| `409` | Ya existe un video con ese nombre. Los duplicados se rechazan, nunca se sobrescriben. |
+| `409` | Al subir: ya existe un video con ese nombre (nunca se sobrescribe). Al eliminar: el video se está descargando en ese momento (Windows no deja borrar un archivo abierto). |
 | `413` | El video supera `VIDEOS_MAX_MB`. |
 | `415` | El contenido no es un MP4. Se revisa el contenido, no solo la extensión. |
 
@@ -81,6 +82,7 @@ curl.exe -H "X-API-Key: $LLAVE" -OJ "$URL/api/videos/clase%201.mp4"
 curl.exe -H "X-API-Key: $LLAVE" -o todos.zip $URL/api/videos/descargar
 curl.exe -H "X-API-Key: $LLAVE" -o elegidos.zip "$URL/api/videos/descargar?nombre=a.mp4&nombre=b.mp4"
 curl.exe -H "X-API-Key: $LLAVE" -T clase.mp4 "$URL/api/videos/clase.mp4"
+curl.exe -H "X-API-Key: $LLAVE" -X DELETE "$URL/api/videos/clase.mp4"
 ```
 
 En Python:

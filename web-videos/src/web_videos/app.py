@@ -6,6 +6,7 @@ Rutas (todas las de /api exigen la cabecera X-API-Key):
     GET  /api/videos/descargar?nombre=a.mp4&nombre=b.mp4   los elegidos en un ZIP
     GET  /api/videos/{nombre}               un video
     PUT  /api/videos/{nombre}               subir un video (cuerpo = bytes del mp4)
+    DELETE /api/videos/{nombre}             eliminar un video
     GET  /                                  web para subir
 """
 
@@ -26,6 +27,7 @@ from web_videos.almacen import (
     NoEsMp4,
     NombreInvalido,
     VideoDuplicado,
+    VideoEnUso,
     VideoMuyGrande,
     VideoNoEncontrado,
 )
@@ -39,6 +41,7 @@ _CODIGOS: dict[type[ErrorAlmacen], int] = {
     NombreInvalido: status.HTTP_400_BAD_REQUEST,
     VideoNoEncontrado: status.HTTP_404_NOT_FOUND,
     VideoDuplicado: status.HTTP_409_CONFLICT,
+    VideoEnUso: status.HTTP_409_CONFLICT,
     VideoMuyGrande: status.HTTP_413_CONTENT_TOO_LARGE,
     NoEsMp4: status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
 }
@@ -96,6 +99,10 @@ def crear_app(config: Configuracion | None = None) -> FastAPI:
         if largo is not None and largo.isdigit() and int(largo) > almacen.max_bytes:
             raise VideoMuyGrande(f"El video supera el máximo de {config.max_mb} MB.")
         return await almacen.guardar(nombre, request.stream())
+
+    @api.delete("/videos/{nombre}", status_code=status.HTTP_204_NO_CONTENT)
+    def eliminar(nombre: str) -> None:
+        almacen.eliminar(nombre)
 
     app.include_router(api)
     app.mount("/", StaticFiles(directory=DIR_ESTATICO, html=True), name="web")
