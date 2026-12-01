@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Subir videos</title>
+  <link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+  <main class="pagina">
+    <header>
+      <h1>Subir videos</h1>
+      <p class="sub">Solo archivos .mp4, hasta 2 GB cada uno. Un nombre repetido se rechaza.</p>
+    </header>
+
+    <section class="tarjeta">
+      <form id="form-llave" class="fila">
+        <label for="llave">Llave de acceso</label>
+        <input id="llave" type="password" autocomplete="off" placeholder="Pega la llave" required>
+        <button type="submit">Guardar</button>
+      </form>
+      <p class="nota" id="estado-llave"></p>
+    </section>
+
+    <section class="tarjeta">
+      <label class="zona" id="zona" for="archivos">
+        <input id="archivos" type="file" accept="video/mp4,.mp4" multiple hidden>
+        <strong>Arrastra los videos aquí</strong>
+        <span>o haz clic para elegirlos</span>
+      </label>
+      <ul class="subidas" id="subidas"></ul>
+    </section>
+
+    <section class="tarjeta">
+      <div class="fila entre">
+        <h2>Videos en el servidor</h2>
+        <button type="button" class="secundario" id="recargar">Recargar</button>
+      </div>
+      <table>
+        <thead><tr><th>Nombre</th><th class="num">Tamaño</th><th>Subido</th></tr></thead>
+        <tbody id="lista"></tbody>
+      </table>
+      <p class="nota" id="vacio" hidden>Todavía no hay videos.</p>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

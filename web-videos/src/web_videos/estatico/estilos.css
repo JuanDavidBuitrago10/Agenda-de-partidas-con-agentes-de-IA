@@ -1,0 +1,97 @@
+:root {
+  --fondo: #f6f7f9;
+  --tarjeta: #ffffff;
+  --texto: #1d2330;
+  --suave: #5f6b7d;
+  --borde: #d9dee6;
+  --acento: #2f5bea;
+  --acento-texto: #ffffff;
+  --ok: #1f7a43;
+  --error: #b3261e;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fondo: #12151b;
+    --tarjeta: #1b1f27;
+    --texto: #e6e9ef;
+    --suave: #9aa4b5;
+    --borde: #2e3440;
+    --acento: #7a9bff;
+    --acento-texto: #0d1020;
+    --ok: #5fcf8a;
+    --error: #ff8a80;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--fondo);
+  color: var(--texto);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.pagina { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+h1 { margin: 0; font-size: 1.6rem; }
+h2 { margin: 0; font-size: 1.1rem; }
+.sub, .nota { color: var(--suave); margin: 4px 0 0; }
+
+.tarjeta {
+  background: var(--tarjeta);
+  border: 1px solid var(--borde);
+  border-radius: 10px;
+  padding: 16px;
+  margin-top: 16px;
+}
+
+.fila { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.fila.entre { justify-content: space-between; margin-bottom: 8px; }
+.fila input { flex: 1 1 200px; }
+
+input, button {
+  font: inherit;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--borde);
+  background: var(--fondo);
+  color: var(--texto);
+}
+
+button { background: var(--acento); color: var(--acento-texto); border-color: var(--acento); cursor: pointer; }
+button.secundario { background: transparent; color: var(--acento); }
+
+.zona {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 32px 16px;
+  border: 2px dashed var(--borde);
+  border-radius: 10px;
+  cursor: pointer;
+  text-align: center;
+}
+.zona span { color: var(--suave); }
+.zona.encima { border-color: var(--acento); }
+
+.subidas { list-style: none; margin: 12px 0 0; padding: 0; }
+.subidas li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--borde);
+}
+.subidas .nombre { flex: 1; overflow-wrap: anywhere; }
+.subidas progress { width: 120px; }
+.subidas li.ok .estado { color: var(--ok); }
+.subidas li.error .estado { color: var(--error); }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--borde); overflow-wrap: anywhere; }
+th { color: var(--suave); font-weight: 600; }
+.num { text-align: right; white-space: nowrap; }
