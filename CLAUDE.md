@@ -8,9 +8,12 @@ Proyecto de aprendizaje de agentes de IA. La especificación es
 **Los agentes deciden; el código ejecuta los efectos.**
 
 - Hay exactamente dos agentes: el estructurador (`agentes/estructurador.py`) y el de QA (`agentes/qa.py`).
-- Solo el de QA es agéntico: `create_agent` de LangChain + los 7 componentes (Goal, Sense, Reason,
-  Plan, Act, Memory, Coordinate) como middlewares en `agentes/componentes_qa.py`. El estructurador
-  es una cadena LangChain simple (una llamada + reintentos), sin grafo.
+- Solo el de QA es agéntico: `qa.construir_agente` arma `create_agent` de LangChain + los 7
+  componentes (Goal, Sense, Reason, Plan, Act, Memory, Coordinate) como middlewares en
+  `agentes/componentes_qa.py`. El orden de la lista de middlewares importa (los `before_agent`
+  corren en orden; en `wrap_model_call` el primero envuelve a los demás). El planificador es un
+  componente del agente de QA, **no un tercer agente**. El estructurador es una cadena LangChain
+  simple (una llamada + reintentos), sin grafo.
 - Coordinate es por estigmergia: el agente de QA **lee** las marcas que el pipeline dejó en la base
   (`repositorios.marcas_del_entorno`). No hay mensajes entre agentes ni A2A.
 - Los agentes solo devuelven datos (modelos Pydantic). Ninguno escribe en disco ni en la base.
@@ -19,6 +22,12 @@ Proyecto de aprendizaje de agentes de IA. La especificación es
   herramienta que escriba.
 - El agente de QA emite eventos (`EventoTexto`, `EventoHerramienta`, `EventoFin`); quien guarda la
   conversación es la API (`api/app.py`).
+- Memoria de corto plazo = los `mensajes` de la conversación (`conversaciones_qa`): la API los carga
+  y se los pasa al agente en cada pregunta; la web permite retomar una anterior
+  (`GET /conversaciones`). `Memoria` solo reenvía preguntas y respuestas de turnos pasados, no
+  resultados de herramientas. No hay memoria de largo plazo entre conversaciones.
+- Las herramientas reciben una fábrica de conexiones (`FabricaConexion`): la API y la CLI prestan la
+  suya con `nullcontext(conexion)`; `langgraph dev` abre una por llamada.
 - El orden del pipeline está fijo en `pipeline.py`. **No crear un agente orquestador.**
 - Los agentes dependen de `BaseChatModel` (LangChain), nunca del SDK de un proveedor. El modelo
   real se construye solo en `agentes/cliente.py: crear_modelo_chat` (OpenRouter vía `ChatOpenAI`).
@@ -26,8 +35,8 @@ Proyecto de aprendizaje de agentes de IA. La especificación es
 - El tope de rondas del agente de QA (`QA_MAX_RONDAS_QA`) y los reintentos (`QA_MAX_INTENTOS_*`,
   `QA_MAX_REINTENTOS_LLM`) los decide el código, no el modelo.
 - Los prompts viven en `agentes/prompts/*.md`. **Nunca** usar en un prompt ejemplos tomados de
-  `fixtures/`, del apéndice A ni del apéndice B: el criterio de la fase 3 se mide con esa reunión. Hay una prueba
-  que lo verifica.
+  `fixtures/`, del apéndice A ni del apéndice B: los criterios de las fases 3 y 5 se miden con esa
+  reunión. Una prueba revisa todos los `.md` de esa carpeta.
 - Toda salida de un modelo se valida con Pydantic y con `dominio/validacion.py` antes de usarse.
   Un registro inválido se rechaza y se reporta; nunca se corrige en silencio.
 
@@ -44,6 +53,12 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 - El pipeline recibe una `FuenteDeReunion` (simulada o Meet) y no sabe cuál es.
 - Solo `persistencia/` escribe en Postgres. SQL a mano con psycopg 3, sin ORM; migraciones como
   `persistencia/migraciones/NNN_nombre.sql` (nunca editar una ya aplicada: agregar otra).
+- Los comandos que abren la base (`qa serve`, `qa migrar`, `qa guardar`, `qa run`, `qa ask`)
+  **aplican las migraciones pendientes**. La 002 borra los fragmentos (384 → 1024 dimensiones):
+  avisar antes de correr algo así contra la base de desarrollo; después hay que `qa guardar` cada
+  reunión.
+- Postgres de desarrollo: local por `localhost` con el usuario de `QA_DATABASE_URL`, que **no** puede
+  crear bases ni entrar a la base `postgres` (pg_hba.conf), pero sí crear esquemas en la suya.
 - Conexiones **siempre** con `persistencia/db.py: conectar()` (autocommit) y escrituras dentro de
   `with conexion.transaction():`. Sin autocommit todo se deshace al cerrar (bug ya visto).
 - `qa estructurar` deja `estructura.json` en disco; `qa guardar` lo lee. El agente no escribe:
@@ -76,8 +91,13 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 - Cada variable nueva se agrega a `.env.example` (hay una prueba que lo verifica).
 - Excepción al prefijo: `LANGSMITH_*` las lee el SDK de LangSmith. `config.py: activar_trazas()` las
   copia del `.env` al entorno; las pruebas las apagan (`LANGSMITH_TRACING=false`).
-- Embeddings remotos (OpenRouter, `persistencia/embeddings.py: EmbeddingsRemotos`).
-  `QA_DIMS_EMBEDDINGS` debe coincidir con la columna `vector(N)` de la migración vigente.
+- Embeddings remotos (OpenRouter, `persistencia/embeddings.py: EmbeddingsRemotos`, misma llave que
+  el chat). `QA_DIMS_EMBEDDINGS` debe coincidir con la columna `vector(N)` de la migración vigente.
+  Lo que se indexa usa `generar` (`input_type=document`) y lo que se busca, `generar_consulta`
+  (`input_type=query`): Perplexity lo exige y responde 400 sin él. Un texto que supera
+  `QA_MAX_TOKENS_EMBEDDINGS` se rechaza, nunca se trunca.
+- `ChatOpenAI` renombra `max_tokens` a `max_completion_tokens`; por eso `max_tokens` va en
+  `extra_body`. En streaming, LangChain no conserva el costo en USD de OpenRouter (solo tokens).
 
 ## Modo simulado primero
 
@@ -111,8 +131,13 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 - Las pruebas de integración leen la llave con `tests.conftest.LLAVE_CONFIGURADA` (la fixture global
   la anula en el entorno).
 - Dobles de prueba: `tests/unit/clientes_falsos.py` (`ModeloGuionado`), `embeddings_falsos.py`,
-  `salida_referencia.py`.
+  `salida_referencia.py`. `ModeloGuionado` responde el guion en orden; la llamada del planificador
+  no consume el guion (responde `plan`). Con un modelo guionado, usar `max_reintentos_llm=0`: un
+  reintento pediría una respuesta que el guion no tiene. En unitarias del agente, inyectar
+  `lector_marcas` en vez de tocar la base.
 - `tests/integracion/`: marcadas con `@pytest.mark.integracion`; no corren por defecto (RNF-06).
+  Ojo: `-m db` reemplaza el filtro por defecto y **también** corre las que gastan tokens; para solo
+  Postgres usar `-m "db and not integracion"`.
 - Cobertura mínima de 80 % en validación, línea de tiempo y herramientas de QA (RNF-05).
 
 ## Comandos
@@ -127,11 +152,12 @@ uv run qa run --modo simulado --reunion sim-2611
 uv run qa serve                            # web + API en http://127.0.0.1:8000
 uv run qa ask "pregunta"
 uv run langgraph dev                       # Studio para depurar el agente de QA (langgraph.json)
-uv run pytest                          # unitarias
-uv run pytest -m integracion           # integración
+uv run pytest                              # unitarias + Postgres (si responde); sin tokens
+uv run pytest -m "db and not integracion"  # solo Postgres (esquema pruebas)
+uv run pytest -m integracion               # modelos reales (gasta tokens)
 uv run ruff format . && uv run ruff check .
 uv run mypy
-docker compose up -d                   # Postgres + pgvector
+docker compose up -d                       # Postgres + pgvector (alternativa al Postgres local)
 ```
 
 Antes de dar por terminada una tarea: `ruff format`, `ruff check`, `mypy` y `pytest` en verde.
