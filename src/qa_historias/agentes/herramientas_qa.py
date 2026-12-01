@@ -17,13 +17,23 @@ para el modelo; el artefacto (``HerramientaUsada``) es para los eventos y para
 guardar junto a la respuesta. Así el registro no depende de volver a parsear lo
 que vio el modelo.
 
-La conexión llega como **fábrica** (``FabricaConexion``): la API presta la
-conexión de la petición; ``langgraph dev`` abre una por llamada.
+La conexión llega como **fábrica** (``FabricaConexion``): la API y la CLI
+prestan la conexión de la petición con ``conexion_compartida``; ``langgraph dev``
+abre una por llamada.
+
+Por qué ``conexion_compartida`` lleva un candado: cuando el modelo pide varias
+herramientas a la vez, el nodo de herramientas de LangGraph las ejecuta **en
+paralelo, en hilos**. Una conexión de psycopg no admite dos ``transaction()``
+intercalados: el segundo queda anidado como *savepoint* del primero y, si
+terminan en otro orden, psycopg lanza ``OutOfOrderTransactionNesting``. El
+candado deja pasar una transacción a la vez; lo lento (los embeddings de
+``buscar``) se calcula fuera de él y sigue en paralelo.
 """
 
 import json
-from collections.abc import Callable
-from contextlib import AbstractContextManager
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any, Literal
 
 from langchain_core.tools import BaseTool, tool
@@ -35,6 +45,19 @@ from qa_historias.persistencia.embeddings import GeneradorEmbeddings
 from qa_historias.persistencia.repositorios import Conexion, HerramientaUsada, MarcasDelEntorno
 
 FabricaConexion = Callable[[], AbstractContextManager[Conexion]]
+
+
+def conexion_compartida(conexion: Conexion) -> FabricaConexion:
+    """Fábrica que presta siempre ``conexion`` (sin cerrarla), a un usuario a la vez."""
+    candado = threading.Lock()
+
+    @contextmanager
+    def prestar() -> Iterator[Conexion]:
+        with candado:
+            yield conexion
+
+    return prestar
+
 
 # --- Argumentos (Pydantic v2) -------------------------------------------------------------
 

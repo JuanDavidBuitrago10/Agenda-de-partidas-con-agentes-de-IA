@@ -21,7 +21,7 @@ import json
 import logging
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import asynccontextmanager, contextmanager, nullcontext
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field
 
 from qa_historias.agentes import qa as agente_qa
 from qa_historias.agentes.cliente import ErrorDelModelo, crear_modelo_chat
-from qa_historias.agentes.herramientas_qa import crear_herramientas
+from qa_historias.agentes.herramientas_qa import conexion_compartida, crear_herramientas
 from qa_historias.config import Configuracion, activar_trazas
 from qa_historias.persistencia import repositorios
 from qa_historias.persistencia.db import aplicar_migraciones, conectar
@@ -255,9 +255,7 @@ def _flujo_chat(
         try:
             embeddings = servicios.embeddings
 
-            def fabrica() -> nullcontext[Conexion]:
-                # Las herramientas reusan la conexión de la petición (no la cierran).
-                return nullcontext(conexion)
+            fabrica = conexion_compartida(conexion)
 
             agente = agente_qa.construir_agente(
                 servicios.modelo,

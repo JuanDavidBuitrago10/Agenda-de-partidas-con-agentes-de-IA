@@ -11,7 +11,6 @@ minutos), no se juzga el estilo.
 
 import json
 import re
-from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -25,7 +24,7 @@ from tests.unit.salida_referencia import salida_referencia
 from qa_historias import pipeline
 from qa_historias.agentes import qa
 from qa_historias.agentes.cliente import crear_modelo_chat
-from qa_historias.agentes.herramientas_qa import crear_herramientas
+from qa_historias.agentes.herramientas_qa import conexion_compartida, crear_herramientas
 from qa_historias.config import Configuracion
 from qa_historias.ingesta.simulada import FuenteSimulada
 from qa_historias.persistencia.db import aplicar_migraciones, conectar
@@ -55,9 +54,7 @@ def entorno(url_pruebas: str, tmp_path_factory: pytest.TempPathFactory) -> Any:
     pipeline.estructurar("sim-2611", datos, ModeloGuionado(respuesta), 2)
     pipeline.guardar("sim-2611", datos, conexion, embeddings)
 
-    def fabrica() -> Any:
-        return nullcontext(conexion)
-
+    fabrica = conexion_compartida(conexion)
     agente = qa.construir_agente(
         crear_modelo_chat(config, "qa"),
         crear_herramientas(fabrica, embeddings),

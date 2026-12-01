@@ -12,7 +12,11 @@ from langchain_core.tools import BaseTool
 from pydantic import ValidationError
 from tests.unit.embeddings_falsos import EmbeddingsFalsos
 
-from qa_historias.agentes.herramientas_qa import crear_herramientas, leer_marcas
+from qa_historias.agentes.herramientas_qa import (
+    conexion_compartida,
+    crear_herramientas,
+    leer_marcas,
+)
 from qa_historias.persistencia import repositorios
 from qa_historias.persistencia.repositorios import HerramientaUsada
 
@@ -142,3 +146,34 @@ def test_transaccion_de_solo_lectura(
         herramientas_de(conexion)["listar_historias"].invoke({})
     fila = conexion.execute("SELECT count(*) FROM historias").fetchone()
     assert fila is not None and fila[0] == 3
+
+
+def test_herramientas_en_paralelo_sobre_una_conexion_compartida(
+    conexion: Conexion, base_con_sim_2611: Path
+) -> None:
+    # Regresión: el nodo de herramientas corre en hilos las llamadas pedidas a la vez.
+    # Sin candado, dos transaction() intercalados en la misma conexión lanzaban
+    # psycopg.errors.OutOfOrderTransactionNesting (lo que pasaba en la API y en qa ask).
+    from tests.unit.clientes_falsos import ModeloGuionado, pedir
+
+    from qa_historias.agentes import qa
+
+    fabrica = conexion_compartida(conexion)
+    llamadas = [
+        pedir("obtener_historia", {"historia_id": h}, f"c{i}")
+        for i, h in enumerate(["HU-18", "HU-20", "HU-21", "HU-18", "HU-20", "HU-21"])
+    ] + [pedir("buscar", {"texto": "límite de filas"}, "b"), pedir("listar_historias", {}, "l")]
+    for _ in range(5):  # una carrera no siempre se da a la primera
+        agente = qa.construir_agente(
+            ModeloGuionado(llamadas, "Listo."),
+            crear_herramientas(fabrica, EmbeddingsFalsos()),
+            fabrica,
+            "falso-v1",
+            6,
+            0,
+        )
+        eventos = list(qa.responder("¿Todo?", [], agente))
+        fin = eventos[-1]
+        assert isinstance(fin, qa.EventoFin)
+        assert len(fin.herramientas) == 8
+        assert all(h.error is None for h in fin.herramientas)
