@@ -16,9 +16,9 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-import psycopg
 import pytest
 from tests.conftest import LLAVE_CONFIGURADA
+from tests.integracion.conftest import reiniciar_esquema_de_pruebas
 from tests.unit.clientes_falsos import ModeloGuionado
 from tests.unit.salida_referencia import salida_referencia
 
@@ -42,9 +42,7 @@ def entorno(url_pruebas: str, tmp_path_factory: pytest.TempPathFactory) -> Any:
     if not LLAVE_CONFIGURADA:
         pytest.skip("QA_OPENROUTER_API_KEY no está en .env")
     config = Configuracion(openrouter_api_key=LLAVE_CONFIGURADA)  # type: ignore[arg-type]
-    with psycopg.connect(url_pruebas, autocommit=True) as limpieza:
-        limpieza.execute("DROP SCHEMA public CASCADE")
-        limpieza.execute("CREATE SCHEMA public")
+    reiniciar_esquema_de_pruebas(url_pruebas)
     conexion = conectar(url_pruebas)
     aplicar_migraciones(conexion)
 

@@ -103,8 +103,11 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 - pytest para cada requerimiento implementado. Nombres de prueba descriptivos en español.
 - `tests/unit/`: sin red, sin base de datos real, sin modelos reales. `tests/conftest.py` anula
   `QA_DATABASE_URL` y la llave en todas las pruebas para que nada toque recursos reales por accidente.
-- Pruebas `@pytest.mark.db`: Postgres real en una base aparte (`<base>_pruebas`), vaciada antes de
-  cada prueba; se saltan si Postgres no responde. Verificar lo escrito **desde otra conexión**.
+- Pruebas `@pytest.mark.db`: Postgres real de `QA_DATABASE_URL`, en el **esquema `pruebas`**
+  (`search_path=pruebas,public`), vaciado antes de cada prueba con
+  `tests/integracion/conftest.py: reiniciar_esquema_de_pruebas`. **Nunca** borrar ni recrear el
+  esquema `public` (son los datos de desarrollo). Se saltan si Postgres no responde. Verificar lo
+  escrito **desde otra conexión**.
 - Las pruebas de integración leen la llave con `tests.conftest.LLAVE_CONFIGURADA` (la fixture global
   la anula en el entorno).
 - Dobles de prueba: `tests/unit/clientes_falsos.py` (`ModeloGuionado`), `embeddings_falsos.py`,

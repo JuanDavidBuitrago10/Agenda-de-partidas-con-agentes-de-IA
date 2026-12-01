@@ -255,11 +255,11 @@ def test_lo_guardado_sobrevive_al_cerrar_la_conexion(url_pruebas: str, dir_datos
     # Regresión: sin autocommit, todo quedaba en una transacción implícita que se
     # deshacía al cerrar. Las otras pruebas no lo veían porque leían por la misma
     # conexión que escribió.
+    from tests.integracion.conftest import reiniciar_esquema_de_pruebas
+
     from qa_historias.persistencia.db import conectar
 
-    with psycopg.connect(url_pruebas, autocommit=True) as limpieza:
-        limpieza.execute("DROP SCHEMA public CASCADE")
-        limpieza.execute("CREATE SCHEMA public")
+    reiniciar_esquema_de_pruebas(url_pruebas)
 
     escritura = conectar(url_pruebas)
     aplicar_migraciones(escritura)
@@ -272,4 +272,7 @@ def test_lo_guardado_sobrevive_al_cerrar_la_conexion(url_pruebas: str, dir_datos
         assert contar(lectura, "eventos") == 40
         assert contar(lectura, "fragmentos") == resumen.fragmentos
         aplicadas = lectura.execute("SELECT nombre FROM migraciones_aplicadas").fetchall()
-        assert [f[0] for f in aplicadas] == ["001_esquema_inicial.sql"]
+        assert [f[0] for f in aplicadas] == [
+            "001_esquema_inicial.sql",
+            "002_embeddings_1024.sql",
+        ]
