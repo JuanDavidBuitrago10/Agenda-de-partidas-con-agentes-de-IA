@@ -1598,7 +1598,7 @@ wheels = [
 ]
 
 [[package]]
-name = "qa-historias"
+name = "qa-stories"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

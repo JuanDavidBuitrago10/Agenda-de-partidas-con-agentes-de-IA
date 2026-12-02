@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from qa_historias.preprocesamiento.audio import (
+from qa_stories.preprocessing.audio import (
     CARPETA_AUDIO,
     ErrorDeAudio,
     LimitesBloque,

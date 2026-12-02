@@ -4,8 +4,8 @@ from typing import Any
 
 import pytest
 
-from qa_historias.config import Configuracion
-from qa_historias.persistencia.embeddings import (
+from qa_stories.config import Configuracion
+from qa_stories.persistence.embeddings import (
     DimensionIncorrecta,
     EmbeddingsRemotos,
     ErrorDeEmbeddings,

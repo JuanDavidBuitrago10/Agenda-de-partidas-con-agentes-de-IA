@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from qa_historias.config import Configuracion, ConfiguracionIncompleta
+from qa_stories.config import Configuracion, ConfiguracionIncompleta
 
 RAIZ = Path(__file__).resolve().parents[2]
 
@@ -74,7 +74,7 @@ def test_zona_horaria_invalida(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_activar_trazas_respeta_el_entorno(monkeypatch: pytest.MonkeyPatch) -> None:
     # conftest deja LANGSMITH_TRACING=false: lo del entorno gana sobre el .env.
-    from qa_historias.config import activar_trazas
+    from qa_stories.config import activar_trazas
 
     assert activar_trazas() is False
     monkeypatch.setenv("LANGSMITH_TRACING", "true")

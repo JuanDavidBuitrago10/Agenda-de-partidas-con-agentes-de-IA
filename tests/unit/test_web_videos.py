@@ -16,10 +16,10 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from qa_historias import cli, pipeline
-from qa_historias.cli import app
-from qa_historias.ingesta.base import ARCHIVO_TRANSCRIPT, ARCHIVO_VIDEO, ReunionNoEncontrada
-from qa_historias.ingesta.web_videos import (
+from qa_stories import cli, pipeline
+from qa_stories.cli import app
+from qa_stories.ingestion.base import ARCHIVO_TRANSCRIPT, ARCHIVO_VIDEO, ReunionNoEncontrada
+from qa_stories.ingestion.web_videos import (
     ErrorWebVideos,
     FuenteWebVideos,
     id_desde_nombre,

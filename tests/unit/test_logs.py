@@ -6,13 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from qa_historias.logs import FormateadorJson, configurar_logs, contexto_reunion
+from qa_stories.logs import FormateadorJson, configurar_logs, contexto_reunion
 
 
 def formatear(mensaje: str, **extra: object) -> dict[str, object]:
-    registro = logging.makeLogRecord(
-        {"name": "qa_historias.x", "levelname": "INFO", "msg": mensaje}
-    )
+    registro = logging.makeLogRecord({"name": "qa_stories.x", "levelname": "INFO", "msg": mensaje})
     for clave, valor in extra.items():
         setattr(registro, clave, valor)
     linea: dict[str, object] = json.loads(FormateadorJson().format(registro))
@@ -52,8 +50,8 @@ def test_tildes_sin_escapar() -> None:
 def test_ingesta_emite_lineas_json(
     capsys: pytest.CaptureFixture[str], dir_sim_2611: Path, tmp_path: Path
 ) -> None:
-    from qa_historias import pipeline
-    from qa_historias.ingesta.simulada import FuenteSimulada
+    from qa_stories import pipeline
+    from qa_stories.ingestion.simulated import FuenteSimulada
 
     configurar_logs("INFO")
     pipeline.ingerir(FuenteSimulada(dir_sim_2611.parent), "sim-2611", tmp_path)

@@ -250,7 +250,7 @@ del orden de USD 0,02 a 0,05 con `anthropic/claude-sonnet-5.5`.
 Es el único agente del proyecto que necesita ser agéntico (el estructurador es una
 sola llamada sin herramientas). Se arma con `create_agent` de LangChain, que produce
 un grafo LangGraph, y los 7 componentes de un sistema agéntico como middlewares
-(`agentes/componentes_qa.py`):
+(`agents/qa_components.py`):
 
 | Componente | Middleware | Qué hace |
 |---|---|---|
@@ -298,7 +298,7 @@ uv run pytest -m integracion -k apendice -s   # las 6 preguntas del apéndice B 
 |---|---|---|
 | 0. Base | Repositorio, config, modelos de dominio, docker compose, fixtures | ✅ |
 | 1. Ingesta simulada | `FuenteDeReunion` simulada y `qa ingest` | ✅ |
-| 2. Línea de tiempo | `linea_tiempo.py` | ✅ |
+| 2. Línea de tiempo | `timeline.py` | ✅ |
 | 3. Estructurador | Agente, prompt, validación y `qa estructurar` | ✅ |
 | 4. Persistencia | Migraciones, repositorios, embeddings y `qa guardar` | ✅ |
 | 5. QA | Agente de QA, API y web | ✅ |

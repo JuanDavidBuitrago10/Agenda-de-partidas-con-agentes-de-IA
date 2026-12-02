@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from qa_historias.cli import app
+from qa_stories.cli import app
 
 runner = CliRunner()
 

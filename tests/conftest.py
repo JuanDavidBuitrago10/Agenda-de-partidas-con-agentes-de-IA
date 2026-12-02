@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from qa_historias.config import Configuracion
+from qa_stories.config import Configuracion
 
 RAIZ = Path(__file__).resolve().parents[1]
 DIR_SIM_2611 = RAIZ / "fixtures" / "reuniones" / "sim-2611"

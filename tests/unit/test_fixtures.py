@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
-from qa_historias.dominio.modelos import EventoPantalla
-from qa_historias.ingesta.modelos_meet import (
+from qa_stories.domain.models import EventoPantalla
+from qa_stories.ingestion.meet_models import (
     ConferenceRecord,
     ListParticipantsResponse,
     ListRecordingsResponse,
