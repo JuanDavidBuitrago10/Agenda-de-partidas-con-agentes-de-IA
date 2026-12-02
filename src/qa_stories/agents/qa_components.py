@@ -60,7 +60,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field, ValidationError
 
 from qa_stories.domain.models import STORY_ID_PATTERN
-from qa_stories.persistence.repositories import HerramientaUsada, MarcasDelEntorno
+from qa_stories.persistence.repositories import EnvironmentMarks, ToolUse
 
 log = logging.getLogger(__name__)
 
@@ -106,9 +106,7 @@ class PlanQA(BaseModel):
     nota: str | None = Field(default=None, description="Aclaración breve, si hace falta")
 
 
-def _acumular(
-    actual: list[HerramientaUsada] | None, nuevo: list[HerramientaUsada] | None
-) -> list[HerramientaUsada]:
+def _acumular(actual: list[ToolUse] | None, nuevo: list[ToolUse] | None) -> list[ToolUse]:
     """Reductor: ``None`` reinicia (al empezar un turno); una lista se agrega."""
     return [] if nuevo is None else [*(actual or []), *nuevo]
 
@@ -116,11 +114,11 @@ def _acumular(
 class EstadoQA(AgentState[Any]):
     objetivo: NotRequired[ObjetivoQA]
     percepcion: NotRequired[PercepcionQA]
-    marcas: NotRequired[MarcasDelEntorno]
+    marcas: NotRequired[EnvironmentMarks]
     alertas: NotRequired[list[str]]
     plan: NotRequired[PlanQA]
     rondas: NotRequired[int]
-    herramientas_usadas: NotRequired[Annotated[list[HerramientaUsada] | None, _acumular]]
+    herramientas_usadas: NotRequired[Annotated[list[ToolUse] | None, _acumular]]
 
 
 # --- Ayudas --------------------------------------------------------------------------------
@@ -132,30 +130,30 @@ def texto_de(mensaje: BaseMessage) -> str:
     return "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in mensaje.content)
 
 
-def _inicio_turno(mensajes: list[AnyMessage]) -> int:
+def _inicio_turno(messages: list[AnyMessage]) -> int:
     """Índice de la última pregunta del usuario: ahí empieza el turno actual."""
-    for index in range(len(mensajes) - 1, -1, -1):
-        if isinstance(mensajes[index], HumanMessage):
+    for index in range(len(messages) - 1, -1, -1):
+        if isinstance(messages[index], HumanMessage):
             return index
     return 0
 
 
-def _rondas_del_turno(mensajes: list[AnyMessage]) -> int:
+def _rondas_del_turno(messages: list[AnyMessage]) -> int:
     """Cuántas veces respondió ya el modelo en este turno."""
-    return sum(isinstance(m, AIMessage) for m in mensajes[_inicio_turno(mensajes) :])
+    return sum(isinstance(m, AIMessage) for m in messages[_inicio_turno(messages) :])
 
 
-def resumir_marcas(marcas: MarcasDelEntorno) -> str:
+def resumir_marcas(marcas: EnvironmentMarks) -> str:
     lineas = [
         f"- Reunión {r.id} ({r.meeting_date}): historias {', '.join(r.stories) or 'ninguna'}"
-        for r in marcas.reuniones
+        for r in marcas.meetings
     ]
     lineas += [
-        f"- {h.id}: {h.title} (reuniones: {', '.join(h.reuniones)})"
+        f"- {h.id}: {h.title} (reuniones: {', '.join(h.meetings)})"
         + (" [revisión]" if h.in_review else "")
         for h in marcas.stories
     ]
-    lineas.append(f"- Tramos sin historia asignada: {marcas.tramos_sin_historia}")
+    lineas.append(f"- Tramos sin historia asignada: {marcas.unassigned_spans}")
     return "\n".join(lineas)
 
 
@@ -181,15 +179,15 @@ class Memoria(AgentMiddleware[EstadoQA, Any]):
 
     @staticmethod
     def _recordar(request: ModelRequest[Any]) -> ModelRequest[Any]:
-        mensajes = request.messages
-        start = _inicio_turno(mensajes)
+        messages = request.messages
+        start = _inicio_turno(messages)
         previos = [
             m
-            for m in mensajes[:start]
+            for m in messages[:start]
             if isinstance(m, HumanMessage)
             or (isinstance(m, AIMessage) and not m.tool_calls and texto_de(m))
         ]
-        return request.override(messages=[*previos, *mensajes[start:]])
+        return request.override(messages=[*previos, *messages[start:]])
 
     def wrap_model_call(
         self,
@@ -219,8 +217,8 @@ class Objetivo(AgentMiddleware[EstadoQA, Any]):
     state_schema = EstadoQA
 
     def before_agent(self, state: EstadoQA, runtime: Runtime[Any]) -> dict[str, Any] | None:
-        mensajes = state["messages"]
-        pregunta = texto_de(mensajes[_inicio_turno(mensajes)]) if mensajes else ""
+        messages = state["messages"]
+        pregunta = texto_de(messages[_inicio_turno(messages)]) if messages else ""
         return {
             "objetivo": ObjetivoQA(
                 pregunta=pregunta,
@@ -251,7 +249,7 @@ class Coordinacion(AgentMiddleware[EstadoQA, Any]):
     state_schema = EstadoQA
 
     def __init__(
-        self, lector_marcas: Callable[[], MarcasDelEntorno], modelo_embeddings: str
+        self, lector_marcas: Callable[[], EnvironmentMarks], modelo_embeddings: str
     ) -> None:
         super().__init__()
         self._lector_marcas = lector_marcas
@@ -264,13 +262,13 @@ class Coordinacion(AgentMiddleware[EstadoQA, Any]):
         # La lectura es psycopg síncrono: en un hilo para no bloquear el servidor.
         return self._coordinar(await asyncio.to_thread(self._lector_marcas))
 
-    def _coordinar(self, marcas: MarcasDelEntorno) -> dict[str, Any]:
+    def _coordinar(self, marcas: EnvironmentMarks) -> dict[str, Any]:
         alertas: list[str] = []
-        if not marcas.reuniones:
+        if not marcas.meetings:
             alertas.append("La base no tiene reuniones registradas.")
-        if marcas.modelos_embedding and self._modelo_embeddings not in marcas.modelos_embedding:
+        if marcas.embedding_models and self._modelo_embeddings not in marcas.embedding_models:
             alertas.append(
-                f"Los fragmentos se indexaron con {', '.join(marcas.modelos_embedding)} y la "
+                f"Los fragmentos se indexaron con {', '.join(marcas.embedding_models)} y la "
                 f"búsqueda usa {self._modelo_embeddings}: `buscar` no encontrará resultados. "
                 "Usa listar_historias y obtener_historia."
             )
@@ -296,13 +294,13 @@ class Percepcion(AgentMiddleware[EstadoQA, Any]):
         objetivo = state.get("objetivo")
         pregunta = objetivo.pregunta if objetivo else ""
         marcas = state.get("marcas")
-        reuniones = [r.id for r in marcas.reuniones] if marcas else []
+        meetings = [r.id for r in marcas.meetings] if marcas else []
         return {
             "percepcion": PercepcionQA(
                 historias_mencionadas=sorted(
                     {m.group(0).upper() for m in _ID_HISTORIA.finditer(pregunta)}
                 ),
-                reuniones_mencionadas=[r for r in reuniones if r.lower() in pregunta.lower()],
+                reuniones_mencionadas=[r for r in meetings if r.lower() in pregunta.lower()],
                 pistas_tipo=[t for t, patron in _PISTAS_TIPO.items() if patron.search(pregunta)],
             )
         }
@@ -312,8 +310,8 @@ class Percepcion(AgentMiddleware[EstadoQA, Any]):
         if not usadas:
             return None
         observaciones = [
-            f"{h.nombre}({json.dumps(h.argumentos, ensure_ascii=False)}): "
-            + (f"error: {h.error}" if h.error else f"{h.resultados} resultado(s)")
+            f"{h.name}({json.dumps(h.arguments, ensure_ascii=False)}): "
+            + (f"error: {h.error}" if h.error else f"{h.results} resultado(s)")
             for h in usadas
         ]
         percepcion = state.get("percepcion") or PercepcionQA()
@@ -335,13 +333,13 @@ class Planificacion(AgentMiddleware[EstadoQA, Any]):
     state_schema = EstadoQA
 
     def __init__(
-        self, modelo: BaseChatModel, herramientas: list[BaseTool], max_reintentos_llm: int
+        self, model: BaseChatModel, tools: list[BaseTool], max_reintentos_llm: int
     ) -> None:
         super().__init__()
         # ``json_schema`` (``response_format``) y no ``function_calling``: este último
         # fuerza la herramienta con ``tool_choice``, y modelos como Claude Sonnet 5.5
         # responden 400 ("tool_choice ... not supported") en todos los proveedores.
-        estructurado: Runnable[Any, Any] = modelo.with_structured_output(
+        estructurado: Runnable[Any, Any] = model.with_structured_output(
             PlanQA, method="json_schema"
         )
         self._planificador = (
@@ -349,7 +347,7 @@ class Planificacion(AgentMiddleware[EstadoQA, Any]):
             if max_reintentos_llm > 0
             else estructurado
         )
-        catalogo = "\n".join(f"- `{h.name}`: {h.description}" for h in herramientas)
+        catalogo = "\n".join(f"- `{h.name}`: {h.description}" for h in tools)
         self._prompt = (
             RUTA_PROMPT_PLAN.read_text(encoding="utf-8").rstrip()
             + f"\n\n## Herramientas disponibles\n\n{catalogo}\n"
@@ -498,12 +496,12 @@ class Accion(AgentMiddleware[EstadoQA, Any]):
         if not isinstance(respuesta, ToolMessage):
             return respuesta
         llamada = request.tool_call
-        if isinstance(respuesta.artifact, HerramientaUsada):
+        if isinstance(respuesta.artifact, ToolUse):
             record = respuesta.artifact
         else:
-            record = HerramientaUsada(
-                nombre=llamada["name"],
-                argumentos=dict(llamada["args"]),
+            record = ToolUse(
+                name=llamada["name"],
+                arguments=dict(llamada["args"]),
                 error=texto_de(respuesta) if respuesta.status == "error" else None,
             )
         return Command(update={"messages": [respuesta], "herramientas_usadas": [record]})

@@ -30,12 +30,12 @@ LIMITES = BlockLimits(max_seconds=600, max_bytes=20 * 1024 * 1024, overlap_secon
 class TranscriptorFalso(Transcriber):
     """Devuelve dos frases por bloque y cuenta cuántas veces lo llamaron."""
 
-    def __init__(self, modelo: str = "falso") -> None:
-        self._modelo = modelo
+    def __init__(self, model: str = "falso") -> None:
+        self._modelo = model
         self.llamadas = 0
 
     @property
-    def modelo(self) -> str:
+    def model(self) -> str:
         return self._modelo
 
     def transcribe(self, audio: Path) -> list[TranscribedSegment]:
@@ -152,7 +152,7 @@ def test_crear_transcriptor_local_sin_cargar_el_modelo(monkeypatch: pytest.Monke
     monkeypatch.setenv("QA_MODELO_TRANSCRIPCION", "small")
     transcriptor = cli.crear_transcriptor(Configuracion(_env_file=None))  # type: ignore[call-arg]
     assert isinstance(transcriptor, LocalTranscriber)
-    assert transcriptor.modelo == "small"
+    assert transcriptor.model == "small"
 
 
 def test_limites_bloque_pasa_megas_a_bytes(monkeypatch: pytest.MonkeyPatch) -> None:

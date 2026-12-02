@@ -27,8 +27,8 @@ from qa_stories.agents.client import crear_modelo_chat
 from qa_stories.agents.qa_tools import conexion_compartida, crear_herramientas
 from qa_stories.config import Configuracion
 from qa_stories.ingestion.simulated import SimulatedSource
-from qa_stories.persistence.db import aplicar_migraciones, conectar
-from qa_stories.persistence.embeddings import EmbeddingsRemotos
+from qa_stories.persistence.db import apply_migrations, connect
+from qa_stories.persistence.embeddings import RemoteEmbeddings
 
 pytestmark = [pytest.mark.integration, pytest.mark.db]
 
@@ -42,29 +42,29 @@ def entorno(url_pruebas: str, tmp_path_factory: pytest.TempPathFactory) -> Any:
         pytest.skip("QA_OPENROUTER_API_KEY no está en .env")
     config = Configuracion(openrouter_api_key=LLAVE_CONFIGURADA)  # type: ignore[arg-type]
     reiniciar_esquema_de_pruebas(url_pruebas)
-    conexion = conectar(url_pruebas)
-    aplicar_migraciones(conexion)
+    connection = connect(url_pruebas)
+    apply_migrations(connection)
 
     fixtures = Path(__file__).resolve().parents[2] / "fixtures" / "meetings"
     datos = tmp_path_factory.mktemp("datos")
-    embeddings = EmbeddingsRemotos.desde_configuracion(config)
+    embeddings = RemoteEmbeddings.from_config(config)
     pipeline.ingerir(SimulatedSource(fixtures), "sim-2611", datos)
     pipeline.preprocesar("sim-2611", datos, ZoneInfo("UTC"))
     respuesta = json.dumps(reference_output(), ensure_ascii=False)
     pipeline.estructurar("sim-2611", datos, ModeloGuionado(respuesta), 2)
-    pipeline.guardar("sim-2611", datos, conexion, embeddings)
+    pipeline.guardar("sim-2611", datos, connection, embeddings)
 
-    fabrica = conexion_compartida(conexion)
+    fabrica = conexion_compartida(connection)
     agente = qa.construir_agente(
         crear_modelo_chat(config, "qa"),
         crear_herramientas(fabrica, embeddings),
         fabrica,
-        embeddings.modelo,
+        embeddings.model,
         config.max_rondas_qa,
         config.max_reintentos_llm,
     )
     yield agente
-    conexion.close()
+    connection.close()
 
 
 def preguntar(entorno: Any, pregunta: str) -> qa.EventoFin:
@@ -72,7 +72,7 @@ def preguntar(entorno: Any, pregunta: str) -> qa.EventoFin:
     end = events[-1]
     assert isinstance(end, qa.EventoFin)
     print(f"\n### {pregunta}\n{end.text}")
-    print("herramientas:", [(h.nombre, h.argumentos) for h in end.herramientas])
+    print("herramientas:", [(h.name, h.arguments) for h in end.tools])
     return end
 
 
@@ -94,7 +94,7 @@ def test_1_casos_de_prueba_de_hu18(entorno: Any) -> None:
     assert "dos veces" in text or "usado" in text
     assert "vencid" in text
     assert "revelar" in text or "no existe" in text or "registrado" in text
-    assert end.herramientas, "debe consultar la base, no responder de memoria"
+    assert end.tools, "debe consultar la base, no responder de memoria"
 
 
 def test_2_pendiente_de_confirmar(entorno: Any) -> None:

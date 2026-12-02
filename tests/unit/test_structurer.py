@@ -32,9 +32,9 @@ def linea(dir_sim_2611: Path) -> Timeline:
 
 
 def correr(
-    linea: Timeline, modelo: ModeloGuionado, max_intentos: int = 2
+    linea: Timeline, model: ModeloGuionado, max_intentos: int = 2
 ) -> structurer.SalidaCrudaEstructurador:
-    return structurer.estructurar(linea, modelo, max_intentos)
+    return structurer.estructurar(linea, model, max_intentos)
 
 
 # --- Prompt ----------------------------------------------------------------------------
@@ -60,9 +60,9 @@ def test_prompt_no_filtra_respuestas_de_la_reunion_de_prueba() -> None:
 
 
 def test_envia_la_linea_de_tiempo_completa(linea: Timeline) -> None:
-    modelo = ModeloGuionado(JSON_VALIDO)
-    correr(linea, modelo)
-    sistema, usuario = modelo.llamadas[0]
+    model = ModeloGuionado(JSON_VALIDO)
+    correr(linea, model)
+    sistema, usuario = model.llamadas[0]
     assert isinstance(sistema, SystemMessage)
     assert isinstance(usuario, HumanMessage)
     assert linea.model_dump_json(indent=2) in str(usuario.content)
@@ -77,7 +77,7 @@ def test_devuelve_el_json_sin_validar(linea: Timeline) -> None:
     assert salida.intentos == 1
     assert len(salida.consumo) == 1
     assert salida.consumo[0].agente == "estructurador"
-    assert salida.consumo[0].modelo == "modelo-falso"
+    assert salida.consumo[0].model == "modelo-falso"
     assert (salida.consumo[0].tokens_entrada, salida.consumo[0].tokens_salida) == (100, 50)
 
 
@@ -87,33 +87,33 @@ def test_acepta_json_envuelto_en_bloque_de_codigo(linea: Timeline) -> None:
 
 
 def test_reintenta_una_vez_si_no_es_json(linea: Timeline) -> None:
-    modelo = ModeloGuionado("Claro, aquí está el resultado: {", JSON_VALIDO)
-    salida = correr(linea, modelo)
+    model = ModeloGuionado("Claro, aquí está el resultado: {", JSON_VALIDO)
+    salida = correr(linea, model)
     assert salida.intentos == 2
     assert len(salida.consumo) == 2  # se registra el costo de ambos intentos
     # El reintento le muestra al modelo su respuesta y el error.
-    reintento = modelo.llamadas[1]
+    reintento = model.llamadas[1]
     assert isinstance(reintento[-2], AIMessage)
     assert "no es JSON válido" in str(reintento[-1].content)
 
 
 def test_falla_con_error_claro_tras_dos_respuestas_invalidas(linea: Timeline) -> None:
-    modelo = ModeloGuionado("no es json", "tampoco")
+    model = ModeloGuionado("no es json", "tampoco")
     with pytest.raises(RespuestaNoJson, match="2 intentos"):
-        correr(linea, modelo)
-    assert len(modelo.llamadas) == 2  # no hay tercer intento
+        correr(linea, model)
+    assert len(model.llamadas) == 2  # no hay tercer intento
 
 
 def test_los_intentos_son_configurables(linea: Timeline) -> None:
-    modelo = ModeloGuionado("uno", "dos", JSON_VALIDO)
-    assert correr(linea, modelo, max_intentos=3).intentos == 3
+    model = ModeloGuionado("uno", "dos", JSON_VALIDO)
+    assert correr(linea, model, max_intentos=3).intentos == 3
     with pytest.raises(RespuestaNoJson, match="1 intentos"):
         correr(linea, ModeloGuionado("nada"), max_intentos=1)
 
 
 def test_reintenta_fallos_transitorios_del_proveedor(linea: Timeline) -> None:
-    modelo = ModeloGuionado(_caida(), JSON_VALIDO)
-    salida = structurer.estructurar(linea, modelo, 2, max_reintentos_llm=1)
+    model = ModeloGuionado(_caida(), JSON_VALIDO)
+    salida = structurer.estructurar(linea, model, 2, max_reintentos_llm=1)
     assert salida.intentos == 1  # el reintento transitorio no cuenta como intento de JSON
 
 

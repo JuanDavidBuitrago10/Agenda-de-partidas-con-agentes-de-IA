@@ -56,11 +56,11 @@ from qa_stories.agents.qa_components import (
     texto_de,
 )
 from qa_stories.agents.qa_tools import FabricaConexion, leer_marcas
-from qa_stories.persistence.embeddings import ErrorDeEmbeddings
+from qa_stories.persistence.embeddings import EmbeddingsError
 from qa_stories.persistence.repositories import (
-    HerramientaUsada,
-    MarcasDelEntorno,
-    MensajeConversacion,
+    ConversationMessage,
+    EnvironmentMarks,
+    ToolUse,
 )
 
 NOMBRE_AGENTE: NombreAgente = "qa"
@@ -76,13 +76,13 @@ class EventoTexto(BaseModel):
 
 class EventoHerramienta(BaseModel):
     type: Literal["herramienta"] = "herramienta"
-    herramienta: HerramientaUsada
+    herramienta: ToolUse
 
 
 class EventoFin(BaseModel):
     type: Literal["fin"] = "fin"
     text: str
-    herramientas: list[HerramientaUsada]
+    tools: list[ToolUse]
     consumo: list[ConsumoLLM]
     rondas: int
 
@@ -91,13 +91,13 @@ EventoAgente = EventoTexto | EventoHerramienta | EventoFin
 
 
 def construir_agente(
-    modelo: BaseChatModel,
-    herramientas: list[BaseTool],
+    model: BaseChatModel,
+    tools: list[BaseTool],
     fabrica: FabricaConexion,
     modelo_embeddings: str,
     max_rondas: int,
     max_reintentos_llm: int = 0,
-    lector_marcas: Callable[[], MarcasDelEntorno] | None = None,
+    lector_marcas: Callable[[], EnvironmentMarks] | None = None,
 ) -> AgenteQA:
     """El grafo del agente: ``create_agent`` + los 7 componentes + reintentos.
 
@@ -111,7 +111,7 @@ def construir_agente(
         Objetivo(),
         Coordinacion(lector_marcas or (lambda: leer_marcas(fabrica)), modelo_embeddings),
         Percepcion(),
-        Planificacion(modelo, herramientas, max_reintentos_llm),
+        Planificacion(model, tools, max_reintentos_llm),
         Razonamiento(max_rondas),
         Accion(),
     ]
@@ -129,30 +129,30 @@ def construir_agente(
     middlewares.append(
         ToolRetryMiddleware(
             max_retries=max_reintentos_llm,
-            retry_on=(psycopg.OperationalError, ErrorDeEmbeddings),
+            retry_on=(psycopg.OperationalError, EmbeddingsError),
             on_failure="continue",
         )
     )
     return create_agent(
-        modelo,
-        herramientas,
+        model,
+        tools,
         middleware=middlewares,
         state_schema=EstadoQA,
         name="agente_qa",
     )
 
 
-def _historial(previos: list[MensajeConversacion]) -> list[BaseMessage]:
+def _historial(previos: list[ConversationMessage]) -> list[BaseMessage]:
     """Solo el texto de los turnos anteriores (la API guarda pregunta y respuesta)."""
     return [
-        HumanMessage(content=m.text) if m.rol == "usuario" else AIMessage(content=m.text)
+        HumanMessage(content=m.text) if m.role == "user" else AIMessage(content=m.text)
         for m in previos
     ]
 
 
 def responder(
     pregunta: str,
-    previos: list[MensajeConversacion],
+    previos: list[ConversationMessage],
     agente: AgenteQA,
     metadatos: dict[str, Any] | None = None,
 ) -> Iterator[EventoAgente]:
@@ -165,7 +165,7 @@ def responder(
     )
     entrada = {"messages": [*_historial(previos), HumanMessage(content=pregunta)]}
     texto_total: list[str] = []
-    usadas: list[HerramientaUsada] = []
+    usadas: list[ToolUse] = []
     rondas = 0
 
     try:
@@ -200,7 +200,7 @@ def responder(
 
     yield EventoFin(
         text="".join(texto_total),
-        herramientas=usadas,
+        tools=usadas,
         consumo=record.consumos,
         rondas=rondas,
     )
@@ -217,22 +217,22 @@ def crear_grafo_dev(config: RunnableConfig) -> AgenteQA:
     from qa_stories.agents.client import crear_modelo_chat
     from qa_stories.agents.qa_tools import crear_herramientas
     from qa_stories.config import Configuracion, activar_trazas
-    from qa_stories.persistence.db import conectar
-    from qa_stories.persistence.embeddings import EmbeddingsRemotos
+    from qa_stories.persistence.db import connect
+    from qa_stories.persistence.embeddings import RemoteEmbeddings
 
     activar_trazas()
     configuracion = Configuracion()
     url = configuracion.requerir("database_url")
 
     def fabrica() -> psycopg.Connection[tuple[Any, ...]]:
-        return conectar(url)
+        return connect(url)
 
-    embeddings = EmbeddingsRemotos.desde_configuracion(configuracion)
+    embeddings = RemoteEmbeddings.from_config(configuracion)
     return construir_agente(
         crear_modelo_chat(configuracion, NOMBRE_AGENTE),
         crear_herramientas(fabrica, embeddings),
         fabrica,
-        embeddings.modelo,
+        embeddings.model,
         configuracion.max_rondas_qa,
         configuracion.max_reintentos_llm,
     )

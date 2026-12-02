@@ -41,20 +41,20 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from qa_stories.domain.models import STORY_ID_PATTERN
 from qa_stories.persistence import repositories
-from qa_stories.persistence.embeddings import GeneradorEmbeddings
-from qa_stories.persistence.repositories import Conexion, HerramientaUsada, MarcasDelEntorno
+from qa_stories.persistence.embeddings import EmbeddingGenerator
+from qa_stories.persistence.repositories import DbConnection, EnvironmentMarks, ToolUse
 
-FabricaConexion = Callable[[], AbstractContextManager[Conexion]]
+FabricaConexion = Callable[[], AbstractContextManager[DbConnection]]
 
 
-def conexion_compartida(conexion: Conexion) -> FabricaConexion:
+def conexion_compartida(connection: DbConnection) -> FabricaConexion:
     """Fábrica que presta siempre ``conexion`` (sin cerrarla), a un usuario a la vez."""
     candado = threading.Lock()
 
     @contextmanager
-    def prestar() -> Iterator[Conexion]:
+    def prestar() -> Iterator[DbConnection]:
         with candado:
-            yield conexion
+            yield connection
 
     return prestar
 
@@ -89,42 +89,42 @@ class ArgsBuscar(_Args):
 
 NOMBRES_HERRAMIENTAS = ("listar_historias", "obtener_historia", "buscar", "ver_capturas")
 
-Resultado = tuple[str, HerramientaUsada]
+Resultado = tuple[str, ToolUse]
 
 
 # --- Ejecución de solo lectura -------------------------------------------------------------
 
 
-def en_solo_lectura[T](fabrica: FabricaConexion, consulta: Callable[[Conexion], T]) -> T:
+def en_solo_lectura[T](fabrica: FabricaConexion, consulta: Callable[[DbConnection], T]) -> T:
     """Corre ``consulta`` dentro de una transacción ``READ ONLY``."""
-    with fabrica() as conexion, conexion.transaction():
-        conexion.execute("SET TRANSACTION READ ONLY")
-        return consulta(conexion)
+    with fabrica() as connection, connection.transaction():
+        connection.execute("SET TRANSACTION READ ONLY")
+        return consulta(connection)
 
 
-def _resultado(nombre: str, argumentos: _Args, datos: Any) -> Resultado:
+def _resultado(name: str, arguments: _Args, datos: Any) -> Resultado:
     cantidad = len(datos) if isinstance(datos, list) else None
     if isinstance(datos, dict) and "registros" in datos:
         cantidad = len(datos["registros"])
     return (
         json.dumps(datos, ensure_ascii=False, default=str),
-        HerramientaUsada(
-            nombre=nombre,
-            argumentos=argumentos.model_dump(exclude_none=True),
-            resultados=cantidad,
+        ToolUse(
+            name=name,
+            arguments=arguments.model_dump(exclude_none=True),
+            results=cantidad,
         ),
     )
 
 
-def leer_marcas(fabrica: FabricaConexion) -> MarcasDelEntorno:
+def leer_marcas(fabrica: FabricaConexion) -> EnvironmentMarks:
     """Marcas que dejó el pipeline (estigmergia), leídas en solo lectura."""
-    return en_solo_lectura(fabrica, repositories.marcas_del_entorno)
+    return en_solo_lectura(fabrica, repositories.environment_marks)
 
 
 # --- Herramientas ----------------------------------------------------------------------------
 
 
-def crear_herramientas(fabrica: FabricaConexion, embeddings: GeneradorEmbeddings) -> list[BaseTool]:
+def crear_herramientas(fabrica: FabricaConexion, embeddings: EmbeddingGenerator) -> list[BaseTool]:
     """Las cuatro herramientas, ligadas a una fuente de conexiones y a los embeddings."""
 
     @tool(
@@ -137,7 +137,7 @@ def crear_herramientas(fabrica: FabricaConexion, embeddings: GeneradorEmbeddings
         discutieron y si alguna está marcada para revisión."""
         datos = en_solo_lectura(
             fabrica,
-            lambda c: [h.model_dump(mode="json") for h in repositories.listar_historias(c)],
+            lambda c: [h.model_dump(mode="json") for h in repositories.list_stories(c)],
         )
         return _resultado("listar_historias", ArgsListarHistorias(), datos)
 
@@ -147,14 +147,12 @@ def crear_herramientas(fabrica: FabricaConexion, embeddings: GeneradorEmbeddings
         comportamiento esperado, casos de prueba con su minuto, casos borde, preguntas
         abiertas, confianza y si está marcado para revisión."""
         args = ArgsHistoria(story_id=story_id)
-        registros = en_solo_lectura(
-            fabrica, lambda c: repositories.obtener_registros(c, args.story_id)
-        )
+        records = en_solo_lectura(fabrica, lambda c: repositories.get_records(c, args.story_id))
         datos: dict[str, Any] = {
             "historia_id": args.story_id,
-            "registros": [r.model_dump(mode="json") for r in registros],
+            "registros": [r.model_dump(mode="json") for r in records],
         }
-        if not registros:
+        if not records:
             datos["nota"] = "Esa historia no está en las reuniones registradas."
         return _resultado("obtener_historia", args, datos)
 
@@ -177,13 +175,13 @@ def crear_herramientas(fabrica: FabricaConexion, embeddings: GeneradorEmbeddings
             limite=limite,
         )
         # El vector se calcula fuera de la transacción: es una llamada de red.
-        vector = embeddings.generar_consulta(args.text)
+        vector = embeddings.generate_query(args.text)
         encontrados = en_solo_lectura(
             fabrica,
-            lambda c: repositories.buscar(
+            lambda c: repositories.search(
                 c,
                 vector,
-                embeddings.modelo,
+                embeddings.model,
                 limite=args.limite,
                 story_id=args.story_id,
                 meeting_id=args.meeting_id,
@@ -198,7 +196,7 @@ def crear_herramientas(fabrica: FabricaConexion, embeddings: GeneradorEmbeddings
         descripción."""
         args = ArgsHistoria(story_id=story_id)
         capturas = en_solo_lectura(
-            fabrica, lambda c: repositories.obtener_capturas(c, args.story_id)
+            fabrica, lambda c: repositories.get_screenshots(c, args.story_id)
         )
         return _resultado("ver_capturas", args, [c.model_dump(mode="json") for c in capturas])
 

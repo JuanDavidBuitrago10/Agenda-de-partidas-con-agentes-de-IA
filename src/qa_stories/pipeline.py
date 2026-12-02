@@ -51,8 +51,8 @@ from qa_stories.ingestion.base import (
 )
 from qa_stories.logs import contexto_reunion
 from qa_stories.persistence import repositories
-from qa_stories.persistence.embeddings import GeneradorEmbeddings
-from qa_stories.persistence.repositories import Conexion, DatosReunion, ResumenGuardado
+from qa_stories.persistence.embeddings import EmbeddingGenerator
+from qa_stories.persistence.repositories import DbConnection, MeetingRow, SaveSummary
 from qa_stories.preprocessing.audio import BlockLimits, prepare_audio
 from qa_stories.preprocessing.frames import FrameExtractor
 from qa_stories.preprocessing.timeline import build_timeline
@@ -123,13 +123,13 @@ class ResultadoIngestaLlamada(BaseModel):
     """Resultado de ingerir una llamada: una entrada por grabación lista."""
 
     id_llamada: str
-    reuniones: list[ResultadoIngesta]
+    meetings: list[ResultadoIngesta]
     skipped: list[SkippedRecording]
     entries_outside_recordings: int
 
     @property
     def sin_cambios(self) -> bool:
-        return all(r.sin_cambios for r in self.reuniones)
+        return all(r.sin_cambios for r in self.meetings)
 
 
 def _serializar(reunion: RawMeeting) -> dict[str, bytes]:
@@ -137,8 +137,8 @@ def _serializar(reunion: RawMeeting) -> dict[str, bytes]:
     que en los fixtures. ``by_alias`` conserva el camelCase de Google, así que la
     copia en ``data/`` tiene la misma forma que la respuesta original."""
 
-    def json_api(modelo: BaseModel) -> bytes:
-        return modelo.model_dump_json(by_alias=True, exclude_none=True, indent=2).encode()
+    def json_api(model: BaseModel) -> bytes:
+        return model.model_dump_json(by_alias=True, exclude_none=True, indent=2).encode()
 
     archivos = {
         CONFERENCE_RECORD_FILE: json_api(reunion.record),
@@ -171,12 +171,12 @@ def ingerir(fuente: MeetingSource, id_llamada: str, dir_datos: Path) -> Resultad
                 extra={"cantidad": division.entries_outside_recordings},
             )
 
-    resultados = [
+    results = [
         _ingerir_grabacion(fuente, id_llamada, reunion, dir_datos) for reunion in division.meetings
     ]
     return ResultadoIngestaLlamada(
         id_llamada=corto,
-        reuniones=resultados,
+        meetings=results,
         skipped=division.skipped,
         entries_outside_recordings=division.entries_outside_recordings,
     )
@@ -194,26 +194,26 @@ def _ingerir_grabacion(
 
         # JSON: se compara contra lo que hay en disco, no solo contra el estado,
         # para reponer archivos borrados o modificados a mano.
-        for nombre, contenido in _serializar(reunion.data).items():
+        for name, contenido in _serializar(reunion.data).items():
             huella = _sha256(contenido)
-            ruta = carpeta / nombre
+            ruta = carpeta / name
             if ruta.is_file() and _sha256(ruta.read_bytes()) == huella:
-                estado.archivos[nombre] = huella
+                estado.archivos[name] = huella
                 continue
             _escribir_atomico(ruta, contenido)
-            estado.archivos[nombre] = huella
-            escritos.append(nombre)
+            estado.archivos[name] = huella
+            escritos.append(name)
 
         # Video: puede pesar cientos de MB, así que no se rehashea; se confía en
         # la huella que reporta la fuente y en que el archivo siga ahí.
         video_fingerprint = fuente.video_fingerprint(id_llamada, reunion.recording)
-        ruta_video = carpeta / VIDEO_FILE
+        video_path = carpeta / VIDEO_FILE
         if video_fingerprint is not None and not (
-            estado.archivos.get(VIDEO_FILE) == video_fingerprint and ruta_video.is_file()
+            estado.archivos.get(VIDEO_FILE) == video_fingerprint and video_path.is_file()
         ):
-            temporal = ruta_video.with_name(ruta_video.name + ".tmp")
+            temporal = video_path.with_name(video_path.name + ".tmp")
             fuente.download_video(id_llamada, reunion.recording, temporal)
-            os.replace(temporal, ruta_video)
+            os.replace(temporal, video_path)
             estado.archivos[VIDEO_FILE] = video_fingerprint
             escritos.append(VIDEO_FILE)
 
@@ -292,7 +292,7 @@ class Transcripcion(BaseModel):
     """Contenido de ``transcription.json``."""
 
     video_fingerprint: str
-    modelo: str
+    model: str
     events: list[VoiceEvent]
 
 
@@ -339,14 +339,14 @@ def _eventos_voz(
     ruta = carpeta / TRANSCRIPTION_FILE
     if ruta.is_file():
         guardada = Transcripcion.model_validate_json(ruta.read_bytes())
-        if guardada.video_fingerprint == huella and guardada.modelo == transcriptor.modelo:
+        if guardada.video_fingerprint == huella and guardada.model == transcriptor.model:
             log.info("transcripción reutilizada", extra={"eventos": len(guardada.events)})
             return guardada.events
 
     bloques = prepare_audio(video, carpeta, limites)
     events = transcribe_blocks(bloques, transcriptor)
     contenido = Transcripcion(
-        video_fingerprint=huella, modelo=transcriptor.modelo, events=events
+        video_fingerprint=huella, model=transcriptor.model, events=events
     ).model_dump_json(indent=2)
     _escribir_atomico(ruta, contenido.encode())
     estado = leer_estado(carpeta, meeting_id)
@@ -437,7 +437,7 @@ def leer_linea_de_tiempo(dir_datos: Path, meeting_id: str) -> Timeline:
 def estructurar(
     meeting_id: str,
     dir_datos: Path,
-    modelo: BaseChatModel,
+    model: BaseChatModel,
     max_intentos: int,
     max_reintentos_llm: int = 0,
 ) -> ResultadoEstructuracion:
@@ -453,7 +453,7 @@ def estructurar(
     with contexto_reunion(corto):
         linea = leer_linea_de_tiempo(dir_datos, corto)
         # El agente decide (devuelve JSON) ...
-        cruda = agente_estructurador.estructurar(linea, modelo, max_intentos, max_reintentos_llm)
+        cruda = agente_estructurador.estructurar(linea, model, max_intentos, max_reintentos_llm)
         # ... y el código verifica (RF-08).
         validacion = validate_output(cruda.json_texto, linea)
 
@@ -489,27 +489,27 @@ def estructurar(
 # --- Paso 4: persistencia (RF-06, RF-09) ---------------------------------------------------
 
 
-def datos_reunion(dir_datos: Path, meeting_id: str, linea: Timeline) -> DatosReunion:
+def datos_reunion(dir_datos: Path, meeting_id: str, linea: Timeline) -> MeetingRow:
     """Fila de ``reuniones`` a partir de lo ingerido. Rutas relativas a ``data/``."""
     corto = short_id(meeting_id)
     carpeta = carpeta_reunion(dir_datos, corto)
     cruda = read_meeting_folder(carpeta)
     relativa = Path("meetings") / corto
-    return DatosReunion(
+    return MeetingRow(
         id=corto,
         meeting_date=linea.meeting_date,
         participants=sorted({p.visible_name for p in cruda.participants.participants}),
-        ruta_video=(relativa / VIDEO_FILE).as_posix() if (carpeta / VIDEO_FILE).is_file() else None,
-        ruta_transcript=(relativa / TRANSCRIPT_FILE).as_posix(),
+        video_path=(relativa / VIDEO_FILE).as_posix() if (carpeta / VIDEO_FILE).is_file() else None,
+        transcript_path=(relativa / TRANSCRIPT_FILE).as_posix(),
     )
 
 
-def registrar_eventos(meeting_id: str, dir_datos: Path, conexion: Conexion) -> int:
+def registrar_eventos(meeting_id: str, dir_datos: Path, connection: DbConnection) -> int:
     """RF-06: la línea de tiempo entra a la tabla ``eventos`` antes del agente."""
     corto = short_id(meeting_id)
     with contexto_reunion(corto):
         linea = leer_linea_de_tiempo(dir_datos, corto)
-        repositories.guardar_eventos(conexion, datos_reunion(dir_datos, corto, linea), linea)
+        repositories.save_events(connection, datos_reunion(dir_datos, corto, linea), linea)
         log.info("eventos guardados en la base", extra={"eventos": len(linea.events)})
         return len(linea.events)
 
@@ -527,9 +527,9 @@ def leer_estructura(dir_datos: Path, meeting_id: str) -> ResultadoEstructuracion
 def guardar(
     meeting_id: str,
     dir_datos: Path,
-    conexion: Conexion,
-    embeddings: GeneradorEmbeddings,
-) -> ResumenGuardado:
+    connection: DbConnection,
+    embeddings: EmbeddingGenerator,
+) -> SaveSummary:
     """Persiste registros, eventos y fragmentos con embeddings (RF-09).
 
     Lee ``timeline.json`` y ``structure.json``: no llama a ningún agente.
@@ -541,16 +541,16 @@ def guardar(
         estructura = leer_estructura(dir_datos, corto)
         validacion = estructura.validacion
 
-        fragmentos = repositories.armar_fragmentos(linea, validacion.valid, validacion.unassigned)
-        vectores = embeddings.generar([f.text for f in fragmentos])
-        summary = repositories.guardar_reunion(
-            conexion,
+        chunks = repositories.build_chunks(linea, validacion.valid, validacion.unassigned)
+        vectores = embeddings.generate([f.text for f in chunks])
+        summary = repositories.save_meeting(
+            connection,
             datos_reunion(dir_datos, corto, linea),
             linea,
             validacion.valid,
-            fragmentos,
+            chunks,
             vectores,
-            embeddings.modelo,
+            embeddings.model,
         )
 
         carpeta = carpeta_reunion(dir_datos, corto)

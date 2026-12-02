@@ -115,7 +115,7 @@ def test_ingesta_crea_una_carpeta_por_grabacion(fixtures: Path, tmp_path: Path) 
 
     result = pipeline.ingerir(SimulatedSource(fixtures), "sim-2611", dir_datos)
 
-    assert [r.meeting_id for r in result.reuniones] == ["sim-2611", "sim-2611-rec-2"]
+    assert [r.meeting_id for r in result.meetings] == ["sim-2611", "sim-2611-rec-2"]
     primera = dir_datos / "meetings" / "sim-2611"
     segunda = dir_datos / "meetings" / "sim-2611-rec-2"
     assert (primera / VIDEO_FILE).is_file()
@@ -138,7 +138,7 @@ def test_ingesta_crea_una_carpeta_por_grabacion(fixtures: Path, tmp_path: Path) 
 def test_llamada_sin_grabaciones_listas(fixtures: Path, tmp_path: Path) -> None:
     con_grabaciones(fixtures, recording("rec-a", "00:00", None, estado="STARTED"))
     result = pipeline.ingerir(SimulatedSource(fixtures), "sim-2611", tmp_path / "datos")
-    assert result.reuniones == []
+    assert result.meetings == []
     assert len(result.skipped) == 1
 
 

@@ -15,9 +15,9 @@ def entorno_limpio(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Aísla cada prueba de variables QA_* y del .env local del desarrollador."""
     import os
 
-    for nombre in list(os.environ):
-        if nombre.startswith("QA_"):
-            monkeypatch.delenv(nombre)
+    for name in list(os.environ):
+        if name.startswith("QA_"):
+            monkeypatch.delenv(name)
     monkeypatch.chdir(tmp_path)  # sin .env en el directorio actual
 
 

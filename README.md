@@ -297,7 +297,7 @@ uv run pytest -m integration -k apendice -s   # las 6 preguntas del apéndice B 
 | Fase | Entregable | Estado |
 |---|---|---|
 | 0. Base | Repositorio, config, modelos de dominio, docker compose, fixtures | ✅ |
-| 1. Ingesta simulada | `FuenteDeReunion` simulada y `qa ingest` | ✅ |
+| 1. Ingesta simulada | `MeetingSource` simulada y `qa ingest` | ✅ |
 | 2. Línea de tiempo | `timeline.py` | ✅ |
 | 3. Estructurador | Agente, prompt, validación y `qa estructurar` | ✅ |
 | 4. Persistencia | Migraciones, repositorios, embeddings y `qa guardar` | ✅ |
@@ -316,7 +316,7 @@ la misma forma que las respuestas de la Meet REST API:
 | `participants.json` | `conferenceRecords.participants.list` (para saber quién habló) |
 | `recordings.json` | `conferenceRecords.recordings.list` |
 | `transcript_entries.json` | `conferenceRecords.transcripts.entries.list` |
-| `frames.json` | No es de Google: es la salida de visión de RF-05 (`t`, `frame`, `descripcion`, `ids_visibles`) |
+| `frames.json` | No es de Google: es la salida de visión de RF-05 (`t`, `frame`, `description`, `visible_ids`) |
 
 ## Scopes de OAuth
 

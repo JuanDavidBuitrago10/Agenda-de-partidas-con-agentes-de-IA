@@ -49,7 +49,7 @@ class TranscriptorGuionado(Transcriber):
         self.pedidos: list[Path] = []
 
     @property
-    def modelo(self) -> str:
+    def model(self) -> str:
         return "guionado"
 
     def transcribe(self, audio: Path) -> list[TranscribedSegment]:
@@ -224,5 +224,5 @@ def test_a_segmentos_acota_tiempos_negativos_o_invertidos() -> None:
 def test_transcriptor_local_no_carga_el_modelo_al_crearse() -> None:
     transcriptor = LocalTranscriber("small", "es")
 
-    assert transcriptor.modelo == "small"
+    assert transcriptor.model == "small"
     assert transcriptor._whisper is None

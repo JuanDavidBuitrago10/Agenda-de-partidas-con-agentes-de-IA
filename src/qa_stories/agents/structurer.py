@@ -97,23 +97,23 @@ def _texto(respuesta: BaseMessage) -> str:
 @traceable(name="estructurador", run_type="chain", tags=["agente:estructurador"])
 def estructurar(
     linea: Timeline,
-    modelo: BaseChatModel,
+    model: BaseChatModel,
     max_intentos: int,
     max_reintentos_llm: int = 0,
 ) -> SalidaCrudaEstructurador:
-    mensajes: list[BaseMessage] = [
+    messages: list[BaseMessage] = [
         SystemMessage(content=cargar_prompt()),
         HumanMessage(
             content="Línea de tiempo de la reunión:\n\n" + linea.model_dump_json(indent=2)
         ),
     ]
     cadena: Runnable[Any, BaseMessage] = (
-        modelo.with_retry(
+        model.with_retry(
             retry_if_exception_type=ERRORES_DEL_PROVEEDOR,
             stop_after_attempt=max_reintentos_llm + 1,
         )
         if max_reintentos_llm > 0
-        else modelo
+        else model
     )
     record = RegistroConsumo(NOMBRE_AGENTE)
     ultimo_error = ""
@@ -125,7 +125,7 @@ def estructurar(
             metadata={"intento": intento, "reunion_id": linea.meeting_id},
         )
         try:
-            respuesta = cadena.invoke(mensajes, config=config)
+            respuesta = cadena.invoke(messages, config=config)
         except ERRORES_DEL_PROVEEDOR as error:
             raise ErrorDelModelo(
                 f"Falló la llamada al modelo del estructurador: {error}"
@@ -139,7 +139,7 @@ def estructurar(
             )
         except ValueError as error:
             ultimo_error = str(error)
-            mensajes += [
+            messages += [
                 AIMessage(content=text),
                 HumanMessage(
                     content=(

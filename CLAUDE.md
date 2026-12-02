@@ -15,14 +15,14 @@ Proyecto de aprendizaje de agentes de IA. La especificación es
   componente del agente de QA, **no un tercer agente**. El estructurador es una cadena LangChain
   simple (una llamada + reintentos), sin grafo.
 - Coordinate es por estigmergia: el agente de QA **lee** las marcas que el pipeline dejó en la base
-  (`repositorios.marcas_del_entorno`). No hay mensajes entre agentes ni A2A.
+  (`repositories.environment_marks`). No hay mensajes entre agentes ni A2A.
 - Los agentes solo devuelven datos (modelos Pydantic). Ninguno escribe en disco ni en la base.
 - Las herramientas del agente de QA (`agents/qa_tools.py`) son `@tool` con `args_schema`
   Pydantic v2, de solo lectura, y corren en `SET TRANSACTION READ ONLY`. Nunca darle al agente una
   herramienta que escriba.
 - El agente de QA emite eventos (`EventoTexto`, `EventoHerramienta`, `EventoFin`); quien guarda la
   conversación es la API (`api/app.py`).
-- Memoria de corto plazo = los `mensajes` de la conversación (`conversaciones_qa`): la API los carga
+- Memoria de corto plazo = los `messages` de la conversación (`qa_conversations`): la API los carga
   y se los pasa al agente en cada pregunta; la web permite retomar una anterior
   (`GET /conversaciones`). `Memoria` solo reenvía preguntas y respuestas de turnos pasados, no
   resultados de herramientas. No hay memoria de largo plazo entre conversaciones.
@@ -50,24 +50,26 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
 - Solo `ingestion/` habla con servicios externos de reuniones (Google y `web-videos`, en
   `ingestion/web_videos.py`). Solo `ingestion/` habla con Google. Los modelos de la Meet API viven en `ingestion/meet_models.py`,
   y `preprocessing/timeline.py` es el único que los traduce al dominio.
-- Las funciones de tiempo (`segundos_a_tiempo`, `tiempo_a_segundos`) viven en `domain/models.py`.
-- El pipeline recibe una `FuenteDeReunion` (simulada o Meet) y no sabe cuál es.
+- Las funciones de tiempo (`seconds_to_time`, `time_to_seconds`) viven en `domain/models.py`.
+- El pipeline recibe una `MeetingSource` (simulada o Meet) y no sabe cuál es.
 - Solo `persistence/` escribe en Postgres. SQL a mano con psycopg 3, sin ORM; migraciones como
   `persistence/migrations/NNN_nombre.sql` (nunca editar una ya aplicada: agregar otra).
+- La 003 renombra tablas y columnas al inglés y traduce los datos guardados. La tabla de control
+  (`migraciones_aplicadas` → `applied_migrations`) la renombra `db.py` antes de aplicar nada.
 - Los comandos que abren la base (`qa serve`, `qa migrar`, `qa guardar`, `qa run`, `qa ask`)
   **aplican las migraciones pendientes**. La 002 borra los fragmentos (384 → 1024 dimensiones):
   avisar antes de correr algo así contra la base de desarrollo; después hay que `qa guardar` cada
   reunión.
 - Postgres de desarrollo: local por `localhost` con el usuario de `QA_DATABASE_URL`, que **no** puede
   crear bases ni entrar a la base `postgres` (pg_hba.conf), pero sí crear esquemas en la suya.
-- Conexiones **siempre** con `persistence/db.py: conectar()` (autocommit) y escrituras dentro de
+- Conexiones **siempre** con `persistence/db.py: connect()` (autocommit) y escrituras dentro de
   `with conexion.transaction():`. Sin autocommit todo se deshace al cerrar (bug ya visto).
 - `qa estructurar` deja `structure.json` en disco; `qa guardar` lo lee. El agente no escribe:
   lo hace el pipeline.
 - Entre capas se pasan modelos Pydantic, **nunca diccionarios sueltos**.
 - Los contratos de `domain/models.py` siguen la estructura de la sección 6, con los nombres
   traducidos al inglés (aprobado). Cambiar su estructura requiere explicarlo y tener aprobación antes.
-- Los contratos del dominio heredan de `Contrato` (`extra="forbid"`): un campo fuera del contrato es un error.
+- Los contratos del dominio heredan de `Contract` (`extra="forbid"`): un campo fuera del contrato es un error.
 - La estructura de carpetas sigue la sección 8. Archivos nuevos fuera de ella se justifican antes.
   Aprobado hasta ahora: `ingestion/meet_models.py`, `fixtures/.../participants.json`, `logs.py`,
   `langgraph.json`, `agents/qa_components.py`, `agents/prompts/planner.md` y
@@ -83,14 +85,14 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
 
 - **Cada grabación es una reunión.** Una llamada de Meet con varias grabaciones produce
   varias reuniones: la primera conserva el ID de la llamada, las demás `<id>-rec-<n>`
-  (`ingestion/base.py: dividir_por_grabacion`).
+  (`ingestion/base.py: split_by_recording`).
 - Todos los tiempos `hh:mm:ss` se miden **desde el inicio de la grabación**, para que el
   minuto citado coincida con el minuto del video.
 - La voz sale del transcript de Meet si trae entradas; si no, y hay `video.mp4`, se transcribe el
   audio (`pipeline._eventos_voz`, hablante `Desconocido`) y queda en `transcription.json`, que se
   reutiliza mientras no cambien el video ni el modelo. El transcriptor real se construye solo en
-  `cli.py: crear_transcriptor`; en pruebas se reemplaza `pipeline.preparar_audio` y se usa un
-  `Transcriptor` falso.
+  `cli.py: crear_transcriptor`; en pruebas se reemplaza `pipeline.prepare_audio` y se usa un
+  `Transcriber` falso.
 - Video sin `frames.json` ni extractor ya no es error: la línea de tiempo queda sin pantalla.
 
 ## Configuración (RNF-02, RNF-03)
@@ -101,9 +103,9 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
 - Cada variable nueva se agrega a `.env.example` (hay una prueba que lo verifica).
 - Excepción al prefijo: `LANGSMITH_*` las lee el SDK de LangSmith. `config.py: activar_trazas()` las
   copia del `.env` al entorno; las pruebas las apagan (`LANGSMITH_TRACING=false`).
-- Embeddings remotos (OpenRouter, `persistence/embeddings.py: EmbeddingsRemotos`, misma llave que
+- Embeddings remotos (OpenRouter, `persistence/embeddings.py: RemoteEmbeddings`, misma llave que
   el chat). `QA_DIMS_EMBEDDINGS` debe coincidir con la columna `vector(N)` de la migración vigente.
-  Lo que se indexa usa `generar` (`input_type=document`) y lo que se busca, `generar_consulta`
+  Lo que se indexa usa `generate` (`input_type=document`) y lo que se busca, `generate_query`
   (`input_type=query`): Perplexity lo exige y responde 400 sin él. Un texto que supera
   `QA_MAX_TOKENS_EMBEDDINGS` se rechaza, nunca se trunca.
 - `ChatOpenAI` renombra `max_tokens` a `max_completion_tokens`; por eso `max_tokens` va en

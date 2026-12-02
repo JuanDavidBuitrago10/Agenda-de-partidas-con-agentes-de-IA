@@ -23,12 +23,12 @@ def config(monkeypatch: pytest.MonkeyPatch) -> Configuracion:
 
 
 def test_el_modelo_sale_de_la_configuracion(config: Configuracion) -> None:
-    modelo = crear_modelo_chat(config, "qa")
-    assert isinstance(modelo, ChatOpenAI)
-    assert modelo.model_name == "proveedor/modelo-qa"
-    assert modelo.openai_api_base == config.openrouter_url
-    assert modelo.temperature == 0.3
-    assert modelo.max_retries == 0  # los reintentos los decide cada agente
+    model = crear_modelo_chat(config, "qa")
+    assert isinstance(model, ChatOpenAI)
+    assert model.model_name == "proveedor/modelo-qa"
+    assert model.openai_api_base == config.openrouter_url
+    assert model.temperature == 0.3
+    assert model.max_retries == 0  # los reintentos los decide cada agente
 
 
 def test_max_tokens_y_costo_viajan_en_el_cuerpo(config: Configuracion) -> None:
@@ -38,9 +38,9 @@ def test_max_tokens_y_costo_viajan_en_el_cuerpo(config: Configuracion) -> None:
 
 
 def test_las_trazas_llevan_el_agente(config: Configuracion) -> None:
-    modelo = crear_modelo_chat(config, "qa")
-    assert modelo.tags == ["agente:qa"]
-    assert modelo.metadata is not None and modelo.metadata["agente"] == "qa"
+    model = crear_modelo_chat(config, "qa")
+    assert model.tags == ["agente:qa"]
+    assert model.metadata is not None and model.metadata["agente"] == "qa"
 
 
 def test_sin_modelo_configurado_falla_con_mensaje_claro(
@@ -56,7 +56,7 @@ def test_registro_de_consumo_con_modelo_falso(caplog: pytest.LogCaptureFixture) 
     with caplog.at_level(logging.INFO):
         ModeloGuionado("hola").invoke("pregunta", config={"callbacks": [record]})
     [consumo] = record.consumos
-    assert (consumo.agente, consumo.modelo) == ("qa", "modelo-falso")
+    assert (consumo.agente, consumo.model) == ("qa", "modelo-falso")
     assert (consumo.tokens_entrada, consumo.tokens_salida) == (100, 50)
     assert consumo.costo_usd is None
     assert any(getattr(r, "consumo", None) == consumo.model_dump() for r in caplog.records)
@@ -73,6 +73,6 @@ def test_registro_toma_el_costo_que_informa_openrouter() -> None:
     )
     record.on_llm_end(respuesta, run_id=uuid.uuid4())
     [consumo] = record.consumos
-    assert consumo.modelo == "proveedor/real"
+    assert consumo.model == "proveedor/real"
     assert (consumo.tokens_entrada, consumo.tokens_salida) == (12, 3)
     assert consumo.costo_usd == pytest.approx(0.0042)

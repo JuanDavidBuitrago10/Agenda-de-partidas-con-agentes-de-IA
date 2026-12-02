@@ -20,18 +20,18 @@ from qa_stories import pipeline
 from qa_stories.config import Configuracion
 from qa_stories.ingestion.simulated import SimulatedSource
 from qa_stories.persistence import repositories
-from qa_stories.persistence.embeddings import EmbeddingsRemotos
+from qa_stories.persistence.embeddings import RemoteEmbeddings
 
 pytestmark = [pytest.mark.integration, pytest.mark.db]
 
 
 @pytest.fixture(scope="module")
-def embeddings() -> EmbeddingsRemotos:
+def embeddings() -> RemoteEmbeddings:
     # La fixture global anula la llave en el entorno: se pasa la del .env explícitamente.
     if not LLAVE_CONFIGURADA:
         pytest.skip("QA_OPENROUTER_API_KEY no está en .env")
     config = Configuracion(openrouter_api_key=LLAVE_CONFIGURADA)  # type: ignore[arg-type]
-    return EmbeddingsRemotos.desde_configuracion(config)
+    return RemoteEmbeddings.from_config(config)
 
 
 @pytest.mark.parametrize(
@@ -44,10 +44,10 @@ def embeddings() -> EmbeddingsRemotos:
     ],
 )
 def test_buscar_devuelve_fragmentos_relevantes(
-    conexion: object,
+    connection: object,
     tmp_path: Path,
     dir_sim_2611: Path,
-    embeddings: EmbeddingsRemotos,
+    embeddings: RemoteEmbeddings,
     pregunta: str,
     historia: str | None,
     debe_contener: str,
@@ -57,14 +57,14 @@ def test_buscar_devuelve_fragmentos_relevantes(
     pipeline.preprocesar("sim-2611", datos, ZoneInfo("UTC"))
     respuesta = json.dumps(reference_output(), ensure_ascii=False)
     pipeline.estructurar("sim-2611", datos, ModeloGuionado(respuesta), 2)
-    pipeline.guardar("sim-2611", datos, conexion, embeddings)  # type: ignore[arg-type]
+    pipeline.guardar("sim-2611", datos, connection, embeddings)  # type: ignore[arg-type]
 
-    vector = embeddings.generar_consulta(pregunta)
-    resultados = repositories.buscar(conexion, vector, embeddings.modelo, limite=5)  # type: ignore[arg-type]
+    vector = embeddings.generate_query(pregunta)
+    results = repositories.search(connection, vector, embeddings.model, limite=5)  # type: ignore[arg-type]
 
     print(f"\n{pregunta}")
-    for r in resultados:
-        print(f"  {r.distancia:.3f} {r.story_id} {r.minuto_inicio} {r.text[:70]}")
+    for r in results:
+        print(f"  {r.distance:.3f} {r.story_id} {r.start_minute} {r.text[:70]}")
 
-    assert resultados[0].story_id == historia
-    assert any(debe_contener.lower() in r.text.lower() for r in resultados[:3])
+    assert results[0].story_id == historia
+    assert any(debe_contener.lower() in r.text.lower() for r in results[:3])

@@ -65,7 +65,7 @@ class Transcriber(ABC):
 
     @property
     @abstractmethod
-    def modelo(self) -> str:
+    def model(self) -> str:
         """Nombre del modelo usado, para los logs."""
 
     @abstractmethod
@@ -171,7 +171,7 @@ def transcribe_blocks(blocks: list[AudioBlock], transcriptor: Transcriber) -> li
             "bloque transcrito",
             extra={
                 "bloque": f"{i}/{len(blocks)}",
-                "modelo": transcriptor.modelo,
+                "modelo": transcriptor.model,
                 "segmentos": len(segments),
                 "audio_s": round(block.duration_s, 1),
                 "tardo_s": round(time.monotonic() - start, 1),

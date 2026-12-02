@@ -49,7 +49,7 @@ class ConsumoLLM(BaseModel):
     """Lo que costó una llamada. ``costo_usd`` solo si el proveedor lo informa."""
 
     agente: str
-    modelo: str
+    model: str
     tokens_entrada: int
     tokens_salida: int
     costo_usd: float | None = None
@@ -80,7 +80,7 @@ class RegistroConsumo(BaseCallbackHandler):
     ) -> None:
         salida = response.llm_output or {}
         uso_crudo: dict[str, Any] = salida.get("token_usage") or {}
-        modelo = str(salida.get("model_name") or "")
+        model = str(salida.get("model_name") or "")
         tokens_entrada = tokens_salida = 0
         for lista in response.generations:
             for generacion in lista:
@@ -88,7 +88,7 @@ class RegistroConsumo(BaseCallbackHandler):
                     continue
                 mensaje = generacion.message
                 info = generacion.generation_info or {}
-                modelo = modelo or str(
+                model = model or str(
                     info.get("model_name") or mensaje.response_metadata.get("model_name") or ""
                 )
                 if isinstance(mensaje, AIMessage) and mensaje.usage_metadata:
@@ -100,7 +100,7 @@ class RegistroConsumo(BaseCallbackHandler):
         costo = uso_crudo.get("cost")
         consumo = ConsumoLLM(
             agente=self.agente,
-            modelo=modelo or "desconocido",
+            model=model or "desconocido",
             tokens_entrada=tokens_entrada,
             tokens_salida=tokens_salida,
             costo_usd=float(costo) if costo is not None else None,
@@ -114,12 +114,12 @@ def crear_modelo_chat(config: Configuracion, agente: NombreAgente) -> BaseChatMo
 
     Lee ``QA_MODELO_<AGENTE>``, ``QA_TEMPERATURA_<AGENTE>`` y ``QA_MAX_TOKENS_<AGENTE>``.
     """
-    modelo = config.requerir(f"modelo_{agente}")
+    model = config.requerir(f"modelo_{agente}")
     temperatura: float = getattr(config, f"temperatura_{agente}")
     max_tokens: int = getattr(config, f"max_tokens_{agente}")
     return ChatOpenAI(
         # Nombres de campo (no los alias ``model``/``api_key``/``base_url``) para mypy.
-        model_name=modelo,
+        model_name=model,
         openai_api_key=SecretStr(config.requerir("openrouter_api_key")),
         openai_api_base=config.openrouter_url,
         temperature=temperatura,

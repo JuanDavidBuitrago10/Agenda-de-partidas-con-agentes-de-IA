@@ -81,8 +81,8 @@ def to_segments(segments: Iterable[_WhisperSegment]) -> list[TranscribedSegment]
 
 
 class LocalTranscriber(Transcriber):
-    def __init__(self, modelo: str, language: str, device: Device = "cpu") -> None:
-        self._model_name = modelo
+    def __init__(self, model: str, language: str, device: Device = "cpu") -> None:
+        self._model_name = model
         self._language = language
         self._device = device
         # Import diferido: cargar faster-whisper (CTranslate2, ONNX) tarda y
@@ -90,7 +90,7 @@ class LocalTranscriber(Transcriber):
         self._whisper: WhisperModel | None = None
 
     @property
-    def modelo(self) -> str:
+    def model(self) -> str:
         return self._model_name
 
     def _load(self) -> "WhisperModel":

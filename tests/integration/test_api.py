@@ -13,13 +13,13 @@ from tests.unit.fake_embeddings import EmbeddingsFalsos
 
 from qa_stories.api import Servicios, crear_app
 from qa_stories.config import Configuracion
-from qa_stories.persistence.db import conectar
+from qa_stories.persistence.db import connect
 
 pytestmark = pytest.mark.db
 
 
 def crear_cliente_http(
-    url_pruebas: str, dir_datos: Path, modelo: ModeloGuionado | None = None
+    url_pruebas: str, dir_datos: Path, model: ModeloGuionado | None = None
 ) -> TestClient:
     config = Configuracion(
         dir_datos=dir_datos,
@@ -31,8 +31,8 @@ def crear_cliente_http(
     )
     servicios = Servicios(
         config,
-        fabrica_conexion=lambda: conectar(url_pruebas),
-        fabrica_modelo=lambda: modelo or ModeloGuionado(),
+        fabrica_conexion=lambda: connect(url_pruebas),
+        fabrica_modelo=lambda: model or ModeloGuionado(),
         fabrica_embeddings=EmbeddingsFalsos,
     )
     return TestClient(crear_app(servicios))
@@ -63,7 +63,7 @@ def test_listar_historias(http: TestClient) -> None:
 def test_detalle_de_historia(http: TestClient) -> None:
     detalle = http.get("/historias/HU-18").json()
     assert detalle["title"] == "Recuperar contraseña"
-    [record] = detalle["registros"]
+    [record] = detalle["records"]
     assert record["meeting_id"] == "sim-2611"
     assert len(record["record"]["segments"]) == 2
     assert {c["frame"] for c in detalle["capturas"]} == {
@@ -81,7 +81,7 @@ def test_listar_reuniones(http: TestClient) -> None:
     assert reunion["id"] == "sim-2611"
     assert reunion["stories"] == ["HU-18", "HU-20", "HU-21"]
     assert reunion["participants"] == ["Andrés", "Camila", "Laura"]
-    assert reunion["tiene_video"] is False
+    assert reunion["has_video"] is False
 
 
 def test_video_inexistente(http: TestClient) -> None:
@@ -89,12 +89,12 @@ def test_video_inexistente(http: TestClient) -> None:
 
 
 def test_video_existente(
-    url_pruebas: str, conexion: psycopg.Connection[tuple[Any, ...]], base_con_sim_2611: Path
+    url_pruebas: str, connection: psycopg.Connection[tuple[Any, ...]], base_con_sim_2611: Path
 ) -> None:
     (base_con_sim_2611 / "meetings" / "sim-2611" / "video.mp4").write_bytes(b"mp4 falso")
-    with conexion.transaction():
-        conexion.execute(
-            "UPDATE reuniones SET ruta_video = 'meetings/sim-2611/video.mp4' WHERE id = 'sim-2611'"
+    with connection.transaction():
+        connection.execute(
+            "UPDATE meetings SET video_path = 'meetings/sim-2611/video.mp4' WHERE id = 'sim-2611'"
         )
     http = crear_cliente_http(url_pruebas, base_con_sim_2611)
     respuesta = http.get("/reuniones/sim-2611/video")
@@ -103,11 +103,11 @@ def test_video_existente(
 
 
 def test_video_no_sale_de_la_carpeta_de_datos(
-    url_pruebas: str, conexion: psycopg.Connection[tuple[Any, ...]], base_con_sim_2611: Path
+    url_pruebas: str, connection: psycopg.Connection[tuple[Any, ...]], base_con_sim_2611: Path
 ) -> None:
-    with conexion.transaction():
-        conexion.execute(
-            "UPDATE reuniones SET ruta_video = '../../pyproject.toml' WHERE id = 'sim-2611'"
+    with connection.transaction():
+        connection.execute(
+            "UPDATE meetings SET video_path = '../../pyproject.toml' WHERE id = 'sim-2611'"
         )
     http = crear_cliente_http(url_pruebas, base_con_sim_2611)
     assert http.get("/reuniones/sim-2611/video").status_code == 404
@@ -119,11 +119,11 @@ def test_video_no_sale_de_la_carpeta_de_datos(
 def test_chat_en_streaming_y_conversacion_guardada(
     url_pruebas: str, base_con_sim_2611: Path
 ) -> None:
-    modelo = ModeloGuionado(
+    model = ModeloGuionado(
         [pedir("obtener_historia", {"story_id": "HU-21"})],
         "Hasta 50.000 filas (reunión sim-2611, min 13:05).",
     )
-    http = crear_cliente_http(url_pruebas, base_con_sim_2611, modelo)
+    http = crear_cliente_http(url_pruebas, base_con_sim_2611, model)
 
     respuesta = http.post("/chat", json={"mensaje": "¿Límite de filas?"})
     assert respuesta.status_code == 200
@@ -136,37 +136,37 @@ def test_chat_en_streaming_y_conversacion_guardada(
     assert tipos[-1] == "fin"
     end = events[-1][1]
     assert end["texto"] == "Hasta 50.000 filas (reunión sim-2611, min 13:05)."
-    assert end["herramientas"][0]["nombre"] == "obtener_historia"
+    assert end["herramientas"][0]["name"] == "obtener_historia"
 
     # La conversación quedó guardada, con las herramientas junto a la respuesta.
     conversacion_id = events[0][1]["id"]
     guardada = http.get(f"/conversaciones/{conversacion_id}").json()
-    assert [m["rol"] for m in guardada["mensajes"]] == ["usuario", "asistente"]
-    assert guardada["mensajes"][1]["herramientas"][0]["argumentos"] == {"story_id": "HU-21"}
-    assert guardada["mensajes"][1]["herramientas"][0]["resultados"] == 1
+    assert [m["role"] for m in guardada["messages"]] == ["user", "assistant"]
+    assert guardada["messages"][1]["tools"][0]["arguments"] == {"story_id": "HU-21"}
+    assert guardada["messages"][1]["tools"][0]["results"] == 1
 
 
 def test_chat_continua_una_conversacion(url_pruebas: str, base_con_sim_2611: Path) -> None:
-    modelo = ModeloGuionado("Primera.", "Segunda.")
-    http = crear_cliente_http(url_pruebas, base_con_sim_2611, modelo)
+    model = ModeloGuionado("Primera.", "Segunda.")
+    http = crear_cliente_http(url_pruebas, base_con_sim_2611, model)
     primera = eventos_sse(http.post("/chat", json={"mensaje": "uno"}).text)
     conversacion_id = primera[0][1]["id"]
 
     http.post("/chat", json={"mensaje": "dos", "conversacion_id": conversacion_id})
 
     # El segundo turno le llegó al modelo con el historial.
-    contenidos = [m.content for m in modelo.llamadas[1][1:]]
+    contenidos = [m.content for m in model.llamadas[1][1:]]
     assert contenidos == ["uno", "Primera.", "dos"]
     guardada = http.get(f"/conversaciones/{conversacion_id}").json()
-    assert [m["text"] for m in guardada["mensajes"]] == ["uno", "Primera.", "dos", "Segunda."]
+    assert [m["text"] for m in guardada["messages"]] == ["uno", "Primera.", "dos", "Segunda."]
 
 
 def test_lista_de_conversaciones_para_retomarlas(
-    url_pruebas: str, conexion: psycopg.Connection[tuple[Any, ...]], base_con_sim_2611: Path
+    url_pruebas: str, connection: psycopg.Connection[tuple[Any, ...]], base_con_sim_2611: Path
 ) -> None:
     from qa_stories.persistence import repositories
 
-    vacia = repositories.crear_conversacion(conexion)  # sin mensajes: no se lista
+    vacia = repositories.create_conversation(connection)  # sin mensajes: no se lista
     http = crear_cliente_http(
         url_pruebas, base_con_sim_2611, ModeloGuionado("Uno.", "Dos.", "Tres.")
     )
@@ -179,8 +179,8 @@ def test_lista_de_conversaciones_para_retomarlas(
     assert [c["id"] for c in lista] == [primera[0][1]["id"], segunda[0][1]["id"]]
     assert str(vacia) not in {c["id"] for c in lista}
     assert lista[0]["title"] == "¿Primera pregunta?"  # el título es la primera pregunta
-    assert (lista[0]["mensajes"], lista[1]["mensajes"]) == (4, 2)
-    assert lista[0]["actualizada_en"] >= lista[1]["actualizada_en"]
+    assert (lista[0]["messages"], lista[1]["messages"]) == (4, 2)
+    assert lista[0]["updated_at"] >= lista[1]["updated_at"]
     assert http.get("/conversaciones", params={"limite": 1}).json()[0]["id"] == lista[0]["id"]
     assert http.get("/conversaciones", params={"limite": 0}).status_code == 422
 
@@ -207,7 +207,7 @@ def test_chat_error_del_modelo_viaja_como_evento(url_pruebas: str, base_con_sim_
     assert events[-1][0] == "error"
     assert events[-1][1]["mensaje"].startswith("Falló la llamada al modelo del agente de QA")
     guardada = http.get(f"/conversaciones/{events[0][1]['id']}").json()
-    assert guardada["mensajes"][1]["text"].startswith("[Error]")
+    assert guardada["messages"][1]["text"].startswith("[Error]")
 
 
 def test_conversacion_inexistente(http: TestClient) -> None:

@@ -14,14 +14,14 @@ from pgvector.psycopg import register_vector
 
 log = logging.getLogger(__name__)
 
-DIR_MIGRACIONES = Path(__file__).parent / "migrations"
+MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 
 
-class BaseNoDisponible(RuntimeError):
+class DatabaseUnavailable(RuntimeError):
     """No se pudo conectar a Postgres."""
 
 
-def conectar(url: str) -> psycopg.Connection[tuple[object, ...]]:
+def connect(url: str) -> psycopg.Connection[tuple[object, ...]]:
     """Abre una conexión. ``register_vector`` permite pasar listas de floats a
     columnas ``vector`` y leerlas de vuelta.
 
@@ -34,39 +34,59 @@ def conectar(url: str) -> psycopg.Connection[tuple[object, ...]]:
     salir, y las lecturas sueltas no dejan nada abierto.
     """
     try:
-        conexion = psycopg.connect(url, autocommit=True)
+        connection = psycopg.connect(url, autocommit=True)
     except psycopg.OperationalError as error:
-        raise BaseNoDisponible(
+        raise DatabaseUnavailable(
             f"No se pudo conectar a Postgres ({error}). ¿Está corriendo docker compose up -d?"
         ) from error
     # La extensión debe existir antes de registrar el tipo ``vector``.
-    with conexion.transaction():
-        conexion.execute("CREATE EXTENSION IF NOT EXISTS vector")
-    register_vector(conexion)
-    return conexion
+    with connection.transaction():
+        connection.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    register_vector(connection)
+    return connection
 
 
-def aplicar_migraciones(conexion: psycopg.Connection[tuple[object, ...]]) -> list[str]:
+def _rename_legacy_tracking_table(connection: psycopg.Connection[tuple[object, ...]]) -> None:
+    """Renames the Spanish-named tracking table of databases created before 003.
+
+    It cannot be a migration: this table is what records which migrations ran.
+    Without the rename, an existing database would look empty and 001 would run
+    again (and fail, because its tables already exist).
+    """
+    row = connection.execute(
+        "SELECT to_regclass('migraciones_aplicadas') IS NOT NULL,"
+        " to_regclass('applied_migrations') IS NOT NULL"
+    ).fetchone()
+    if row is None or not row[0] or row[1]:
+        return
+    connection.execute("ALTER TABLE migraciones_aplicadas RENAME TO applied_migrations")
+    connection.execute("ALTER TABLE applied_migrations RENAME COLUMN nombre TO name")
+    connection.execute("ALTER TABLE applied_migrations RENAME COLUMN aplicada_en TO applied_at")
+    log.info("tabla de migraciones renombrada a applied_migrations")
+
+
+def apply_migrations(connection: psycopg.Connection[tuple[object, ...]]) -> list[str]:
     """Aplica las migraciones pendientes y devuelve sus nombres."""
-    with conexion.transaction():
-        conexion.execute(
+    with connection.transaction():
+        _rename_legacy_tracking_table(connection)
+        connection.execute(
             """
-            CREATE TABLE IF NOT EXISTS migraciones_aplicadas (
-                nombre      text PRIMARY KEY,
-                aplicada_en timestamptz NOT NULL DEFAULT now()
+            CREATE TABLE IF NOT EXISTS applied_migrations (
+                name      text PRIMARY KEY,
+                applied_at timestamptz NOT NULL DEFAULT now()
             )
             """
         )
-    aplicadas = {fila[0] for fila in conexion.execute("SELECT nombre FROM migraciones_aplicadas")}
-    nuevas: list[str] = []
-    for archivo in sorted(DIR_MIGRACIONES.glob("*.sql")):
-        if archivo.name in aplicadas:
+    applied = {row[0] for row in connection.execute("SELECT name FROM applied_migrations")}
+    new_names: list[str] = []
+    for sql_file in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if sql_file.name in applied:
             continue
-        with conexion.transaction():
-            conexion.execute(archivo.read_text(encoding="utf-8"))
-            conexion.execute(
-                "INSERT INTO migraciones_aplicadas (nombre) VALUES (%s)", (archivo.name,)
+        with connection.transaction():
+            connection.execute(sql_file.read_text(encoding="utf-8"))
+            connection.execute(
+                "INSERT INTO applied_migrations (name) VALUES (%s)", (sql_file.name,)
             )
-        log.info("migración aplicada", extra={"migracion": archivo.name})
-        nuevas.append(archivo.name)
-    return nuevas
+        log.info("migración aplicada", extra={"migracion": sql_file.name})
+        new_names.append(sql_file.name)
+    return new_names

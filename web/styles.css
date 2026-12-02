@@ -8,7 +8,7 @@
   --acento-suave: #e8eefc;
   --aviso: #a15c00;
   --aviso-fondo: #fff4e0;
-  --usuario: #eef2fb;
+  --user-bubble: #eef2fb;
   --radio: 10px;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
@@ -24,7 +24,7 @@
     --acento-suave: #24304a;
     --aviso: #ffc266;
     --aviso-fondo: #3a2d16;
-    --usuario: #232b3b;
+    --user-bubble: #232b3b;
   }
 }
 
@@ -142,8 +142,8 @@ span.minuto { color: var(--suave); cursor: help; }
 
 .mensajes { flex: 1; overflow: auto; padding: 1rem; display: flex; flex-direction: column; gap: 0.75rem; }
 .mensaje { padding: 0.6rem 0.8rem; border-radius: var(--radio); white-space: pre-wrap; word-wrap: break-word; }
-.mensaje.usuario { background: var(--usuario); align-self: flex-end; max-width: 85%; }
-.mensaje.asistente { border: 1px solid var(--borde); }
+.mensaje.user { background: var(--user-bubble); align-self: flex-end; max-width: 85%; }
+.mensaje.assistant { border: 1px solid var(--borde); }
 .mensaje.error { border-color: var(--aviso); color: var(--aviso); }
 .herramientas { margin-top: 0.4rem; display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .herramienta {

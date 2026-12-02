@@ -264,8 +264,8 @@ def test_ingerir_deja_el_video_y_un_transcript_vacio(tmp_path: Path) -> None:
     folder = data / "meetings" / ID
     assert (folder / VIDEO_FILE).read_bytes() == mp4(GRABADO, 60)
     assert '"transcriptEntries": []' in (folder / TRANSCRIPT_FILE).read_text(encoding="utf-8")
-    assert not primera.reuniones[0].sin_cambios
-    assert segunda.reuniones[0].sin_cambios
+    assert not primera.meetings[0].sin_cambios
+    assert segunda.meetings[0].sin_cambios
     assert servicio.descargas == [NOMBRE]
 
 

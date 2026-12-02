@@ -33,31 +33,31 @@ from qa_stories.config import Configuracion
 
 # Estimación conservadora: en español un token ronda los 4 caracteres; con 3 se
 # sobreestima, así un texto aceptado nunca supera el límite real.
-CARACTERES_POR_TOKEN = 3
+CHARS_PER_TOKEN = 3
 # Textos por petición: los fragmentos son cortos, y lotes moderados evitan
 # rechazos por tamaño de cuerpo en el proveedor.
-TAMANO_LOTE = 64
+BATCH_SIZE = 64
 
 
-class DimensionIncorrecta(ValueError):
+class WrongDimension(ValueError):
     """El modelo de embeddings no produce vectores de la dimensión del esquema."""
 
 
-class TextoDemasiadoLargo(ValueError):
+class TextTooLong(ValueError):
     """Un texto supera el tope de tokens configurado para embeddings."""
 
 
-class ErrorDeEmbeddings(RuntimeError):
+class EmbeddingsError(RuntimeError):
     """El proveedor de embeddings respondió con un error."""
 
 
-TipoEntrada = Literal["document", "query"]
+InputType = Literal["document", "query"]
 
 
-class GeneradorEmbeddings(ABC):
+class EmbeddingGenerator(ABC):
     @property
     @abstractmethod
-    def modelo(self) -> str:
+    def model(self) -> str:
         """Nombre del modelo; se guarda en cada fragmento (RF-09)."""
 
     @property
@@ -66,59 +66,59 @@ class GeneradorEmbeddings(ABC):
         """Dimensión de los vectores; debe coincidir con la columna ``vector(N)``."""
 
     @abstractmethod
-    def generar(self, textos: list[str]) -> list[list[float]]:
+    def generate(self, texts: list[str]) -> list[list[float]]:
         """Un vector de ``dimension`` floats por texto **a indexar**, en el mismo orden."""
 
-    def generar_consulta(self, text: str) -> list[float]:
+    def generate_query(self, text: str) -> list[float]:
         """El vector de un texto **de búsqueda**. Por defecto, igual que un documento."""
-        [vector] = self.generar([text])
+        [vector] = self.generate([text])
         return vector
 
 
-def estimar_tokens(text: str) -> int:
-    return math.ceil(len(text) / CARACTERES_POR_TOKEN)
+def estimate_tokens(text: str) -> int:
+    return math.ceil(len(text) / CHARS_PER_TOKEN)
 
 
-class EmbeddingsRemotos(GeneradorEmbeddings):
+class RemoteEmbeddings(EmbeddingGenerator):
     """Embeddings de un modelo remoto en OpenRouter, a través de LangChain."""
 
     def __init__(
         self,
-        modelo: str,
+        model: str,
         api_key: str,
         url: str,
         dimension: int,
         max_tokens: int,
-        cliente: Any = None,
+        client: Any = None,
     ) -> None:
-        self._nombre = modelo
+        self._model_name = model
         self._dimension = dimension
         self._max_tokens = max_tokens
 
-        def crear(input_type: TipoEntrada) -> Any:
+        def create(input_type: InputType) -> Any:
             # ``cliente`` permite inyectar un doble en las pruebas (sin red). Se tipa
             # como Any: basta con que tenga ``embed_documents``.
-            if cliente is not None:
-                return cliente
+            if client is not None:
+                return client
             return OpenAIEmbeddings(
-                model=modelo,
+                model=model,
                 openai_api_key=SecretStr(api_key),
                 openai_api_base=url,
                 # El chequeo de contexto de LangChain usa tiktoken, que solo sirve
                 # para modelos de OpenAI: aquí el tope lo aplica ``_generar``.
                 check_embedding_ctx_length=False,
-                chunk_size=TAMANO_LOTE,
+                chunk_size=BATCH_SIZE,
                 # ``input_type`` no es un parámetro del SDK de OpenAI: va en el cuerpo.
                 model_kwargs={"extra_body": {"input_type": input_type}},
             )
 
-        self._clientes: dict[TipoEntrada, Any] = {t: crear(t) for t in ("document", "query")}
+        self._clients: dict[InputType, Any] = {t: create(t) for t in ("document", "query")}
 
     @classmethod
-    def desde_configuracion(cls, config: Configuracion) -> "EmbeddingsRemotos":
+    def from_config(cls, config: Configuracion) -> "RemoteEmbeddings":
         """Único punto donde se construye el generador real desde ``.env``."""
         return cls(
-            modelo=config.requerir("modelo_embeddings"),
+            model=config.requerir("modelo_embeddings"),
             api_key=config.requerir("openrouter_api_key"),
             url=config.openrouter_url,
             dimension=config.dims_embeddings,
@@ -126,47 +126,47 @@ class EmbeddingsRemotos(GeneradorEmbeddings):
         )
 
     @property
-    def modelo(self) -> str:
-        return self._nombre
+    def model(self) -> str:
+        return self._model_name
 
     @property
     def dimension(self) -> int:
         return self._dimension
 
-    def generar(self, textos: list[str]) -> list[list[float]]:
-        return self._generar(textos, "document")
+    def generate(self, texts: list[str]) -> list[list[float]]:
+        return self._generate(texts, "document")
 
-    def generar_consulta(self, text: str) -> list[float]:
-        [vector] = self._generar([text], "query")
+    def generate_query(self, text: str) -> list[float]:
+        [vector] = self._generate([text], "query")
         return vector
 
-    def _generar(self, textos: list[str], input_type: TipoEntrada) -> list[list[float]]:
-        if not textos:
+    def _generate(self, texts: list[str], input_type: InputType) -> list[list[float]]:
+        if not texts:
             return []
-        for index, text in enumerate(textos):
-            tokens = estimar_tokens(text)
+        for index, text in enumerate(texts):
+            tokens = estimate_tokens(text)
             if tokens > self._max_tokens:
-                raise TextoDemasiadoLargo(
+                raise TextTooLong(
                     f"El texto {index} tiene unos {tokens} tokens; el tope es "
                     f"{self._max_tokens} (QA_MAX_TOKENS_EMBEDDINGS). Divide el fragmento."
                 )
         try:
-            vectores: list[list[float]] = self._clientes[input_type].embed_documents(textos)
+            vectors: list[list[float]] = self._clients[input_type].embed_documents(texts)
         except Exception as error:  # el SDK tiene muchas excepciones; todas son "falló"
-            raise ErrorDeEmbeddings(
-                f"Falló la llamada al modelo de embeddings {self._nombre}: {error}"
+            raise EmbeddingsError(
+                f"Falló la llamada al modelo de embeddings {self._model_name}: {error}"
             ) from error
 
-        if len(vectores) != len(textos):
-            raise ErrorDeEmbeddings(
-                f"El modelo {self._nombre} devolvió {len(vectores)} vectores para "
-                f"{len(textos)} textos"
+        if len(vectors) != len(texts):
+            raise EmbeddingsError(
+                f"El modelo {self._model_name} devolvió {len(vectors)} vectores para "
+                f"{len(texts)} textos"
             )
-        for vector in vectores:
+        for vector in vectors:
             if len(vector) != self._dimension:
-                raise DimensionIncorrecta(
-                    f"El modelo {self._nombre} produce vectores de {len(vector)} dimensiones; "
+                raise WrongDimension(
+                    f"El modelo {self._model_name} produce vectores de {len(vector)} dimensiones; "
                     f"se esperaban {self._dimension} (QA_DIMS_EMBEDDINGS y la columna "
                     "vector(N)). Elige otro modelo o agrega una migración."
                 )
-        return [[float(x) for x in vector] for vector in vectores]
+        return [[float(x) for x in vector] for vector in vectors]

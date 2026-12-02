@@ -20,7 +20,7 @@ import pytest
 from psycopg.conninfo import make_conninfo
 from tests.conftest import URL_BASE_CONFIGURADA
 
-from qa_stories.persistence.db import aplicar_migraciones, conectar
+from qa_stories.persistence.db import apply_migrations, connect
 
 ESQUEMA_PRUEBAS = "pruebas"
 
@@ -47,28 +47,28 @@ def url_pruebas() -> str:
         pytest.skip("QA_DATABASE_URL no está configurada en .env")
     pruebas = url_de_pruebas(URL_BASE_CONFIGURADA)
     try:
-        with psycopg.connect(pruebas, autocommit=True, connect_timeout=3) as conexion:
-            conexion.execute(f"CREATE SCHEMA IF NOT EXISTS {ESQUEMA_PRUEBAS}")
+        with psycopg.connect(pruebas, autocommit=True, connect_timeout=3) as connection:
+            connection.execute(f"CREATE SCHEMA IF NOT EXISTS {ESQUEMA_PRUEBAS}")
     except psycopg.OperationalError as error:
         pytest.skip(f"Postgres no disponible ({error}); corre docker compose up -d")
     return pruebas
 
 
 @pytest.fixture
-def conexion(url_pruebas: str) -> Iterator[psycopg.Connection[tuple[Any, ...]]]:
+def connection(url_pruebas: str) -> Iterator[psycopg.Connection[tuple[Any, ...]]]:
     """Conexión al esquema de pruebas, vacío y migrado."""
     reiniciar_esquema_de_pruebas(url_pruebas)
-    conexion = conectar(url_pruebas)
-    aplicar_migraciones(conexion)
+    connection = connect(url_pruebas)
+    apply_migrations(connection)
     try:
-        yield conexion
+        yield connection
     finally:
-        conexion.close()
+        connection.close()
 
 
 @pytest.fixture
 def base_con_sim_2611(
-    conexion: psycopg.Connection[tuple[Any, ...]], tmp_path: Path, dir_sim_2611: Path
+    connection: psycopg.Connection[tuple[Any, ...]], tmp_path: Path, dir_sim_2611: Path
 ) -> Path:
     """Base de pruebas con sim-2611 guardada (salida de referencia, embeddings falsos).
 
@@ -89,5 +89,5 @@ def base_con_sim_2611(
     pipeline.preprocesar("sim-2611", datos, ZoneInfo("UTC"))
     respuesta = json.dumps(reference_output(), ensure_ascii=False)
     pipeline.estructurar("sim-2611", datos, ModeloGuionado(respuesta), 2)
-    pipeline.guardar("sim-2611", datos, conexion, EmbeddingsFalsos())
+    pipeline.guardar("sim-2611", datos, connection, EmbeddingsFalsos())
     return datos

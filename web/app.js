@@ -46,7 +46,7 @@ function corto(t) {
 // Enlace al minuto del video. Sin video (modo simulado) se muestra el minuto sin enlace.
 function minuto(reunionId, t) {
   const reunion = reuniones.get(reunionId);
-  if (reunion && reunion.tiene_video) {
+  if (reunion && reunion.has_video) {
     const url = `/reuniones/${encodeURIComponent(reunionId)}/video#t=${segundos(t)}`;
     return `<a class="minuto" href="${url}" target="_blank" rel="noopener">${corto(t)}</a>`;
   }
@@ -68,7 +68,7 @@ async function mostrarLista() {
       <span><span class="id">${escapar(h.id)}</span>${escapar(h.title)}</span>
       <span>
         ${h.in_review ? '<span class="etiqueta revision">revisión</span>' : ""}
-        <span class="etiqueta">${h.reuniones.length} reunión${h.reuniones.length === 1 ? "" : "es"}</span>
+        <span class="etiqueta">${h.meetings.length} reunión${h.meetings.length === 1 ? "" : "es"}</span>
       </span>
     </a></li>`).join("");
   vista.innerHTML = `<h1>Historias de usuario</h1>
@@ -106,11 +106,11 @@ async function mostrarHistoria(id) {
   vista.innerHTML = `<p class="muted">Cargando ${escapar(id)}…</p>`;
   try {
     const h = await api(`/historias/${encodeURIComponent(id)}`);
-    const reunionesHtml = [...h.registros].reverse().map((r) => seccionReunion(r, h.capturas)).join("");
+    const reunionesHtml = [...h.records].reverse().map((r) => seccionReunion(r, h.capturas)).join("");
     vista.innerHTML = `
       <p><a href="#/">← Todas las historias</a></p>
       <h1><span class="id">${escapar(h.id)}</span>${escapar(h.title)}</h1>
-      <p class="muted">Discutida en ${h.registros.length} reunión${h.registros.length === 1 ? "" : "es"}; la más reciente primero.</p>
+      <p class="muted">Discutida en ${h.records.length} reunión${h.records.length === 1 ? "" : "es"}; la más reciente primero.</p>
       ${reunionesHtml}`;
   } catch (error) {
     vista.innerHTML = `<p><a href="#/">← Todas las historias</a></p><p class="aviso">${escapar(error.message)}</p>`;
@@ -146,9 +146,9 @@ function formatearRespuesta(texto) {
 function etiquetasHerramientas(herramientas) {
   if (!herramientas || !herramientas.length) return "";
   const etiquetas = herramientas.map((h) => {
-    const args = Object.entries(h.argumentos || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
-    const titulo = h.error ? `Error: ${h.error}` : `${h.resultados ?? "?"} resultado(s)`;
-    return `<span class="herramienta" title="${escapar(titulo)}">${escapar(h.nombre)}(${escapar(args)})</span>`;
+    const args = Object.entries(h.arguments || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
+    const titulo = h.error ? `Error: ${h.error}` : `${h.results ?? "?"} resultado(s)`;
+    return `<span class="herramienta" title="${escapar(titulo)}">${escapar(h.name)}(${escapar(args)})</span>`;
   });
   return `<div class="herramientas">${etiquetas.join("")}</div>`;
 }
@@ -157,7 +157,7 @@ function agregarMensaje(rol, texto, herramientas = []) {
   contenedor.querySelector(".vacio")?.remove();
   const div = document.createElement("div");
   div.className = `mensaje ${rol}`;
-  div.innerHTML = (rol === "asistente" ? formatearRespuesta(texto) : escapar(texto)) + etiquetasHerramientas(herramientas);
+  div.innerHTML = (rol === "assistant" ? formatearRespuesta(texto) : escapar(texto)) + etiquetasHerramientas(herramientas);
   contenedor.appendChild(div);
   contenedor.scrollTop = contenedor.scrollHeight;
   return div;
@@ -194,7 +194,7 @@ async function cargarListaConversaciones() {
     listaConversaciones.innerHTML = conversaciones.map((c) => `
       <li><button type="button" data-id="${escapar(c.id)}" title="${escapar(c.title)}">
         <span class="titulo">${escapar(c.title)}</span>
-        <span class="detalle">${fecha(c.actualizada_en)} · ${c.mensajes} mensaje${c.mensajes === 1 ? "" : "s"}</span>
+        <span class="detalle">${fecha(c.updated_at)} · ${c.messages} mensaje${c.messages === 1 ? "" : "s"}</span>
       </button></li>`).join("");
     marcarActual();
   } catch (error) {
@@ -223,8 +223,8 @@ async function cargarConversacion() {
   try {
     const conversacion = await api(`/conversaciones/${id}`);
     contenedor.innerHTML = "";
-    if (!conversacion.mensajes.length) chatVacio();
-    for (const m of conversacion.mensajes) agregarMensaje(m.rol, m.text, m.herramientas);
+    if (!conversacion.messages.length) chatVacio();
+    for (const m of conversacion.messages) agregarMensaje(m.role, m.text, m.tools);
   } catch {
     localStorage.removeItem(CLAVE_CONVERSACION); // ya no existe en el servidor
     chatVacio();
@@ -252,8 +252,8 @@ async function* leerEventos(respuesta) {
 }
 
 async function enviar(pregunta) {
-  agregarMensaje("usuario", pregunta);
-  const burbuja = agregarMensaje("asistente", "…");
+  agregarMensaje("user", pregunta);
+  const burbuja = agregarMensaje("assistant", "…");
   boton.disabled = true;
   let texto = "";
   const herramientas = [];

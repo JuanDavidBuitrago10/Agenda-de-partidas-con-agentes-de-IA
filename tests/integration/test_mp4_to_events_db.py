@@ -15,7 +15,7 @@ from tests.unit.test_pipeline_transcribe import TranscriptorFalso
 from tests.unit.test_web_videos import GRABADO, ID, NOMBRE, ServicioFalso, fuente, mp4
 
 from qa_stories import pipeline
-from qa_stories.persistence.db import aplicar_migraciones, conectar
+from qa_stories.persistence.db import apply_migrations, connect
 from qa_stories.preprocessing.audio import AudioBlock, BlockLimits
 
 pytestmark = pytest.mark.db
@@ -24,7 +24,7 @@ LIMITES = BlockLimits(max_seconds=600, max_bytes=20 * 1024 * 1024, overlap_secon
 
 
 def test_un_mp4_del_servicio_termina_en_la_tabla_eventos(
-    conexion: psycopg.Connection[tuple[Any, ...]],
+    connection: psycopg.Connection[tuple[Any, ...]],
     url_pruebas: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -41,16 +41,18 @@ def test_un_mp4_del_servicio_termina_en_la_tabla_eventos(
     pipeline.preprocesar(
         ID, data, ZoneInfo("America/Bogota"), transcriptor=TranscriptorFalso(), limites=LIMITES
     )
-    escritura = conectar(url_pruebas)
-    aplicar_migraciones(escritura)
+    escritura = connect(url_pruebas)
+    apply_migrations(escritura)
     assert pipeline.registrar_eventos(ID, data, escritura) == 2
     escritura.close()
 
     with psycopg.connect(url_pruebas) as lectura:
         filas = lectura.execute(
-            "SELECT t::text, tipo, datos FROM eventos WHERE reunion_id = %s ORDER BY t", (ID,)
+            "SELECT t::text, type, data FROM events WHERE meeting_id = %s ORDER BY t", (ID,)
         ).fetchall()
-        meeting = lectura.execute("SELECT fecha FROM reuniones WHERE id = %s", (ID,)).fetchone()
+        meeting = lectura.execute(
+            "SELECT meeting_date FROM meetings WHERE id = %s", (ID,)
+        ).fetchone()
     assert [(t, kind, d["speaker"], d["text"]) for t, kind, d in filas] == [
         ("00:00:02", "voice", "Desconocido", "La historia veinte."),
         ("00:01:05", "voice", "Desconocido", "El botón de pagar."),

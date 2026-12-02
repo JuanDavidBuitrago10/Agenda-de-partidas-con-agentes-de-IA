@@ -26,8 +26,8 @@ NOMBRE_PLAN = "PlanQA"
 _USO = {"input_tokens": 100, "output_tokens": 50, "total_tokens": 150}
 
 
-def pedir(nombre: str, argumentos: dict[str, Any] | None = None, id_: str = "c1") -> ToolCall:
-    return ToolCall(name=nombre, args=argumentos or {}, id=id_, type="tool_call")
+def pedir(name: str, arguments: dict[str, Any] | None = None, id_: str = "c1") -> ToolCall:
+    return ToolCall(name=name, args=arguments or {}, id=id_, type="tool_call")
 
 
 class ModeloGuionado(BaseChatModel):
@@ -56,12 +56,12 @@ class ModeloGuionado(BaseChatModel):
         **kwargs: Any,
     ) -> Runnable[LanguageModelInput, AIMessage]:
         nombres = [convert_to_openai_tool(t)["function"]["name"] for t in tools]
-        return self.bind(herramientas=nombres, **kwargs)
+        return self.bind(tools=nombres, **kwargs)
 
     # --- Respuestas -------------------------------------------------------------------
 
-    def _siguiente(self, mensajes: list[BaseMessage], herramientas: list[str]) -> AIMessage:
-        if herramientas == [NOMBRE_PLAN]:
+    def _siguiente(self, messages: list[BaseMessage], tools: list[str]) -> AIMessage:
+        if tools == [NOMBRE_PLAN]:
             self.planes_pedidos += 1
             return AIMessage(
                 content="",
@@ -69,8 +69,8 @@ class ModeloGuionado(BaseChatModel):
                 usage_metadata=_USO,  # type: ignore[arg-type]
                 response_metadata={"model_name": MODELO_FALSO},
             )
-        self.llamadas.append(list(mensajes))
-        self.herramientas_ofrecidas.append(herramientas)
+        self.llamadas.append(list(messages))
+        self.herramientas_ofrecidas.append(tools)
         respuesta = self.respuestas.pop(0)
         if isinstance(respuesta, BaseException):
             raise respuesta
@@ -94,7 +94,7 @@ class ModeloGuionado(BaseChatModel):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
-        mensaje = self._siguiente(messages, kwargs.get("herramientas", []))
+        mensaje = self._siguiente(messages, kwargs.get("tools", []))
         return ChatResult(
             generations=[ChatGeneration(message=mensaje)],
             llm_output={"model_name": MODELO_FALSO},
@@ -107,7 +107,7 @@ class ModeloGuionado(BaseChatModel):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
-        mensaje = self._siguiente(messages, kwargs.get("herramientas", []))
+        mensaje = self._siguiente(messages, kwargs.get("tools", []))
         text = mensaje.text
         for i in range(0, len(text), 10):
             trozo = ChatGenerationChunk(message=AIMessageChunk(content=text[i : i + 10]))
