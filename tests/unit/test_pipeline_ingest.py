@@ -81,7 +81,7 @@ def test_estado_registra_huellas_y_paso(fixtures: Path, dir_datos: Path) -> None
     assert estado.meeting_id == "sim-2611"
     assert set(estado.archivos) == ARCHIVOS_JSON
     assert all(len(h) == 64 for h in estado.archivos.values())
-    assert "ingesta" in estado.pasos
+    assert "ingesta" in estado.steps
 
 
 def test_cambio_en_la_fuente_se_reingiere(fixtures: Path, dir_datos: Path) -> None:

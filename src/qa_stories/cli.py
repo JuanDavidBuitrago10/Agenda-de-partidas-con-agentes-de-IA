@@ -19,9 +19,9 @@ from pydantic import ValidationError
 
 from qa_stories import pipeline
 from qa_stories.agents import qa as agente_qa
-from qa_stories.agents.client import ErrorDelModelo, NombreAgente, crear_modelo_chat
-from qa_stories.agents.qa_tools import conexion_compartida, crear_herramientas
-from qa_stories.agents.structurer import RespuestaNoJson
+from qa_stories.agents.client import AgentName, ModelError, create_chat_model
+from qa_stories.agents.qa_tools import create_tools, shared_connection
+from qa_stories.agents.structurer import NonJsonResponse
 from qa_stories.config import Configuracion, ConfiguracionIncompleta, activar_trazas
 from qa_stories.domain.validation import InvalidOutput
 from qa_stories.ingestion import ModeUnavailable, create_source
@@ -94,15 +94,15 @@ def ingest(
         )
         raise typer.Exit(code=1) from error
 
-    for parte in resultado.meetings:
-        if parte.sin_cambios:
+    for part in resultado.meetings:
+        if part.sin_cambios:
             typer.echo(
-                f"Reunión {parte.meeting_id}: sin cambios, ya estaba ingerida en {parte.carpeta}."
+                f"Reunión {part.meeting_id}: sin cambios, ya estaba ingerida en {part.carpeta}."
             )
         else:
             typer.echo(
-                f"Reunión {parte.meeting_id}: {len(parte.archivos_escritos)} archivo(s) "
-                f"escrito(s) en {parte.carpeta}: {', '.join(parte.archivos_escritos)}"
+                f"Reunión {part.meeting_id}: {len(part.archivos_escritos)} archivo(s) "
+                f"escrito(s) en {part.carpeta}: {', '.join(part.archivos_escritos)}"
             )
     for omitida in resultado.skipped:
         typer.echo(f"Reunión {omitida.meeting_id}: omitida, {omitida.reason}.")
@@ -122,13 +122,13 @@ def videos() -> None:
     try:
         fuente = create_source("web-videos", config)
         assert isinstance(fuente, WebVideosSource)
-        lista = fuente.list_videos()
+        items = fuente.list_videos()
     except (ConfiguracionIncompleta, WebVideosError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
-    if not lista:
+    if not items:
         typer.echo("El servicio no tiene videos.")
-    for video in sorted(lista, key=lambda v: v.modified):
+    for video in sorted(items, key=lambda v: v.modified):
         typer.echo(
             f"{id_from_name(video.name)}\t{video.name}\t"
             f"{video.size_bytes / 1e6:.1f} MB\tsubido {video.modified:%Y-%m-%d %H:%M}"
@@ -209,20 +209,20 @@ def preprocesar(
         )
 
 
-def crear_modelo(config: Configuracion, agente: NombreAgente) -> BaseChatModel:
+def crear_modelo(config: Configuracion, agent: AgentName) -> BaseChatModel:
     """Único punto donde la CLI construye un modelo real. Las pruebas lo reemplazan."""
-    return crear_modelo_chat(config, agente)
+    return create_chat_model(config, agent)
 
 
 @app.command("estructurar")
-def estructurar(
+def structure(
     reunion: Annotated[str, typer.Option("--reunion", help="ID de la reunión preprocesada.")],
 ) -> None:
     """Llama al agente y valida; imprime el resultado y lo deja en disco (no en la base)."""
     config = Configuracion()
     try:
         model = crear_modelo(config, "estructurador")
-        resultado = pipeline.estructurar(
+        resultado = pipeline.structure(
             reunion,
             config.dir_datos,
             model,
@@ -235,9 +235,9 @@ def estructurar(
     except (
         MeetingNotFound,
         InvalidMeetingId,
-        RespuestaNoJson,
+        NonJsonResponse,
         InvalidOutput,
-        ErrorDelModelo,
+        ModelError,
     ) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from error
@@ -259,8 +259,8 @@ def estructurar(
             + "; ".join(rechazo.reasons),
             err=True,
         )
-    tokens = sum(c.tokens_entrada + c.tokens_salida for c in resultado.consumo)
-    typer.echo(f"Intentos: {resultado.intentos}. Tokens: {tokens}.", err=True)
+    tokens = sum(c.input_tokens + c.output_tokens for c in resultado.usage)
+    typer.echo(f"Intentos: {resultado.attempts}. Tokens: {tokens}.", err=True)
 
 
 # --- Base de datos (fase 4) --------------------------------------------------------------
@@ -343,9 +343,9 @@ def run(
             llamada = pipeline.ingerir(fuente, reunion, config.dir_datos)
             if not llamada.meetings:
                 typer.echo(f"La llamada {llamada.id_llamada} no tiene grabaciones listas.")
-            for parte in llamada.meetings:
-                rid = parte.meeting_id
-                linea = pipeline.preprocesar(
+            for part in llamada.meetings:
+                rid = part.meeting_id
+                timeline = pipeline.preprocesar(
                     rid,
                     config.dir_datos,
                     config.zona,
@@ -353,7 +353,7 @@ def run(
                     limites=limites_bloque(config),
                 )
                 pipeline.registrar_eventos(rid, config.dir_datos, connection)
-                estructura = pipeline.estructurar(
+                estructura = pipeline.structure(
                     rid,
                     config.dir_datos,
                     model,
@@ -362,7 +362,7 @@ def run(
                 )
                 summary = pipeline.guardar(rid, config.dir_datos, connection, embeddings)
                 typer.echo(
-                    f"Reunión {rid}: {linea.events} eventos, "
+                    f"Reunión {rid}: {timeline.events} eventos, "
                     f"{summary.records} historia(s) guardada(s) "
                     f"({summary.in_review} para revisión), "
                     f"{len(estructura.validacion.rejected)} rechazada(s), "
@@ -374,9 +374,9 @@ def run(
     except (
         MeetingNotFound,
         InvalidMeetingId,
-        RespuestaNoJson,
+        NonJsonResponse,
         InvalidOutput,
-        ErrorDelModelo,
+        ModelError,
         WrongDimension,
         TextTooLong,
         EmbeddingsError,
@@ -393,7 +393,7 @@ def run(
 
 @app.command("ask")
 def ask(
-    pregunta: Annotated[str, typer.Argument(help="Pregunta para el agente de QA.")],
+    question: Annotated[str, typer.Argument(help="Pregunta para el agente de QA.")],
 ) -> None:
     """Pregunta al agente de QA desde la terminal. No guarda la conversación."""
     config = Configuracion()
@@ -401,28 +401,28 @@ def ask(
         model = crear_modelo(config, "qa")
         embeddings = crear_embeddings(config)
         with _abrir_base(config) as connection:
-            fabrica = conexion_compartida(connection)
+            factory = shared_connection(connection)
 
-            agente = agente_qa.construir_agente(
+            agent = agente_qa.build_agent(
                 model,
-                crear_herramientas(fabrica, embeddings),
-                fabrica,
+                create_tools(factory, embeddings),
+                factory,
                 embeddings.model,
                 config.max_rondas_qa,
                 config.max_reintentos_llm,
             )
-            for evento in agente_qa.responder(pregunta, [], agente):
-                if isinstance(evento, agente_qa.EventoTexto):
+            for evento in agente_qa.respond(question, [], agent):
+                if isinstance(evento, agente_qa.TextEvent):
                     typer.echo(evento.text, nl=False)
-                elif isinstance(evento, agente_qa.EventoHerramienta):
-                    h = evento.herramienta
+                elif isinstance(evento, agente_qa.ToolEvent):
+                    h = evento.tool_use
                     detalle = f"error: {h.error}" if h.error else f"{h.results} resultado(s)"
                     typer.echo(f"\n[herramienta] {h.name} {h.arguments} -> {detalle}", err=True)
             typer.echo("")
     except ConfiguracionIncompleta as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
-    except (ErrorDelModelo, EmbeddingsError) as error:
+    except (ModelError, EmbeddingsError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from error
 

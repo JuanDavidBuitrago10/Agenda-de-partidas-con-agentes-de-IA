@@ -37,8 +37,8 @@ def linea_sim(meeting: RawMeeting, zona: ZoneInfo = UTC_ZONA) -> Any:
     return build_timeline("sim-2611", meeting, meeting.frames, zona)
 
 
-def con_grabacion(meeting: RawMeeting, **cambios: Any) -> RawMeeting:
-    recording = meeting.recordings.recordings[0].model_copy(update=cambios)
+def con_grabacion(meeting: RawMeeting, **updates: Any) -> RawMeeting:
+    recording = meeting.recordings.recordings[0].model_copy(update=updates)
     return meeting.model_copy(update={"recordings": ListRecordingsResponse(recordings=[recording])})
 
 
@@ -80,9 +80,9 @@ def test_desplazamiento_anterior_al_inicio_falla() -> None:
 
 
 def test_sim_2611_tiene_40_eventos_ordenados(meeting: RawMeeting) -> None:
-    linea = linea_sim(meeting)
-    assert len(linea.events) == 40
-    seconds = [time_to_seconds(e.t) for e in linea.events]
+    timeline = linea_sim(meeting)
+    assert len(timeline.events) == 40
+    seconds = [time_to_seconds(e.t) for e in timeline.events]
     assert seconds == sorted(seconds)
 
 
@@ -110,9 +110,9 @@ def test_pantalla_se_conserva_tal_cual(meeting: RawMeeting) -> None:
 
 
 def test_reunion_id_y_fecha(meeting: RawMeeting) -> None:
-    linea = linea_sim(meeting)
-    assert linea.meeting_id == "sim-2611"
-    assert linea.meeting_date == date(2026, 11, 26)
+    timeline = linea_sim(meeting)
+    assert timeline.meeting_id == "sim-2611"
+    assert timeline.meeting_date == date(2026, 11, 26)
 
 
 # --- Reglas de tiempo -----------------------------------------------------------------
@@ -137,23 +137,23 @@ def test_tiempos_relativos_con_transcript_filtrado(meeting: RawMeeting) -> None:
             )
         }
     )
-    linea = build_timeline("x-rec-2", segunda, [], UTC_ZONA)
+    timeline = build_timeline("x-rec-2", segunda, [], UTC_ZONA)
     # "Ahora la HU-21" es 00:10:20 de la llamada → 00:00:20 del segundo video.
-    assert linea.events[0].t == "00:00:20"
+    assert timeline.events[0].t == "00:00:20"
 
 
 def test_pantalla_antes_que_voz_en_el_mismo_segundo(meeting: RawMeeting) -> None:
     pantalla = ScreenEvent(t="00:00:15", frame="f.png", description="Pantalla inicial")
-    linea = build_timeline("x", meeting, [pantalla], UTC_ZONA)
-    assert [e.type for e in linea.events[:2]] == ["screen", "voice"]
+    timeline = build_timeline("x", meeting, [pantalla], UTC_ZONA)
+    assert [e.type for e in timeline.events[:2]] == ["screen", "voice"]
 
 
 def test_participante_desconocido(meeting: RawMeeting) -> None:
     sin_participantes = meeting.model_copy(
         update={"participants": meeting.participants.model_copy(update={"participants": []})}
     )
-    linea = build_timeline("x", sin_participantes, [], UTC_ZONA)
-    assert all(isinstance(e, VoiceEvent) and e.speaker == UNKNOWN_SPEAKER for e in linea.events)
+    timeline = build_timeline("x", sin_participantes, [], UTC_ZONA)
+    assert all(isinstance(e, VoiceEvent) and e.speaker == UNKNOWN_SPEAKER for e in timeline.events)
 
 
 def test_fecha_segun_zona_horaria(meeting: RawMeeting) -> None:
@@ -184,9 +184,9 @@ def test_voz_transcrita_reemplaza_al_transcript_de_meet(meeting: RawMeeting) -> 
     assert meeting.frames is not None
     voz = [VoiceEvent(t="00:00:07", speaker=UNKNOWN_SPEAKER, text="Hola")]
 
-    linea = build_timeline("x", meeting, meeting.frames, UTC_ZONA, voz)
+    timeline = build_timeline("x", meeting, meeting.frames, UTC_ZONA, voz)
 
-    voices = [e for e in linea.events if e.type == "voice"]
+    voices = [e for e in timeline.events if e.type == "voice"]
     assert voices == voz
-    assert len(linea.events) == 1 + len(meeting.frames)
-    assert [e.t for e in linea.events] == sorted(e.t for e in linea.events)
+    assert len(timeline.events) == 1 + len(meeting.frames)
+    assert [e.t for e in timeline.events] == sorted(e.t for e in timeline.events)

@@ -18,13 +18,13 @@ from zoneinfo import ZoneInfo
 import pytest
 from tests.conftest import LLAVE_CONFIGURADA
 from tests.integration.conftest import reiniciar_esquema_de_pruebas
-from tests.unit.fake_clients import ModeloGuionado
+from tests.unit.fake_clients import ScriptedModel
 from tests.unit.reference_output import reference_output
 
 from qa_stories import pipeline
 from qa_stories.agents import qa
-from qa_stories.agents.client import crear_modelo_chat
-from qa_stories.agents.qa_tools import conexion_compartida, crear_herramientas
+from qa_stories.agents.client import create_chat_model
+from qa_stories.agents.qa_tools import create_tools, shared_connection
 from qa_stories.config import Configuracion
 from qa_stories.ingestion.simulated import SimulatedSource
 from qa_stories.persistence.db import apply_migrations, connect
@@ -46,32 +46,32 @@ def entorno(url_pruebas: str, tmp_path_factory: pytest.TempPathFactory) -> Any:
     apply_migrations(connection)
 
     fixtures = Path(__file__).resolve().parents[2] / "fixtures" / "meetings"
-    datos = tmp_path_factory.mktemp("datos")
+    data = tmp_path_factory.mktemp("datos")
     embeddings = RemoteEmbeddings.from_config(config)
-    pipeline.ingerir(SimulatedSource(fixtures), "sim-2611", datos)
-    pipeline.preprocesar("sim-2611", datos, ZoneInfo("UTC"))
+    pipeline.ingerir(SimulatedSource(fixtures), "sim-2611", data)
+    pipeline.preprocesar("sim-2611", data, ZoneInfo("UTC"))
     respuesta = json.dumps(reference_output(), ensure_ascii=False)
-    pipeline.estructurar("sim-2611", datos, ModeloGuionado(respuesta), 2)
-    pipeline.guardar("sim-2611", datos, connection, embeddings)
+    pipeline.structure("sim-2611", data, ScriptedModel(respuesta), 2)
+    pipeline.guardar("sim-2611", data, connection, embeddings)
 
-    fabrica = conexion_compartida(connection)
-    agente = qa.construir_agente(
-        crear_modelo_chat(config, "qa"),
-        crear_herramientas(fabrica, embeddings),
-        fabrica,
+    factory = shared_connection(connection)
+    agent = qa.build_agent(
+        create_chat_model(config, "qa"),
+        create_tools(factory, embeddings),
+        factory,
         embeddings.model,
         config.max_rondas_qa,
         config.max_reintentos_llm,
     )
-    yield agente
+    yield agent
     connection.close()
 
 
-def preguntar(entorno: Any, pregunta: str) -> qa.EventoFin:
-    events = list(qa.responder(pregunta, [], entorno))
+def preguntar(entorno: Any, question: str) -> qa.EndEvent:
+    events = list(qa.respond(question, [], entorno))
     end = events[-1]
-    assert isinstance(end, qa.EventoFin)
-    print(f"\n### {pregunta}\n{end.text}")
+    assert isinstance(end, qa.EndEvent)
+    print(f"\n### {question}\n{end.text}")
     print("herramientas:", [(h.name, h.arguments) for h in end.tools])
     return end
 

@@ -15,7 +15,7 @@ import pytest
 from tests.conftest import LLAVE_CONFIGURADA
 
 from qa_stories import pipeline
-from qa_stories.agents.client import crear_modelo_chat
+from qa_stories.agents.client import create_chat_model
 from qa_stories.config import Configuracion
 from qa_stories.domain.models import time_to_seconds
 from qa_stories.ingestion.simulated import SimulatedSource
@@ -32,10 +32,10 @@ def s(t: str) -> int:
 @pytest.fixture(scope="module")
 def dir_datos(tmp_path_factory: pytest.TempPathFactory, dir_sim_2611_modulo: Path) -> Path:
     config = Configuracion()
-    datos = tmp_path_factory.mktemp("datos")
-    pipeline.ingerir(SimulatedSource(dir_sim_2611_modulo.parent), "sim-2611", datos)
-    pipeline.preprocesar("sim-2611", datos, config.zona)
-    return datos
+    data = tmp_path_factory.mktemp("datos")
+    pipeline.ingerir(SimulatedSource(dir_sim_2611_modulo.parent), "sim-2611", data)
+    pipeline.preprocesar("sim-2611", data, config.zona)
+    return data
 
 
 @pytest.fixture(scope="module")
@@ -48,10 +48,10 @@ def test_criterio_rf07_con_modelo_real(dir_datos: Path, ejecucion: int) -> None:
     if not LLAVE_CONFIGURADA:
         pytest.skip("QA_OPENROUTER_API_KEY no está en .env")
     config = Configuracion(openrouter_api_key=LLAVE_CONFIGURADA)  # type: ignore[arg-type]
-    resultado = pipeline.estructurar(
+    resultado = pipeline.structure(
         "sim-2611",
         dir_datos,
-        crear_modelo_chat(config, "estructurador"),
+        create_chat_model(config, "estructurador"),
         config.max_intentos_estructurador,
         config.max_reintentos_llm,
     )
@@ -59,7 +59,7 @@ def test_criterio_rf07_con_modelo_real(dir_datos: Path, ejecucion: int) -> None:
     stories = {v.record.story_id: v.record for v in validacion.valid}
 
     # Para diagnosticar con -s si algo falla.
-    print(f"\n[ejecución {ejecucion}] intentos={resultado.intentos}")
+    print(f"\n[ejecución {ejecucion}] intentos={resultado.attempts}")
     for hid, r in stories.items():
         print(f"  {hid}: {[(x.start, x.end) for x in r.segments]} conf={r.id_confidence}")
     for t in validacion.unassigned:

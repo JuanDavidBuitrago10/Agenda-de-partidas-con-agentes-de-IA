@@ -298,7 +298,7 @@ def search(
     connection: DbConnection,
     vector: list[float],
     embedding_model: str,
-    limite: int = 8,
+    limit: int = 8,
     story_id: str | None = None,
     meeting_id: str | None = None,
     fragment_type: ChunkType | None = None,
@@ -312,7 +312,7 @@ def search(
     params: dict[str, Any] = {
         "vector": str(vector),
         "model": embedding_model,
-        "limite": limite,
+        "limite": limit,
     }
     if story_id is not None:
         conditions.append("f.story_id = %(story_id)s")
@@ -545,7 +545,7 @@ class ConversationSummary(BaseModel):
     messages: int
 
 
-def list_conversations(connection: DbConnection, limite: int = 50) -> list[ConversationSummary]:
+def list_conversations(connection: DbConnection, limit: int = 50) -> list[ConversationSummary]:
     """Las conversaciones con mensajes, de la más reciente a la más antigua.
 
     Las vacías (creadas pero sin respuesta guardada) no se listan: no hay nada
@@ -562,7 +562,7 @@ def list_conversations(connection: DbConnection, limite: int = 50) -> list[Conve
         ORDER BY updated_at DESC, id
         LIMIT %s
         """,
-        (limite,),
+        (limit,),
     ).fetchall()
     return [
         ConversationSummary(

@@ -15,20 +15,20 @@ from qa_stories.preprocessing.timeline import build_timeline
 
 
 @pytest.fixture
-def linea(dir_sim_2611: Path) -> Timeline:
+def timeline(dir_sim_2611: Path) -> Timeline:
     reunion = read_meeting_folder(dir_sim_2611)
     assert reunion.frames is not None
     return build_timeline("sim-2611", reunion, reunion.frames, ZoneInfo("UTC"))
 
 
 @pytest.fixture
-def validacion(linea: Timeline) -> ValidationResult:
-    return validate_output(json.dumps(reference_output()), linea)
+def validacion(timeline: Timeline) -> ValidationResult:
+    return validate_output(json.dumps(reference_output()), timeline)
 
 
 @pytest.fixture
-def chunks(linea: Timeline, validacion: ValidationResult) -> list[Chunk]:
-    return build_chunks(linea, validacion.valid, validacion.unassigned)
+def chunks(timeline: Timeline, validacion: ValidationResult) -> list[Chunk]:
+    return build_chunks(timeline, validacion.valid, validacion.unassigned)
 
 
 def de_tipo(chunks: list[Chunk], fragment_type: str) -> list[Chunk]:
@@ -90,10 +90,10 @@ def test_tramo_sin_asignar_es_fragmento_sin_historia(chunks: list[Chunk]) -> Non
     assert (tramo.start_minute, tramo.end_minute) == ("00:15:20", "00:16:20")
 
 
-def test_segmentos_solapados_gana_el_mas_reciente(linea: Timeline) -> None:
-    salida = reference_output()
-    salida["stories"][1]["segments"] = [{"start": "00:03:00", "end": "00:09:05"}]
-    validacion = validate_output(json.dumps(salida), linea)
-    chunks = build_chunks(linea, validacion.valid, validacion.unassigned)
+def test_segmentos_solapados_gana_el_mas_reciente(timeline: Timeline) -> None:
+    output = reference_output()
+    output["stories"][1]["segments"] = [{"start": "00:03:00", "end": "00:09:05"}]
+    validacion = validate_output(json.dumps(output), timeline)
+    chunks = build_chunks(timeline, validacion.valid, validacion.unassigned)
     voz = next(f for f in chunks if f.type == "voice" and f.start_minute == "00:03:15")
     assert voz.story_id == "HU-20"

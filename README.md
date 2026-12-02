@@ -254,13 +254,13 @@ un grafo LangGraph, y los 7 componentes de un sistema agéntico como middlewares
 
 | Componente | Middleware | Qué hace |
 |---|---|---|
-| Goal | `Objetivo` | Fija la pregunta y cuándo está resuelta |
-| Coordinate | `Coordinacion` | Lee las marcas que dejó el pipeline en la base (estigmergia, sin mensajes entre agentes) |
-| Sense | `Percepcion` | Extrae IDs y pistas de la pregunta; resume lo que devolvieron las herramientas |
-| Plan | `Planificacion` | El modelo propone qué consultar (salida estructurada Pydantic) |
-| Reason | `Razonamiento` | Arma el prompt de cada ronda; en la ronda `QA_MAX_RONDAS_QA` quita las herramientas |
-| Act | `Accion` | Ejecuta las herramientas y registra cada llamada |
-| Memory | `Memoria` | Corto plazo: los mensajes de la conversación abierta (de turnos anteriores, solo preguntas y respuestas) |
+| Goal | `Goal` | Fija la pregunta y cuándo está resuelta |
+| Coordinate | `Coordinate` | Lee las marcas que dejó el pipeline en la base (estigmergia, sin mensajes entre agentes) |
+| Sense | `Sense` | Extrae IDs y pistas de la pregunta; resume lo que devolvieron las herramientas |
+| Plan | `Plan` | El modelo propone qué consultar (salida estructurada Pydantic) |
+| Reason | `Reason` | Arma el prompt de cada ronda; en la ronda `QA_MAX_RONDAS_QA` quita las herramientas |
+| Act | `Act` | Ejecuta las herramientas y registra cada llamada |
+| Memory | `Memory` | Corto plazo: los mensajes de la conversación abierta (de turnos anteriores, solo preguntas y respuestas) |
 
 ### Depurar con LangGraph Studio y LangSmith
 

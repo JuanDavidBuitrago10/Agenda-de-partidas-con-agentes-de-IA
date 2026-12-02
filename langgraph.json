@@ -2,7 +2,7 @@
   "$schema": "https://langgra.ph/schema.json",
   "dependencies": ["."],
   "graphs": {
-    "agente_qa": "./src/qa_stories/agents/qa.py:crear_grafo_dev"
+    "agente_qa": "./src/qa_stories/agents/qa.py:create_dev_graph"
   },
   "env": ".env",
   "python_version": "3.12"

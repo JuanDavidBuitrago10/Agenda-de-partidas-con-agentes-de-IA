@@ -7,15 +7,15 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
-from tests.unit.fake_clients import ModeloGuionado
+from tests.unit.fake_clients import ScriptedModel
 from tests.unit.reference_output import reference_output
 
 from qa_stories.agents import structurer
-from qa_stories.agents.client import ErrorDelModelo
+from qa_stories.agents.client import ModelError
 from qa_stories.agents.structurer import (
-    RespuestaNoJson,
-    cargar_prompt,
-    extraer_json,
+    NonJsonResponse,
+    extract_json,
+    load_prompt,
 )
 from qa_stories.domain.models import Timeline
 from qa_stories.ingestion.base import read_meeting_folder
@@ -25,28 +25,28 @@ JSON_VALIDO = json.dumps(reference_output(), ensure_ascii=False)
 
 
 @pytest.fixture
-def linea(dir_sim_2611: Path) -> Timeline:
+def timeline(dir_sim_2611: Path) -> Timeline:
     reunion = read_meeting_folder(dir_sim_2611)
     assert reunion.frames is not None
     return build_timeline("sim-2611", reunion, reunion.frames, ZoneInfo("UTC"))
 
 
 def correr(
-    linea: Timeline, model: ModeloGuionado, max_intentos: int = 2
-) -> structurer.SalidaCrudaEstructurador:
-    return structurer.estructurar(linea, model, max_intentos)
+    timeline: Timeline, model: ScriptedModel, max_attempts: int = 2
+) -> structurer.RawStructurerOutput:
+    return structurer.structure(timeline, model, max_attempts)
 
 
 # --- Prompt ----------------------------------------------------------------------------
 
 
 def test_prompt_vive_en_su_archivo() -> None:
-    assert structurer.RUTA_PROMPT.name == "structurer.md"
-    assert structurer.RUTA_PROMPT.parent.name == "prompts"
+    assert structurer.PROMPT_PATH.name == "structurer.md"
+    assert structurer.PROMPT_PATH.parent.name == "prompts"
 
 
 def test_prompt_incluye_el_esquema_del_contrato() -> None:
-    prompt = cargar_prompt()
+    prompt = load_prompt()
     for campo in ("story_id", "segments", "test_cases", "unassigned", "id_confidence"):
         assert campo in prompt
     assert '"additionalProperties": false' in prompt  # extra="forbid" llega al modelo
@@ -54,77 +54,77 @@ def test_prompt_incluye_el_esquema_del_contrato() -> None:
 
 def test_prompt_no_filtra_respuestas_de_la_reunion_de_prueba() -> None:
     # El criterio de la fase se mide con sim-2611: el prompt no puede darle pistas.
-    prompt = cargar_prompt()
+    prompt = load_prompt()
     for pista in ("HU-18", "HU-20", "HU-21", "recuperar contraseña", "veinte", "15:20"):
         assert pista not in prompt
 
 
-def test_envia_la_linea_de_tiempo_completa(linea: Timeline) -> None:
-    model = ModeloGuionado(JSON_VALIDO)
-    correr(linea, model)
+def test_envia_la_linea_de_tiempo_completa(timeline: Timeline) -> None:
+    model = ScriptedModel(JSON_VALIDO)
+    correr(timeline, model)
     sistema, usuario = model.llamadas[0]
     assert isinstance(sistema, SystemMessage)
     assert isinstance(usuario, HumanMessage)
-    assert linea.model_dump_json(indent=2) in str(usuario.content)
+    assert timeline.model_dump_json(indent=2) in str(usuario.content)
 
 
 # --- Respuesta ---------------------------------------------------------------------------
 
 
-def test_devuelve_el_json_sin_validar(linea: Timeline) -> None:
-    salida = correr(linea, ModeloGuionado(JSON_VALIDO))
-    assert json.loads(salida.json_texto) == reference_output()
-    assert salida.intentos == 1
-    assert len(salida.consumo) == 1
-    assert salida.consumo[0].agente == "estructurador"
-    assert salida.consumo[0].model == "modelo-falso"
-    assert (salida.consumo[0].tokens_entrada, salida.consumo[0].tokens_salida) == (100, 50)
+def test_devuelve_el_json_sin_validar(timeline: Timeline) -> None:
+    output = correr(timeline, ScriptedModel(JSON_VALIDO))
+    assert json.loads(output.json_text) == reference_output()
+    assert output.attempts == 1
+    assert len(output.usage) == 1
+    assert output.usage[0].agent == "estructurador"
+    assert output.usage[0].model == "modelo-falso"
+    assert (output.usage[0].input_tokens, output.usage[0].output_tokens) == (100, 50)
 
 
-def test_acepta_json_envuelto_en_bloque_de_codigo(linea: Timeline) -> None:
-    salida = correr(linea, ModeloGuionado(f"```json\n{JSON_VALIDO}\n```"))
-    assert json.loads(salida.json_texto) == reference_output()
+def test_acepta_json_envuelto_en_bloque_de_codigo(timeline: Timeline) -> None:
+    output = correr(timeline, ScriptedModel(f"```json\n{JSON_VALIDO}\n```"))
+    assert json.loads(output.json_text) == reference_output()
 
 
-def test_reintenta_una_vez_si_no_es_json(linea: Timeline) -> None:
-    model = ModeloGuionado("Claro, aquí está el resultado: {", JSON_VALIDO)
-    salida = correr(linea, model)
-    assert salida.intentos == 2
-    assert len(salida.consumo) == 2  # se registra el costo de ambos intentos
+def test_reintenta_una_vez_si_no_es_json(timeline: Timeline) -> None:
+    model = ScriptedModel("Claro, aquí está el resultado: {", JSON_VALIDO)
+    output = correr(timeline, model)
+    assert output.attempts == 2
+    assert len(output.usage) == 2  # se registra el costo de ambos intentos
     # El reintento le muestra al modelo su respuesta y el error.
     reintento = model.llamadas[1]
     assert isinstance(reintento[-2], AIMessage)
     assert "no es JSON válido" in str(reintento[-1].content)
 
 
-def test_falla_con_error_claro_tras_dos_respuestas_invalidas(linea: Timeline) -> None:
-    model = ModeloGuionado("no es json", "tampoco")
-    with pytest.raises(RespuestaNoJson, match="2 intentos"):
-        correr(linea, model)
+def test_falla_con_error_claro_tras_dos_respuestas_invalidas(timeline: Timeline) -> None:
+    model = ScriptedModel("no es json", "tampoco")
+    with pytest.raises(NonJsonResponse, match="2 intentos"):
+        correr(timeline, model)
     assert len(model.llamadas) == 2  # no hay tercer intento
 
 
-def test_los_intentos_son_configurables(linea: Timeline) -> None:
-    model = ModeloGuionado("uno", "dos", JSON_VALIDO)
-    assert correr(linea, model, max_intentos=3).intentos == 3
-    with pytest.raises(RespuestaNoJson, match="1 intentos"):
-        correr(linea, ModeloGuionado("nada"), max_intentos=1)
+def test_los_intentos_son_configurables(timeline: Timeline) -> None:
+    model = ScriptedModel("uno", "dos", JSON_VALIDO)
+    assert correr(timeline, model, max_attempts=3).attempts == 3
+    with pytest.raises(NonJsonResponse, match="1 intentos"):
+        correr(timeline, ScriptedModel("nada"), max_attempts=1)
 
 
-def test_reintenta_fallos_transitorios_del_proveedor(linea: Timeline) -> None:
-    model = ModeloGuionado(_caida(), JSON_VALIDO)
-    salida = structurer.estructurar(linea, model, 2, max_reintentos_llm=1)
-    assert salida.intentos == 1  # el reintento transitorio no cuenta como intento de JSON
+def test_reintenta_fallos_transitorios_del_proveedor(timeline: Timeline) -> None:
+    model = ScriptedModel(_caida(), JSON_VALIDO)
+    output = structurer.structure(timeline, model, 2, max_reintentos_llm=1)
+    assert output.attempts == 1  # el reintento transitorio no cuenta como intento de JSON
 
 
-def test_error_del_proveedor_sin_reintentos(linea: Timeline) -> None:
-    with pytest.raises(ErrorDelModelo, match="estructurador"):
-        correr(linea, ModeloGuionado(_caida()))
+def test_error_del_proveedor_sin_reintentos(timeline: Timeline) -> None:
+    with pytest.raises(ModelError, match="estructurador"):
+        correr(timeline, ScriptedModel(_caida()))
 
 
-def test_respuesta_vacia_es_error_del_modelo(linea: Timeline) -> None:
-    with pytest.raises(ErrorDelModelo, match="vacía"):
-        correr(linea, ModeloGuionado("   "))
+def test_respuesta_vacia_es_error_del_modelo(timeline: Timeline) -> None:
+    with pytest.raises(ModelError, match="vacía"):
+        correr(timeline, ScriptedModel("   "))
 
 
 def _caida() -> Exception:
@@ -144,13 +144,13 @@ def _caida() -> Exception:
     ],
 )
 def test_extraer_json(text: str, esperado: str) -> None:
-    assert extraer_json(text) == esperado
+    assert extract_json(text) == esperado
 
 
 @pytest.mark.parametrize("text", ["", "Aquí tienes: {}", '{"a": 1} y algo más'])
 def test_extraer_json_rechaza(text: str) -> None:
     with pytest.raises(ValueError):
-        extraer_json(text)
+        extract_json(text)
 
 
 # --- Frontera agente / código ----------------------------------------------------------------

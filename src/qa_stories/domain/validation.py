@@ -70,7 +70,7 @@ class ValidationResult(BaseModel):
 # --- Reglas individuales ---------------------------------------------------------------
 
 
-def id_mentioned(story_id: str, linea: Timeline) -> bool:
+def id_mentioned(story_id: str, timeline: Timeline) -> bool:
     """Regla 2: ¿el ID se ve en pantalla o se dice en la reunión?"""
     numero = story_id.removeprefix("HU-")
     # "HU-20", "HU 20", "hu-20"... o el número suelto. El número no puede ser parte
@@ -78,7 +78,7 @@ def id_mentioned(story_id: str, linea: Timeline) -> bool:
     patron = re.compile(
         rf"(?:\bHU[-\s]?{numero}\b)|(?<![\w.,]){numero}(?![\w]|[.,]\d)", re.IGNORECASE
     )
-    for evento in linea.events:
+    for evento in timeline.events:
         if isinstance(evento, ScreenEvent) and story_id in evento.visible_ids:
             return True
         if isinstance(evento, VoiceEvent) and patron.search(evento.text):
@@ -86,12 +86,12 @@ def id_mentioned(story_id: str, linea: Timeline) -> bool:
     return False
 
 
-def _rule_violations(record: StoryRecord, linea: Timeline) -> list[str]:
-    tiempos = {e.t for e in linea.events}
-    frames = {e.frame for e in linea.events if isinstance(e, ScreenEvent)}
+def _rule_violations(record: StoryRecord, timeline: Timeline) -> list[str]:
+    tiempos = {e.t for e in timeline.events}
+    frames = {e.frame for e in timeline.events if isinstance(e, ScreenEvent)}
     reasons: list[str] = []
 
-    if not id_mentioned(record.story_id, linea):
+    if not id_mentioned(record.story_id, timeline):
         reasons.append(f"{record.story_id} no se dice ni se ve en la reunión")
     for caso in record.test_cases:
         if caso.minute not in tiempos:
@@ -115,9 +115,9 @@ def _pydantic_errors(error: ValidationError) -> list[str]:
 # --- Validación completa ------------------------------------------------------------------
 
 
-def _read_root(json_texto: str) -> tuple[list[Any], list[Any]]:
+def _read_root(json_text: str) -> tuple[list[Any], list[Any]]:
     try:
-        raiz = json.loads(json_texto)
+        raiz = json.loads(json_text)
     except json.JSONDecodeError as error:
         raise InvalidOutput(f"La salida no es JSON: {error}") from error
     if not isinstance(raiz, dict):
@@ -133,8 +133,8 @@ def _read_root(json_texto: str) -> tuple[list[Any], list[Any]]:
     return stories, unassigned
 
 
-def validate_output(json_texto: str, linea: Timeline) -> ValidationResult:
-    stories, tramos = _read_root(json_texto)
+def validate_output(json_text: str, timeline: Timeline) -> ValidationResult:
+    stories, tramos = _read_root(json_text)
     valid: list[ValidatedRecord] = []
     rejected: list[Rejection] = []
     vistos: set[str] = set()
@@ -154,7 +154,7 @@ def validate_output(json_texto: str, linea: Timeline) -> ValidationResult:
             )
             continue
 
-        reasons = _rule_violations(record, linea)
+        reasons = _rule_violations(record, timeline)
         if record.story_id in vistos:
             reasons.append(f"{record.story_id} está repetida; debe ser un solo registro")
         if reasons:

@@ -24,15 +24,15 @@ from qa_stories.preprocessing.transcription import (
 
 def seg(start: float, end: float, text: str, words: bool = False) -> TranscribedSegment:
     """Segmento; con ``palabras=True`` reparte el tiempo por igual entre sus palabras."""
-    lista: list[Word] = []
+    items: list[Word] = []
     if words:
         trozos = text.split()
         paso = (end - start) / len(trozos)
-        lista = [
+        items = [
             Word(start_s=start + i * paso, end_s=start + (i + 1) * paso, text=f" {t}")
             for i, t in enumerate(trozos)
         ]
-    return TranscribedSegment(start_s=start, end_s=end, text=text, words=lista)
+    return TranscribedSegment(start_s=start, end_s=end, text=text, words=items)
 
 
 def block(name: str, start: float, end: float) -> AudioBlock:
@@ -44,8 +44,8 @@ def textos(segments: list[TranscribedSegment]) -> list[str]:
 
 
 class TranscriptorGuionado(Transcriber):
-    def __init__(self, guion: dict[str, list[TranscribedSegment]]) -> None:
-        self.guion = guion
+    def __init__(self, script: dict[str, list[TranscribedSegment]]) -> None:
+        self.script = script
         self.pedidos: list[Path] = []
 
     @property
@@ -54,7 +54,7 @@ class TranscriptorGuionado(Transcriber):
 
     def transcribe(self, audio: Path) -> list[TranscribedSegment]:
         self.pedidos.append(audio)
-        return self.guion[audio.name]
+        return self.script[audio.name]
 
 
 # --- unir_bloques ----------------------------------------------------------------------

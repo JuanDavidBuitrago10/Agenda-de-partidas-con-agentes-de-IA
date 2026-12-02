@@ -45,7 +45,7 @@ def seconds_to_time(segundos: int) -> str:
 
 def time_to_seconds(t: str) -> int:
     """``"00:09:05"`` → ``545``. Útil para ordenar y comparar tiempos."""
-    horas, minutos, segundos = (int(parte) for parte in t.split(":"))
+    horas, minutos, segundos = (int(part) for part in t.split(":"))
     return horas * 3600 + minutos * 60 + segundos
 
 

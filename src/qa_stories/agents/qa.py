@@ -38,24 +38,24 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel
 
 from qa_stories.agents.client import (
-    ERRORES_DEL_PROVEEDOR,
-    ConsumoLLM,
-    ErrorDelModelo,
-    NombreAgente,
-    RegistroConsumo,
+    PROVIDER_ERRORS,
+    AgentName,
+    LlmUsage,
+    ModelError,
+    UsageRecorder,
 )
 from qa_stories.agents.qa_components import (
-    Accion,
-    Coordinacion,
-    EstadoQA,
-    Memoria,
-    Objetivo,
-    Percepcion,
-    Planificacion,
-    Razonamiento,
-    texto_de,
+    Act,
+    Coordinate,
+    Goal,
+    Memory,
+    Plan,
+    QaState,
+    Reason,
+    Sense,
+    text_of,
 )
-from qa_stories.agents.qa_tools import FabricaConexion, leer_marcas
+from qa_stories.agents.qa_tools import ConnectionFactory, read_marks
 from qa_stories.persistence.embeddings import EmbeddingsError
 from qa_stories.persistence.repositories import (
     ConversationMessage,
@@ -63,42 +63,42 @@ from qa_stories.persistence.repositories import (
     ToolUse,
 )
 
-NOMBRE_AGENTE: NombreAgente = "qa"
-NODO_MODELO = "model"  # nombre del nodo del modelo en el grafo de create_agent
+AGENT_NAME: AgentName = "qa"
+MODEL_NODE = "model"  # nombre del nodo del modelo en el grafo de create_agent
 
-AgenteQA = CompiledStateGraph[Any, Any, Any, Any]
+QaAgent = CompiledStateGraph[Any, Any, Any, Any]
 
 
-class EventoTexto(BaseModel):
-    type: Literal["texto"] = "texto"
+class TextEvent(BaseModel):
+    type: Literal["text"] = "text"
     text: str
 
 
-class EventoHerramienta(BaseModel):
-    type: Literal["herramienta"] = "herramienta"
-    herramienta: ToolUse
+class ToolEvent(BaseModel):
+    type: Literal["tool"] = "tool"
+    tool_use: ToolUse
 
 
-class EventoFin(BaseModel):
-    type: Literal["fin"] = "fin"
+class EndEvent(BaseModel):
+    type: Literal["end"] = "end"
     text: str
     tools: list[ToolUse]
-    consumo: list[ConsumoLLM]
-    rondas: int
+    usage: list[LlmUsage]
+    rounds: int
 
 
-EventoAgente = EventoTexto | EventoHerramienta | EventoFin
+AgentEvent = TextEvent | ToolEvent | EndEvent
 
 
-def construir_agente(
+def build_agent(
     model: BaseChatModel,
     tools: list[BaseTool],
-    fabrica: FabricaConexion,
+    factory: ConnectionFactory,
     modelo_embeddings: str,
-    max_rondas: int,
+    max_rounds: int,
     max_reintentos_llm: int = 0,
-    lector_marcas: Callable[[], EnvironmentMarks] | None = None,
-) -> AgenteQA:
+    marks_reader: Callable[[], EnvironmentMarks] | None = None,
+) -> QaAgent:
     """El grafo del agente: ``create_agent`` + los 7 componentes + reintentos.
 
     El orden de la lista importa: los ``before_agent`` corren en este orden
@@ -107,19 +107,19 @@ def construir_agente(
     prompt → los reintentos rodean la llamada real).
     """
     middlewares: list[AgentMiddleware[Any, Any]] = [
-        Memoria(),
-        Objetivo(),
-        Coordinacion(lector_marcas or (lambda: leer_marcas(fabrica)), modelo_embeddings),
-        Percepcion(),
-        Planificacion(model, tools, max_reintentos_llm),
-        Razonamiento(max_rondas),
-        Accion(),
+        Memory(),
+        Goal(),
+        Coordinate(marks_reader or (lambda: read_marks(factory)), modelo_embeddings),
+        Sense(),
+        Plan(model, tools, max_reintentos_llm),
+        Reason(max_rounds),
+        Act(),
     ]
     if max_reintentos_llm > 0:
         middlewares.append(
             ModelRetryMiddleware(
                 max_retries=max_reintentos_llm,
-                retry_on=ERRORES_DEL_PROVEEDOR,  # type: ignore[arg-type]
+                retry_on=PROVIDER_ERRORS,  # type: ignore[arg-type]
                 on_failure="error",
             )
         )
@@ -137,76 +137,80 @@ def construir_agente(
         model,
         tools,
         middleware=middlewares,
-        state_schema=EstadoQA,
+        state_schema=QaState,
         name="agente_qa",
     )
 
 
-def _historial(previos: list[ConversationMessage]) -> list[BaseMessage]:
+def _history(previous: list[ConversationMessage]) -> list[BaseMessage]:
     """Solo el texto de los turnos anteriores (la API guarda pregunta y respuesta)."""
     return [
         HumanMessage(content=m.text) if m.role == "user" else AIMessage(content=m.text)
-        for m in previos
+        for m in previous
     ]
 
 
-def responder(
-    pregunta: str,
-    previos: list[ConversationMessage],
-    agente: AgenteQA,
-    metadatos: dict[str, Any] | None = None,
-) -> Iterator[EventoAgente]:
-    record = RegistroConsumo(NOMBRE_AGENTE)
+def respond(
+    question: str,
+    previous: list[ConversationMessage],
+    agent: QaAgent,
+    run_metadata: dict[str, Any] | None = None,
+) -> Iterator[AgentEvent]:
+    record = UsageRecorder(AGENT_NAME)
     config = RunnableConfig(
         callbacks=[record],
         run_name="agente_qa",
-        tags=[f"agente:{NOMBRE_AGENTE}"],
-        metadata=metadatos or {},
+        tags=[f"agente:{AGENT_NAME}"],
+        metadata=run_metadata or {},
     )
-    entrada = {"messages": [*_historial(previos), HumanMessage(content=pregunta)]}
-    texto_total: list[str] = []
-    usadas: list[ToolUse] = []
-    rondas = 0
+    agent_input = {"messages": [*_history(previous), HumanMessage(content=question)]}
+    text_parts: list[str] = []
+    used: list[ToolUse] = []
+    rounds = 0
 
     try:
-        for parte in agente.stream(entrada, config, stream_mode=["messages", "updates"]):
+        for part in agent.stream(agent_input, config, stream_mode=["messages", "updates"]):
             # Con varios modos, cada parte es (modo, dato).
-            modo, dato = cast(tuple[str, Any], parte)
+            modo, item = cast(tuple[str, Any], part)
             if modo == "messages":
-                trozo, meta = dato
+                piece, meta = item
                 # Solo el texto del nodo del modelo: el planificador también llama al
                 # modelo, pero su salida no es parte de la respuesta.
-                if meta.get("langgraph_node") == NODO_MODELO and isinstance(trozo, AIMessageChunk):
-                    text = texto_de(trozo)
+                if meta.get("langgraph_node") == MODEL_NODE and isinstance(piece, AIMessageChunk):
+                    text = text_of(piece)
                     if text:
-                        texto_total.append(text)
-                        yield EventoTexto(text=text)
+                        text_parts.append(text)
+                        yield TextEvent(text=text)
                 continue
-            for nodo, cambios in dato.items():
-                if not isinstance(cambios, dict):
+            for nodo, updates in item.items():
+                if not isinstance(updates, dict):
                     continue
-                for usada in cambios.get("herramientas_usadas") or []:
-                    usadas.append(usada)
-                    yield EventoHerramienta(herramienta=usada)
-                if "rondas" in cambios and cambios["rondas"]:
-                    rondas = cambios["rondas"]
-                if nodo == NODO_MODELO:
-                    ultimo = (cambios.get("messages") or [None])[-1]
+                for used_tool in updates.get("tools_used") or []:
+                    used.append(used_tool)
+                    yield ToolEvent(tool_use=used_tool)
+                if "rounds" in updates and updates["rounds"]:
+                    rounds = updates["rounds"]
+                if nodo == MODEL_NODE:
+                    last_item = (updates.get("messages") or [None])[-1]
                     # Texto previo a pedir herramientas: se separa de lo que siga.
-                    if isinstance(ultimo, AIMessage) and ultimo.tool_calls and texto_de(ultimo):
-                        texto_total.append("\n\n")
-    except ERRORES_DEL_PROVEEDOR as error:
-        raise ErrorDelModelo(f"Falló la llamada al modelo del agente de QA: {error}") from error
+                    if (
+                        isinstance(last_item, AIMessage)
+                        and last_item.tool_calls
+                        and text_of(last_item)
+                    ):
+                        text_parts.append("\n\n")
+    except PROVIDER_ERRORS as error:
+        raise ModelError(f"Falló la llamada al modelo del agente de QA: {error}") from error
 
-    yield EventoFin(
-        text="".join(texto_total),
-        tools=usadas,
-        consumo=record.consumos,
-        rondas=rondas,
+    yield EndEvent(
+        text="".join(text_parts),
+        tools=used,
+        usage=record.usages,
+        rounds=rounds,
     )
 
 
-def crear_grafo_dev(config: RunnableConfig) -> AgenteQA:
+def create_dev_graph(config: RunnableConfig) -> QaAgent:
     """Punto de entrada de ``uv run langgraph dev`` (ver ``langgraph.json``).
 
     Arma el agente con el modelo, los embeddings y la base reales de ``.env``.
@@ -214,8 +218,8 @@ def crear_grafo_dev(config: RunnableConfig) -> AgenteQA:
     el servidor de LangGraph, por eso aquí no hay *checkpointer*.
     """
     # Importes locales: solo este punto de entrada construye servicios reales.
-    from qa_stories.agents.client import crear_modelo_chat
-    from qa_stories.agents.qa_tools import crear_herramientas
+    from qa_stories.agents.client import create_chat_model
+    from qa_stories.agents.qa_tools import create_tools
     from qa_stories.config import Configuracion, activar_trazas
     from qa_stories.persistence.db import connect
     from qa_stories.persistence.embeddings import RemoteEmbeddings
@@ -224,14 +228,14 @@ def crear_grafo_dev(config: RunnableConfig) -> AgenteQA:
     configuracion = Configuracion()
     url = configuracion.requerir("database_url")
 
-    def fabrica() -> psycopg.Connection[tuple[Any, ...]]:
+    def factory() -> psycopg.Connection[tuple[Any, ...]]:
         return connect(url)
 
     embeddings = RemoteEmbeddings.from_config(configuracion)
-    return construir_agente(
-        crear_modelo_chat(configuracion, NOMBRE_AGENTE),
-        crear_herramientas(fabrica, embeddings),
-        fabrica,
+    return build_agent(
+        create_chat_model(configuracion, AGENT_NAME),
+        create_tools(factory, embeddings),
+        factory,
         embeddings.model,
         configuracion.max_rondas_qa,
         configuracion.max_reintentos_llm,

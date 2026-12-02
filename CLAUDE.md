@@ -8,7 +8,7 @@ Proyecto de aprendizaje de agentes de IA. La especificación es
 **Los agentes deciden; el código ejecuta los efectos.**
 
 - Hay exactamente dos agentes: el estructurador (`agents/structurer.py`) y el de QA (`agents/qa.py`).
-- Solo el de QA es agéntico: `qa.construir_agente` arma `create_agent` de LangChain + los 7
+- Solo el de QA es agéntico: `qa.build_agent` arma `create_agent` de LangChain + los 7
   componentes (Goal, Sense, Reason, Plan, Act, Memory, Coordinate) como middlewares en
   `agents/qa_components.py`. El orden de la lista de middlewares importa (los `before_agent`
   corren en orden; en `wrap_model_call` el primero envuelve a los demás). El planificador es un
@@ -20,18 +20,18 @@ Proyecto de aprendizaje de agentes de IA. La especificación es
 - Las herramientas del agente de QA (`agents/qa_tools.py`) son `@tool` con `args_schema`
   Pydantic v2, de solo lectura, y corren en `SET TRANSACTION READ ONLY`. Nunca darle al agente una
   herramienta que escriba.
-- El agente de QA emite eventos (`EventoTexto`, `EventoHerramienta`, `EventoFin`); quien guarda la
+- El agente de QA emite eventos (`TextEvent`, `ToolEvent`, `EndEvent`); quien guarda la
   conversación es la API (`api/app.py`).
 - Memoria de corto plazo = los `messages` de la conversación (`qa_conversations`): la API los carga
   y se los pasa al agente en cada pregunta; la web permite retomar una anterior
-  (`GET /conversaciones`). `Memoria` solo reenvía preguntas y respuestas de turnos pasados, no
+  (`GET /conversaciones`). `Memory` solo reenvía preguntas y respuestas de turnos pasados, no
   resultados de herramientas. No hay memoria de largo plazo entre conversaciones.
-- Las herramientas reciben una fábrica de conexiones (`FabricaConexion`): la API y la CLI prestan la
+- Las herramientas reciben una fábrica de conexiones (`ConnectionFactory`): la API y la CLI prestan la
   suya con `nullcontext(conexion)`; `langgraph dev` abre una por llamada.
 - El orden del pipeline está fijo en `pipeline.py`. **No crear un agente orquestador.**
 - Los agentes dependen de `BaseChatModel` (LangChain), nunca del SDK de un proveedor. El modelo
-  real se construye solo en `agents/client.py: crear_modelo_chat` (OpenRouter vía `ChatOpenAI`).
-  En pruebas unitarias se usa `tests/unit/fake_clients.py: ModeloGuionado`.
+  real se construye solo en `agents/client.py: create_chat_model` (OpenRouter vía `ChatOpenAI`).
+  En pruebas unitarias se usa `tests/unit/fake_clients.py: ScriptedModel`.
 - El tope de rondas del agente de QA (`QA_MAX_RONDAS_QA`) y los reintentos (`QA_MAX_INTENTOS_*`,
   `QA_MAX_REINTENTOS_LLM`) los decide el código, no el modelo.
 - Los prompts viven en `agents/prompts/*.md`. **Nunca** usar en un prompt ejemplos tomados de
@@ -135,7 +135,7 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
 - Logs: `log = logging.getLogger(__name__)` y el procesamiento de una reunión dentro de
   `with contexto_reunion(id):` (de `logs.py`), así cada línea JSON lleva el `reunion_id` (RNF-04).
   Logs a stderr; la salida para la persona, a stdout.
-- Registrar los tokens de cada llamada a modelos por reunión (RNF-09): `RegistroConsumo` se pasa
+- Registrar los tokens de cada llamada a modelos por reunión (RNF-09): `UsageRecorder` se pasa
   como *callback* **por invocación**, nunca fijo en el modelo (que se comparte entre peticiones).
 
 ## Pruebas
@@ -150,11 +150,11 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
   escrito **desde otra conexión**.
 - Las pruebas de integración leen la llave con `tests.conftest.LLAVE_CONFIGURADA` (la fixture global
   la anula en el entorno).
-- Dobles de prueba: `tests/unit/fake_clients.py` (`ModeloGuionado`), `fake_embeddings.py`,
-  `reference_output.py`. `ModeloGuionado` responde el guion en orden; la llamada del planificador
+- Dobles de prueba: `tests/unit/fake_clients.py` (`ScriptedModel`), `fake_embeddings.py`,
+  `reference_output.py`. `ScriptedModel` responde el guion en orden; la llamada del planificador
   no consume el guion (responde `plan`). Con un modelo guionado, usar `max_reintentos_llm=0`: un
   reintento pediría una respuesta que el guion no tiene. En unitarias del agente, inyectar
-  `lector_marcas` en vez de tocar la base.
+  `marks_reader` en vez de tocar la base.
 - `tests/integration/`: marcadas con `@pytest.mark.integration`; no corren por defecto (RNF-06).
   Ojo: `-m db` reemplaza el filtro por defecto y **también** corre las que gastan tokens; para solo
   Postgres usar `-m "db and not integration"`.

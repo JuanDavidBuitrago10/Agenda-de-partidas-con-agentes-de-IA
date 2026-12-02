@@ -13,16 +13,16 @@ def formatear(mensaje: str, **extra: object) -> dict[str, object]:
     record = logging.makeLogRecord({"name": "qa_stories.x", "levelname": "INFO", "msg": mensaje})
     for clave, valor in extra.items():
         setattr(record, clave, valor)
-    linea: dict[str, object] = json.loads(FormateadorJson().format(record))
-    return linea
+    timeline: dict[str, object] = json.loads(FormateadorJson().format(record))
+    return timeline
 
 
 def test_linea_json_con_reunion_id() -> None:
     with contexto_reunion("sim-2611"):
-        linea = formatear("ingesta iniciada")
-    assert linea["reunion_id"] == "sim-2611"
-    assert linea["mensaje"] == "ingesta iniciada"
-    assert linea["nivel"] == "INFO"
+        timeline = formatear("ingesta iniciada")
+    assert timeline["reunion_id"] == "sim-2611"
+    assert timeline["mensaje"] == "ingesta iniciada"
+    assert timeline["nivel"] == "INFO"
 
 
 def test_fuera_de_contexto_reunion_id_es_nulo() -> None:
@@ -37,8 +37,8 @@ def test_contextos_anidados_se_restauran() -> None:
 
 
 def test_campos_extra_se_incluyen() -> None:
-    linea = formatear("ingesta terminada", archivos_escritos=["frames.json"])
-    assert linea["archivos_escritos"] == ["frames.json"]
+    timeline = formatear("ingesta terminada", archivos_escritos=["frames.json"])
+    assert timeline["archivos_escritos"] == ["frames.json"]
 
 
 def test_tildes_sin_escapar() -> None:
@@ -56,7 +56,7 @@ def test_ingesta_emite_lineas_json(
     configurar_logs("INFO")
     pipeline.ingerir(SimulatedSource(dir_sim_2611.parent), "sim-2611", tmp_path)
 
-    salida = capsys.readouterr().err.splitlines()
-    lineas = [json.loads(text) for text in salida if text.strip()]
-    assert lineas, "la ingesta debería registrar al menos una línea"
-    assert all(linea["reunion_id"] == "sim-2611" for linea in lineas)
+    output = capsys.readouterr().err.splitlines()
+    lines = [json.loads(text) for text in output if text.strip()]
+    assert lines, "la ingesta debería registrar al menos una línea"
+    assert all(timeline["reunion_id"] == "sim-2611" for timeline in lines)

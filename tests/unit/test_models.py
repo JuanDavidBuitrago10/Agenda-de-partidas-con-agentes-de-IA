@@ -17,7 +17,7 @@ from qa_stories.domain.models import (
 )
 
 
-def registro_valido(**cambios: Any) -> dict[str, Any]:
+def registro_valido(**updates: Any) -> dict[str, Any]:
     """Un RegistroDeHistoria mínimo y válido, para variar un campo por prueba."""
     base: dict[str, Any] = {
         "story_id": "HU-18",
@@ -32,7 +32,7 @@ def registro_valido(**cambios: Any) -> dict[str, Any]:
         "id_confidence": 0.95,
         "confidence_reason": "El ID se dice y se ve en pantalla.",
     }
-    base.update(cambios)
+    base.update(updates)
     return base
 
 
@@ -73,7 +73,7 @@ def test_ids_visibles_no_se_comparte_entre_instancias() -> None:
 
 
 def test_linea_de_tiempo_elige_el_modelo_segun_tipo() -> None:
-    linea = Timeline.model_validate(
+    timeline = Timeline.model_validate(
         {
             "meeting_id": "sim-2611",
             "meeting_date": "2026-11-26",
@@ -83,9 +83,9 @@ def test_linea_de_tiempo_elige_el_modelo_segun_tipo() -> None:
             ],
         }
     )
-    assert linea.meeting_date == date(2026, 11, 26)
-    assert isinstance(linea.events[0], VoiceEvent)
-    assert isinstance(linea.events[1], ScreenEvent)
+    assert timeline.meeting_date == date(2026, 11, 26)
+    assert isinstance(timeline.events[0], VoiceEvent)
+    assert isinstance(timeline.events[1], ScreenEvent)
 
 
 def test_linea_de_tiempo_rechaza_tipo_desconocido() -> None:
@@ -140,17 +140,17 @@ def test_registro_acepta_confianza_en_rango(confianza: float) -> None:
 
 
 def test_registro_rechaza_campos_faltantes() -> None:
-    datos = registro_valido()
-    del datos["confidence_reason"]
+    data = registro_valido()
+    del data["confidence_reason"]
     with pytest.raises(ValidationError):
-        StoryRecord.model_validate(datos)
+        StoryRecord.model_validate(data)
 
 
 # --- SalidaEstructurador -----------------------------------------------------------
 
 
 def test_salida_estructurador_ida_y_vuelta_json() -> None:
-    salida = StructurerOutput.model_validate(
+    output = StructurerOutput.model_validate(
         {
             "stories": [registro_valido()],
             "unassigned": [
@@ -162,7 +162,7 @@ def test_salida_estructurador_ida_y_vuelta_json() -> None:
             ],
         }
     )
-    assert StructurerOutput.model_validate_json(salida.model_dump_json()) == salida
+    assert StructurerOutput.model_validate_json(output.model_dump_json()) == output
 
 
 # --- Campos fuera del contrato -------------------------------------------------

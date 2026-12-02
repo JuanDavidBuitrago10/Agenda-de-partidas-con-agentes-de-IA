@@ -77,25 +77,25 @@ def _preprocesar(dir_datos: Path, transcriptor: Transcriber | None) -> Timeline:
 
 
 def test_sin_transcript_transcribe_el_video(dir_datos: Path) -> None:
-    linea = _preprocesar(dir_datos, TranscriptorFalso())
+    timeline = _preprocesar(dir_datos, TranscriptorFalso())
 
-    assert [(e.t, e.type, e.speaker, e.text) for e in linea.events] == [  # type: ignore[union-attr]
+    assert [(e.t, e.type, e.speaker, e.text) for e in timeline.events] == [  # type: ignore[union-attr]
         ("00:00:02", "voice", UNKNOWN_SPEAKER, "La historia veinte."),
         ("00:01:05", "voice", UNKNOWN_SPEAKER, "El botón de pagar."),
     ]
     assert (folder(dir_datos) / pipeline.TRANSCRIPTION_FILE).is_file()
     estado = pipeline.leer_estado(folder(dir_datos), "sim-2611")
-    assert "transcripcion" in estado.pasos
+    assert "transcripcion" in estado.steps
 
 
 def test_con_transcript_de_meet_no_transcribe(dir_datos: Path, dir_sim_2611: Path) -> None:
     (folder(dir_datos) / TRANSCRIPT_FILE).write_bytes((dir_sim_2611 / TRANSCRIPT_FILE).read_bytes())
     transcriptor = TranscriptorFalso()
 
-    linea = _preprocesar(dir_datos, transcriptor)
+    timeline = _preprocesar(dir_datos, transcriptor)
 
     assert transcriptor.llamadas == 0
-    assert len(linea.events) == 30
+    assert len(timeline.events) == 30
 
 
 def test_la_segunda_vez_reutiliza_la_transcripcion(dir_datos: Path) -> None:

@@ -77,17 +77,17 @@ def base_con_sim_2611(
     import json
     from zoneinfo import ZoneInfo
 
-    from tests.unit.fake_clients import ModeloGuionado
-    from tests.unit.fake_embeddings import EmbeddingsFalsos
+    from tests.unit.fake_clients import ScriptedModel
+    from tests.unit.fake_embeddings import FakeEmbeddings
     from tests.unit.reference_output import reference_output
 
     from qa_stories import pipeline
     from qa_stories.ingestion.simulated import SimulatedSource
 
-    datos = tmp_path / "datos"
-    pipeline.ingerir(SimulatedSource(dir_sim_2611.parent), "sim-2611", datos)
-    pipeline.preprocesar("sim-2611", datos, ZoneInfo("UTC"))
+    data = tmp_path / "datos"
+    pipeline.ingerir(SimulatedSource(dir_sim_2611.parent), "sim-2611", data)
+    pipeline.preprocesar("sim-2611", data, ZoneInfo("UTC"))
     respuesta = json.dumps(reference_output(), ensure_ascii=False)
-    pipeline.estructurar("sim-2611", datos, ModeloGuionado(respuesta), 2)
-    pipeline.guardar("sim-2611", datos, connection, EmbeddingsFalsos())
-    return datos
+    pipeline.structure("sim-2611", data, ScriptedModel(respuesta), 2)
+    pipeline.guardar("sim-2611", data, connection, FakeEmbeddings())
+    return data

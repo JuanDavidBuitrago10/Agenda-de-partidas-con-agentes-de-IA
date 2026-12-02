@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from tests.conftest import LLAVE_CONFIGURADA
-from tests.unit.fake_clients import ModeloGuionado
+from tests.unit.fake_clients import ScriptedModel
 from tests.unit.reference_output import reference_output
 
 from qa_stories import pipeline
@@ -35,7 +35,7 @@ def embeddings() -> RemoteEmbeddings:
 
 
 @pytest.mark.parametrize(
-    ("pregunta", "historia", "debe_contener"),
+    ("question", "historia", "debe_contener"),
     [
         ("¿Cuál es el límite de filas del CSV?", "HU-21", "50.000"),
         ("¿Qué pasa si el usuario cancela en la ventana de Google?", "HU-20", "cancel"),
@@ -48,21 +48,21 @@ def test_buscar_devuelve_fragmentos_relevantes(
     tmp_path: Path,
     dir_sim_2611: Path,
     embeddings: RemoteEmbeddings,
-    pregunta: str,
+    question: str,
     historia: str | None,
     debe_contener: str,
 ) -> None:
-    datos = tmp_path / "datos"
-    pipeline.ingerir(SimulatedSource(dir_sim_2611.parent), "sim-2611", datos)
-    pipeline.preprocesar("sim-2611", datos, ZoneInfo("UTC"))
+    data = tmp_path / "datos"
+    pipeline.ingerir(SimulatedSource(dir_sim_2611.parent), "sim-2611", data)
+    pipeline.preprocesar("sim-2611", data, ZoneInfo("UTC"))
     respuesta = json.dumps(reference_output(), ensure_ascii=False)
-    pipeline.estructurar("sim-2611", datos, ModeloGuionado(respuesta), 2)
-    pipeline.guardar("sim-2611", datos, connection, embeddings)  # type: ignore[arg-type]
+    pipeline.structure("sim-2611", data, ScriptedModel(respuesta), 2)
+    pipeline.guardar("sim-2611", data, connection, embeddings)  # type: ignore[arg-type]
 
-    vector = embeddings.generate_query(pregunta)
-    results = repositories.search(connection, vector, embeddings.model, limite=5)  # type: ignore[arg-type]
+    vector = embeddings.generate_query(question)
+    results = repositories.search(connection, vector, embeddings.model, limit=5)  # type: ignore[arg-type]
 
-    print(f"\n{pregunta}")
+    print(f"\n{question}")
     for r in results:
         print(f"  {r.distance:.3f} {r.story_id} {r.start_minute} {r.text[:70]}")
 

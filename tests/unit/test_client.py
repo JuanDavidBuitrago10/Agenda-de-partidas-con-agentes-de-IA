@@ -7,9 +7,9 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 from langchain_openai import ChatOpenAI
-from tests.unit.fake_clients import ModeloGuionado
+from tests.unit.fake_clients import ScriptedModel
 
-from qa_stories.agents.client import RegistroConsumo, crear_modelo_chat
+from qa_stories.agents.client import UsageRecorder, create_chat_model
 from qa_stories.config import Configuracion, ConfiguracionIncompleta
 
 
@@ -23,7 +23,7 @@ def config(monkeypatch: pytest.MonkeyPatch) -> Configuracion:
 
 
 def test_el_modelo_sale_de_la_configuracion(config: Configuracion) -> None:
-    model = crear_modelo_chat(config, "qa")
+    model = create_chat_model(config, "qa")
     assert isinstance(model, ChatOpenAI)
     assert model.model_name == "proveedor/modelo-qa"
     assert model.openai_api_base == config.openrouter_url
@@ -32,13 +32,13 @@ def test_el_modelo_sale_de_la_configuracion(config: Configuracion) -> None:
 
 
 def test_max_tokens_y_costo_viajan_en_el_cuerpo(config: Configuracion) -> None:
-    carga = crear_modelo_chat(config, "qa")._get_request_payload([HumanMessage(content="hola")])  # type: ignore[attr-defined]
+    carga = create_chat_model(config, "qa")._get_request_payload([HumanMessage(content="hola")])  # type: ignore[attr-defined]
     assert carga["extra_body"] == {"usage": {"include": True}, "max_tokens": 777}
     assert "max_completion_tokens" not in carga
 
 
 def test_las_trazas_llevan_el_agente(config: Configuracion) -> None:
-    model = crear_modelo_chat(config, "qa")
+    model = create_chat_model(config, "qa")
     assert model.tags == ["agente:qa"]
     assert model.metadata is not None and model.metadata["agente"] == "qa"
 
@@ -48,22 +48,22 @@ def test_sin_modelo_configurado_falla_con_mensaje_claro(
 ) -> None:
     monkeypatch.setenv("QA_MODELO_ESTRUCTURADOR", "")
     with pytest.raises(ConfiguracionIncompleta, match="QA_MODELO_ESTRUCTURADOR"):
-        crear_modelo_chat(Configuracion(), "estructurador")
+        create_chat_model(Configuracion(), "estructurador")
 
 
 def test_registro_de_consumo_con_modelo_falso(caplog: pytest.LogCaptureFixture) -> None:
-    record = RegistroConsumo("qa")
+    record = UsageRecorder("qa")
     with caplog.at_level(logging.INFO):
-        ModeloGuionado("hola").invoke("pregunta", config={"callbacks": [record]})
-    [consumo] = record.consumos
-    assert (consumo.agente, consumo.model) == ("qa", "modelo-falso")
-    assert (consumo.tokens_entrada, consumo.tokens_salida) == (100, 50)
-    assert consumo.costo_usd is None
-    assert any(getattr(r, "consumo", None) == consumo.model_dump() for r in caplog.records)
+        ScriptedModel("hola").invoke("pregunta", config={"callbacks": [record]})
+    [usage] = record.usages
+    assert (usage.agent, usage.model) == ("qa", "modelo-falso")
+    assert (usage.input_tokens, usage.output_tokens) == (100, 50)
+    assert usage.cost_usd is None
+    assert any(getattr(r, "consumo", None) == usage.model_dump() for r in caplog.records)
 
 
 def test_registro_toma_el_costo_que_informa_openrouter() -> None:
-    record = RegistroConsumo("estructurador")
+    record = UsageRecorder("estructurador")
     respuesta = LLMResult(
         generations=[[ChatGeneration(message=AIMessage(content="x"))]],
         llm_output={
@@ -72,7 +72,7 @@ def test_registro_toma_el_costo_que_informa_openrouter() -> None:
         },
     )
     record.on_llm_end(respuesta, run_id=uuid.uuid4())
-    [consumo] = record.consumos
-    assert consumo.model == "proveedor/real"
-    assert (consumo.tokens_entrada, consumo.tokens_salida) == (12, 3)
-    assert consumo.costo_usd == pytest.approx(0.0042)
+    [usage] = record.usages
+    assert usage.model == "proveedor/real"
+    assert (usage.input_tokens, usage.output_tokens) == (12, 3)
+    assert usage.cost_usd == pytest.approx(0.0042)

@@ -30,7 +30,7 @@ from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, Field, TypeAdapter
 
 from qa_stories.agents import structurer as agente_estructurador
-from qa_stories.agents.client import ConsumoLLM
+from qa_stories.agents.client import LlmUsage
 from qa_stories.domain.models import ScreenEvent, Timeline, VoiceEvent
 from qa_stories.domain.validation import ValidationResult, validate_output
 from qa_stories.ingestion.base import (
@@ -75,7 +75,7 @@ class EstadoReunion(BaseModel):
     # nombre de archivo → huella del contenido copiado
     archivos: dict[str, str] = Field(default_factory=dict)
     # nombre del paso ("ingesta", luego "preprocesamiento", ...) → cuándo terminó
-    pasos: dict[str, datetime] = Field(default_factory=dict)
+    steps: dict[str, datetime] = Field(default_factory=dict)
 
 
 def carpeta_reunion(dir_datos: Path, meeting_id: str) -> Path:
@@ -218,7 +218,7 @@ def _ingerir_grabacion(
             escritos.append(VIDEO_FILE)
 
         if escritos:
-            estado.pasos["ingesta"] = datetime.now(UTC)
+            estado.steps["ingesta"] = datetime.now(UTC)
             _guardar_estado(carpeta, estado)
             log.info("ingesta terminada", extra={"archivos_escritos": escritos})
         else:
@@ -300,8 +300,8 @@ def _huella_archivo(ruta: Path) -> str:
     """SHA-256 por partes: un video de una hora no se carga entero en memoria."""
     huella = hashlib.sha256()
     with ruta.open("rb") as archivo:
-        while parte := archivo.read(1024 * 1024):
-            huella.update(parte)
+        while part := archivo.read(1024 * 1024):
+            huella.update(part)
     return huella.hexdigest()
 
 
@@ -351,7 +351,7 @@ def _eventos_voz(
     _escribir_atomico(ruta, contenido.encode())
     estado = leer_estado(carpeta, meeting_id)
     estado.archivos[TRANSCRIPTION_FILE] = _sha256(contenido.encode())
-    estado.pasos["transcripcion"] = datetime.now(UTC)
+    estado.steps["transcripcion"] = datetime.now(UTC)
     _guardar_estado(carpeta, estado)
     return events
 
@@ -383,24 +383,24 @@ def preprocesar(
 
         voz = _eventos_voz(corto, reunion, carpeta, transcriptor, limites)
         pantalla = _eventos_pantalla(reunion, carpeta, extractor, descriptor)
-        linea = build_timeline(corto, reunion, pantalla, zona_horaria, voz)
+        timeline = build_timeline(corto, reunion, pantalla, zona_horaria, voz)
 
-        contenido = linea.model_dump_json(indent=2).encode()
+        contenido = timeline.model_dump_json(indent=2).encode()
         ruta = carpeta / TIMELINE_FILE
         sin_cambios = ruta.is_file() and ruta.read_bytes() == contenido
         if not sin_cambios:
             _escribir_atomico(ruta, contenido)
             estado = leer_estado(carpeta, corto)
             estado.archivos[TIMELINE_FILE] = _sha256(contenido)
-            estado.pasos["preprocesamiento"] = datetime.now(UTC)
+            estado.steps["preprocesamiento"] = datetime.now(UTC)
             _guardar_estado(carpeta, estado)
 
-        n_voz = sum(1 for e in linea.events if e.type == "voice")
+        n_voz = sum(1 for e in timeline.events if e.type == "voice")
         resultado = ResultadoPreprocesamiento(
             meeting_id=corto,
             ruta=ruta,
             eventos_voz=n_voz,
-            eventos_pantalla=len(linea.events) - n_voz,
+            eventos_pantalla=len(timeline.events) - n_voz,
             sin_cambios=sin_cambios,
         )
         log.info(
@@ -420,8 +420,8 @@ class ResultadoEstructuracion(BaseModel):
 
     meeting_id: str
     validacion: ValidationResult
-    intentos: int
-    consumo: list[ConsumoLLM]
+    attempts: int
+    usage: list[LlmUsage]
 
 
 def leer_linea_de_tiempo(dir_datos: Path, meeting_id: str) -> Timeline:
@@ -434,11 +434,11 @@ def leer_linea_de_tiempo(dir_datos: Path, meeting_id: str) -> Timeline:
     return Timeline.model_validate_json(ruta.read_text(encoding="utf-8"))
 
 
-def estructurar(
+def structure(
     meeting_id: str,
     dir_datos: Path,
     model: BaseChatModel,
-    max_intentos: int,
+    max_attempts: int,
     max_reintentos_llm: int = 0,
 ) -> ResultadoEstructuracion:
     """Llama al agente estructurador, valida su salida y la deja en disco.
@@ -451,11 +451,11 @@ def estructurar(
     """
     corto = short_id(meeting_id)
     with contexto_reunion(corto):
-        linea = leer_linea_de_tiempo(dir_datos, corto)
+        timeline = leer_linea_de_tiempo(dir_datos, corto)
         # El agente decide (devuelve JSON) ...
-        cruda = agente_estructurador.estructurar(linea, model, max_intentos, max_reintentos_llm)
+        cruda = agente_estructurador.structure(timeline, model, max_attempts, max_reintentos_llm)
         # ... y el código verifica (RF-08).
-        validacion = validate_output(cruda.json_texto, linea)
+        validacion = validate_output(cruda.json_text, timeline)
 
         for rechazo in validacion.rejected:
             log.warning("registro rechazado", extra={"rechazo": rechazo.model_dump()})
@@ -465,23 +465,23 @@ def estructurar(
                 "historias": [v.record.story_id for v in validacion.valid],
                 "en_revision": validacion.in_review,
                 "rechazados": len(validacion.rejected),
-                "intentos": cruda.intentos,
-                "tokens_entrada": sum(c.tokens_entrada for c in cruda.consumo),
-                "tokens_salida": sum(c.tokens_salida for c in cruda.consumo),
+                "intentos": cruda.attempts,
+                "tokens_entrada": sum(c.input_tokens for c in cruda.usage),
+                "tokens_salida": sum(c.output_tokens for c in cruda.usage),
             },
         )
         resultado = ResultadoEstructuracion(
             meeting_id=corto,
             validacion=validacion,
-            intentos=cruda.intentos,
-            consumo=cruda.consumo,
+            attempts=cruda.attempts,
+            usage=cruda.usage,
         )
         carpeta = carpeta_reunion(dir_datos, corto)
         contenido = resultado.model_dump_json(indent=2).encode()
         _escribir_atomico(carpeta / STRUCTURE_FILE, contenido)
         estado = leer_estado(carpeta, corto)
         estado.archivos[STRUCTURE_FILE] = _sha256(contenido)
-        estado.pasos["estructuracion"] = datetime.now(UTC)
+        estado.steps["estructuracion"] = datetime.now(UTC)
         _guardar_estado(carpeta, estado)
         return resultado
 
@@ -489,7 +489,7 @@ def estructurar(
 # --- Paso 4: persistencia (RF-06, RF-09) ---------------------------------------------------
 
 
-def datos_reunion(dir_datos: Path, meeting_id: str, linea: Timeline) -> MeetingRow:
+def datos_reunion(dir_datos: Path, meeting_id: str, timeline: Timeline) -> MeetingRow:
     """Fila de ``reuniones`` a partir de lo ingerido. Rutas relativas a ``data/``."""
     corto = short_id(meeting_id)
     carpeta = carpeta_reunion(dir_datos, corto)
@@ -497,7 +497,7 @@ def datos_reunion(dir_datos: Path, meeting_id: str, linea: Timeline) -> MeetingR
     relativa = Path("meetings") / corto
     return MeetingRow(
         id=corto,
-        meeting_date=linea.meeting_date,
+        meeting_date=timeline.meeting_date,
         participants=sorted({p.visible_name for p in cruda.participants.participants}),
         video_path=(relativa / VIDEO_FILE).as_posix() if (carpeta / VIDEO_FILE).is_file() else None,
         transcript_path=(relativa / TRANSCRIPT_FILE).as_posix(),
@@ -508,10 +508,10 @@ def registrar_eventos(meeting_id: str, dir_datos: Path, connection: DbConnection
     """RF-06: la línea de tiempo entra a la tabla ``eventos`` antes del agente."""
     corto = short_id(meeting_id)
     with contexto_reunion(corto):
-        linea = leer_linea_de_tiempo(dir_datos, corto)
-        repositories.save_events(connection, datos_reunion(dir_datos, corto, linea), linea)
-        log.info("eventos guardados en la base", extra={"eventos": len(linea.events)})
-        return len(linea.events)
+        timeline = leer_linea_de_tiempo(dir_datos, corto)
+        repositories.save_events(connection, datos_reunion(dir_datos, corto, timeline), timeline)
+        log.info("eventos guardados en la base", extra={"eventos": len(timeline.events)})
+        return len(timeline.events)
 
 
 def leer_estructura(dir_datos: Path, meeting_id: str) -> ResultadoEstructuracion:
@@ -537,16 +537,16 @@ def guardar(
     """
     corto = short_id(meeting_id)
     with contexto_reunion(corto):
-        linea = leer_linea_de_tiempo(dir_datos, corto)
+        timeline = leer_linea_de_tiempo(dir_datos, corto)
         estructura = leer_estructura(dir_datos, corto)
         validacion = estructura.validacion
 
-        chunks = repositories.build_chunks(linea, validacion.valid, validacion.unassigned)
+        chunks = repositories.build_chunks(timeline, validacion.valid, validacion.unassigned)
         vectores = embeddings.generate([f.text for f in chunks])
         summary = repositories.save_meeting(
             connection,
-            datos_reunion(dir_datos, corto, linea),
-            linea,
+            datos_reunion(dir_datos, corto, timeline),
+            timeline,
             validacion.valid,
             chunks,
             vectores,
@@ -555,7 +555,7 @@ def guardar(
 
         carpeta = carpeta_reunion(dir_datos, corto)
         estado = leer_estado(carpeta, corto)
-        estado.pasos["persistencia"] = datetime.now(UTC)
+        estado.steps["persistencia"] = datetime.now(UTC)
         _guardar_estado(carpeta, estado)
         log.info("reunión guardada en la base", extra={"resumen": summary.model_dump()})
         return summary

@@ -8,8 +8,8 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from tests.conftest import RAIZ
-from tests.unit.fake_clients import ModeloGuionado, pedir
-from tests.unit.fake_embeddings import EmbeddingsFalsos
+from tests.unit.fake_clients import ScriptedModel, pedir
+from tests.unit.fake_embeddings import FakeEmbeddings
 
 from qa_stories.api import Servicios, crear_app
 from qa_stories.config import Configuracion
@@ -19,7 +19,7 @@ pytestmark = pytest.mark.db
 
 
 def crear_cliente_http(
-    url_pruebas: str, dir_datos: Path, model: ModeloGuionado | None = None
+    url_pruebas: str, dir_datos: Path, model: ScriptedModel | None = None
 ) -> TestClient:
     config = Configuracion(
         dir_datos=dir_datos,
@@ -32,8 +32,8 @@ def crear_cliente_http(
     servicios = Servicios(
         config,
         fabrica_conexion=lambda: connect(url_pruebas),
-        fabrica_modelo=lambda: model or ModeloGuionado(),
-        fabrica_embeddings=EmbeddingsFalsos,
+        fabrica_modelo=lambda: model or ScriptedModel(),
+        fabrica_embeddings=FakeEmbeddings,
     )
     return TestClient(crear_app(servicios))
 
@@ -46,8 +46,8 @@ def http(url_pruebas: str, base_con_sim_2611: Path) -> TestClient:
 def eventos_sse(text: str) -> list[tuple[str, Any]]:
     events = []
     for bloque in text.strip().split("\n\n"):
-        lineas = dict(linea.split(": ", 1) for linea in bloque.splitlines())
-        events.append((lineas["event"], json.loads(lineas["data"])))
+        lines = dict(timeline.split(": ", 1) for timeline in bloque.splitlines())
+        events.append((lines["event"], json.loads(lines["data"])))
     return events
 
 
@@ -66,7 +66,7 @@ def test_detalle_de_historia(http: TestClient) -> None:
     [record] = detalle["records"]
     assert record["meeting_id"] == "sim-2611"
     assert len(record["record"]["segments"]) == 2
-    assert {c["frame"] for c in detalle["capturas"]} == {
+    assert {c["frame"] for c in detalle["screenshots"]} == {
         "frames/sim-2611/0105.png",
         "frames/sim-2611/0220.png",
     }
@@ -119,7 +119,7 @@ def test_video_no_sale_de_la_carpeta_de_datos(
 def test_chat_en_streaming_y_conversacion_guardada(
     url_pruebas: str, base_con_sim_2611: Path
 ) -> None:
-    model = ModeloGuionado(
+    model = ScriptedModel(
         [pedir("obtener_historia", {"story_id": "HU-21"})],
         "Hasta 50.000 filas (reunión sim-2611, min 13:05).",
     )
@@ -147,7 +147,7 @@ def test_chat_en_streaming_y_conversacion_guardada(
 
 
 def test_chat_continua_una_conversacion(url_pruebas: str, base_con_sim_2611: Path) -> None:
-    model = ModeloGuionado("Primera.", "Segunda.")
+    model = ScriptedModel("Primera.", "Segunda.")
     http = crear_cliente_http(url_pruebas, base_con_sim_2611, model)
     primera = eventos_sse(http.post("/chat", json={"mensaje": "uno"}).text)
     conversacion_id = primera[0][1]["id"]
@@ -168,21 +168,21 @@ def test_lista_de_conversaciones_para_retomarlas(
 
     vacia = repositories.create_conversation(connection)  # sin mensajes: no se lista
     http = crear_cliente_http(
-        url_pruebas, base_con_sim_2611, ModeloGuionado("Uno.", "Dos.", "Tres.")
+        url_pruebas, base_con_sim_2611, ScriptedModel("Uno.", "Dos.", "Tres.")
     )
     primera = eventos_sse(http.post("/chat", json={"mensaje": "¿Primera pregunta?"}).text)
     segunda = eventos_sse(http.post("/chat", json={"mensaje": "¿Segunda pregunta?"}).text)
     # Retomar la primera la vuelve la más reciente.
     http.post("/chat", json={"mensaje": "¿Y algo más?", "conversacion_id": primera[0][1]["id"]})
 
-    lista = http.get("/conversaciones").json()
-    assert [c["id"] for c in lista] == [primera[0][1]["id"], segunda[0][1]["id"]]
-    assert str(vacia) not in {c["id"] for c in lista}
-    assert lista[0]["title"] == "¿Primera pregunta?"  # el título es la primera pregunta
-    assert (lista[0]["messages"], lista[1]["messages"]) == (4, 2)
-    assert lista[0]["updated_at"] >= lista[1]["updated_at"]
-    assert http.get("/conversaciones", params={"limite": 1}).json()[0]["id"] == lista[0]["id"]
-    assert http.get("/conversaciones", params={"limite": 0}).status_code == 422
+    items = http.get("/conversaciones").json()
+    assert [c["id"] for c in items] == [primera[0][1]["id"], segunda[0][1]["id"]]
+    assert str(vacia) not in {c["id"] for c in items}
+    assert items[0]["title"] == "¿Primera pregunta?"  # el título es la primera pregunta
+    assert (items[0]["messages"], items[1]["messages"]) == (4, 2)
+    assert items[0]["updated_at"] >= items[1]["updated_at"]
+    assert http.get("/conversaciones", params={"limit": 1}).json()[0]["id"] == items[0]["id"]
+    assert http.get("/conversaciones", params={"limit": 0}).status_code == 422
 
 
 def test_chat_con_conversacion_inexistente(http: TestClient) -> None:
@@ -202,7 +202,7 @@ def test_chat_error_del_modelo_viaja_como_evento(url_pruebas: str, base_con_sim_
     import openai
 
     caido = openai.APIConnectionError(request=httpx.Request("POST", "http://x"))
-    http = crear_cliente_http(url_pruebas, base_con_sim_2611, ModeloGuionado(caido))
+    http = crear_cliente_http(url_pruebas, base_con_sim_2611, ScriptedModel(caido))
     events = eventos_sse(http.post("/chat", json={"mensaje": "hola"}).text)
     assert events[-1][0] == "error"
     assert events[-1][1]["mensaje"].startswith("Falló la llamada al modelo del agente de QA")

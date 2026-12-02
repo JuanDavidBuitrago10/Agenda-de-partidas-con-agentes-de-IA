@@ -106,7 +106,7 @@ async function mostrarHistoria(id) {
   vista.innerHTML = `<p class="muted">Cargando ${escapar(id)}…</p>`;
   try {
     const h = await api(`/historias/${encodeURIComponent(id)}`);
-    const reunionesHtml = [...h.records].reverse().map((r) => seccionReunion(r, h.capturas)).join("");
+    const reunionesHtml = [...h.records].reverse().map((r) => seccionReunion(r, h.screenshots)).join("");
     vista.innerHTML = `
       <p><a href="#/">← Todas las historias</a></p>
       <h1><span class="id">${escapar(h.id)}</span>${escapar(h.title)}</h1>

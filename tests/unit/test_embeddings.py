@@ -13,7 +13,7 @@ from qa_stories.persistence.embeddings import (
 )
 
 
-class ProveedorFalso:
+class FakeProvider:
     """Imita ``OpenAIEmbeddings.embed_documents``."""
 
     def __init__(self, dimension: int = 4, falla: Exception | None = None) -> None:
@@ -33,25 +33,25 @@ def remotos(proveedor: Any, dimension: int = 4, max_tokens: int = 100) -> Remote
 
 
 def test_genera_un_vector_por_texto_en_orden() -> None:
-    proveedor = ProveedorFalso()
+    proveedor = FakeProvider()
     vectores = remotos(proveedor).generate(["uno", "dos"])
     assert vectores == [[0.0] * 4, [1.0] * 4]
     assert proveedor.pedidos == [["uno", "dos"]]
 
 
 def test_sin_textos_no_llama_al_proveedor() -> None:
-    proveedor = ProveedorFalso()
+    proveedor = FakeProvider()
     assert remotos(proveedor).generate([]) == []
     assert proveedor.pedidos == []
 
 
 def test_dimension_incorrecta_falla_con_mensaje_claro() -> None:
     with pytest.raises(WrongDimension, match="QA_DIMS_EMBEDDINGS"):
-        remotos(ProveedorFalso(dimension=3)).generate(["hola"])
+        remotos(FakeProvider(dimension=3)).generate(["hola"])
 
 
 def test_texto_demasiado_largo_se_rechaza_sin_truncar() -> None:
-    proveedor = ProveedorFalso()
+    proveedor = FakeProvider()
     with pytest.raises(TextTooLong, match="QA_MAX_TOKENS_EMBEDDINGS"):
         remotos(proveedor, max_tokens=10).generate(["corto", "x" * 100])
     assert proveedor.pedidos == []  # no se mandó nada
@@ -59,7 +59,7 @@ def test_texto_demasiado_largo_se_rechaza_sin_truncar() -> None:
 
 def test_error_del_proveedor() -> None:
     with pytest.raises(EmbeddingsError, match="prov/emb"):
-        remotos(ProveedorFalso(falla=RuntimeError("503"))).generate(["hola"])
+        remotos(FakeProvider(falla=RuntimeError("503"))).generate(["hola"])
 
 
 def test_desde_configuracion(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -79,7 +79,7 @@ def test_desde_configuracion(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_consulta_y_documentos_usan_su_propio_tipo() -> None:
     embeddings = RemoteEmbeddings("prov/emb", "llave", "https://x", 4, 100)
-    documentos, consultas = ProveedorFalso(), ProveedorFalso()
+    documentos, consultas = FakeProvider(), FakeProvider()
     embeddings._clients = {"document": documentos, "query": consultas}
     embeddings.generate(["a", "b"])
     assert embeddings.generate_query("¿qué?") == [0.0] * 4

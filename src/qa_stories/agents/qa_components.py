@@ -64,16 +64,16 @@ from qa_stories.persistence.repositories import EnvironmentMarks, ToolUse
 
 log = logging.getLogger(__name__)
 
-DIR_PROMPTS = Path(__file__).parent / "prompts"
-RUTA_PROMPT_QA = DIR_PROMPTS / "qa.md"
-RUTA_PROMPT_PLAN = DIR_PROMPTS / "planner.md"
+PROMPTS_DIR = Path(__file__).parent / "prompts"
+QA_PROMPT_PATH = PROMPTS_DIR / "qa.md"
+PLAN_PROMPT_PATH = PROMPTS_DIR / "planner.md"
 
-NombreHerramienta = Literal["listar_historias", "obtener_historia", "buscar", "ver_capturas"]
+ToolName = Literal["listar_historias", "obtener_historia", "buscar", "ver_capturas"]
 
 # El patrón del dominio está anclado (^…$) para validar un ID completo; aquí se
 # buscan IDs dentro de un texto libre.
-_ID_HISTORIA = re.compile(STORY_ID_PATTERN.removeprefix("^").removesuffix("$"), re.IGNORECASE)
-_PISTAS_TIPO: dict[str, re.Pattern[str]] = {
+_STORY_ID = re.compile(STORY_ID_PATTERN.removeprefix("^").removesuffix("$"), re.IGNORECASE)
+_TYPE_HINTS: dict[str, re.Pattern[str]] = {
     "screen": re.compile(r"pantalla|mostr|captura|vista|se ve", re.IGNORECASE),
     "voice": re.compile(r"dij|habl|coment|mencion|explic", re.IGNORECASE),
 }
@@ -82,55 +82,55 @@ _PISTAS_TIPO: dict[str, re.Pattern[str]] = {
 # --- Estado del agente ------------------------------------------------------------------------
 
 
-class ObjetivoQA(BaseModel):
-    pregunta: str
-    criterio_terminado: str
+class QaGoal(BaseModel):
+    question: str
+    done_criterion: str
 
 
-class PercepcionQA(BaseModel):
-    historias_mencionadas: list[str] = []
-    reuniones_mencionadas: list[str] = []
-    pistas_tipo: list[str] = []
-    observaciones: list[str] = []
+class QaPerception(BaseModel):
+    mentioned_stories: list[str] = []
+    mentioned_meetings: list[str] = []
+    type_hints: list[str] = []
+    observations: list[str] = []
 
 
-class PasoPlan(BaseModel):
-    herramienta: NombreHerramienta
-    proposito: str = Field(description="Qué se espera averiguar con este paso")
+class PlanStep(BaseModel):
+    tool_use: ToolName
+    purpose: str = Field(description="Qué se espera averiguar con este paso")
 
 
-class PlanQA(BaseModel):
+class QaPlan(BaseModel):
     """Plan propuesto por el modelo. Es una guía: el razonamiento puede desviarse."""
 
-    pasos: list[PasoPlan] = Field(default_factory=list, max_length=6)
-    nota: str | None = Field(default=None, description="Aclaración breve, si hace falta")
+    steps: list[PlanStep] = Field(default_factory=list, max_length=6)
+    note: str | None = Field(default=None, description="Aclaración breve, si hace falta")
 
 
-def _acumular(actual: list[ToolUse] | None, nuevo: list[ToolUse] | None) -> list[ToolUse]:
+def _accumulate(actual: list[ToolUse] | None, new_items: list[ToolUse] | None) -> list[ToolUse]:
     """Reductor: ``None`` reinicia (al empezar un turno); una lista se agrega."""
-    return [] if nuevo is None else [*(actual or []), *nuevo]
+    return [] if new_items is None else [*(actual or []), *new_items]
 
 
-class EstadoQA(AgentState[Any]):
-    objetivo: NotRequired[ObjetivoQA]
-    percepcion: NotRequired[PercepcionQA]
-    marcas: NotRequired[EnvironmentMarks]
-    alertas: NotRequired[list[str]]
-    plan: NotRequired[PlanQA]
-    rondas: NotRequired[int]
-    herramientas_usadas: NotRequired[Annotated[list[ToolUse] | None, _acumular]]
+class QaState(AgentState[Any]):
+    goal: NotRequired[QaGoal]
+    perception: NotRequired[QaPerception]
+    marks: NotRequired[EnvironmentMarks]
+    alerts: NotRequired[list[str]]
+    plan: NotRequired[QaPlan]
+    rounds: NotRequired[int]
+    tools_used: NotRequired[Annotated[list[ToolUse] | None, _accumulate]]
 
 
 # --- Ayudas --------------------------------------------------------------------------------
 
 
-def texto_de(mensaje: BaseMessage) -> str:
+def text_of(mensaje: BaseMessage) -> str:
     if isinstance(mensaje.content, str):
         return mensaje.content
     return "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in mensaje.content)
 
 
-def _inicio_turno(messages: list[AnyMessage]) -> int:
+def _turn_start(messages: list[AnyMessage]) -> int:
     """Índice de la última pregunta del usuario: ahí empieza el turno actual."""
     for index in range(len(messages) - 1, -1, -1):
         if isinstance(messages[index], HumanMessage):
@@ -138,29 +138,29 @@ def _inicio_turno(messages: list[AnyMessage]) -> int:
     return 0
 
 
-def _rondas_del_turno(messages: list[AnyMessage]) -> int:
+def _turn_rounds(messages: list[AnyMessage]) -> int:
     """Cuántas veces respondió ya el modelo en este turno."""
-    return sum(isinstance(m, AIMessage) for m in messages[_inicio_turno(messages) :])
+    return sum(isinstance(m, AIMessage) for m in messages[_turn_start(messages) :])
 
 
-def resumir_marcas(marcas: EnvironmentMarks) -> str:
-    lineas = [
+def summarize_marks(marks: EnvironmentMarks) -> str:
+    lines = [
         f"- Reunión {r.id} ({r.meeting_date}): historias {', '.join(r.stories) or 'ninguna'}"
-        for r in marcas.meetings
+        for r in marks.meetings
     ]
-    lineas += [
+    lines += [
         f"- {h.id}: {h.title} (reuniones: {', '.join(h.meetings)})"
         + (" [revisión]" if h.in_review else "")
-        for h in marcas.stories
+        for h in marks.stories
     ]
-    lineas.append(f"- Tramos sin historia asignada: {marcas.unassigned_spans}")
-    return "\n".join(lineas)
+    lines.append(f"- Tramos sin historia asignada: {marks.unassigned_spans}")
+    return "\n".join(lines)
 
 
 # --- Memory -------------------------------------------------------------------------------------
 
 
-class Memoria(AgentMiddleware[EstadoQA, Any]):
+class Memory(AgentMiddleware[QaState, Any]):
     """**Memory** de corto plazo: los mensajes de la conversación (el hilo).
 
     La conversación guardada en ``conversaciones_qa.mensajes`` es el contexto: la
@@ -175,68 +175,68 @@ class Memoria(AgentMiddleware[EstadoQA, Any]):
     Quien persiste la conversación es la API, nunca el agente.
     """
 
-    state_schema = EstadoQA
+    state_schema = QaState
 
     @staticmethod
-    def _recordar(request: ModelRequest[Any]) -> ModelRequest[Any]:
+    def _remember(request: ModelRequest[Any]) -> ModelRequest[Any]:
         messages = request.messages
-        start = _inicio_turno(messages)
-        previos = [
+        start = _turn_start(messages)
+        previous = [
             m
             for m in messages[:start]
             if isinstance(m, HumanMessage)
-            or (isinstance(m, AIMessage) and not m.tool_calls and texto_de(m))
+            or (isinstance(m, AIMessage) and not m.tool_calls and text_of(m))
         ]
-        return request.override(messages=[*previos, *messages[start:]])
+        return request.override(messages=[*previous, *messages[start:]])
 
     def wrap_model_call(
         self,
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
     ) -> ModelCallResult[Any]:
-        return handler(self._recordar(request))
+        return handler(self._remember(request))
 
     async def awrap_model_call(
         self,
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> ModelCallResult[Any]:
-        return await handler(self._recordar(request))
+        return await handler(self._remember(request))
 
 
 # --- Goal --------------------------------------------------------------------------------------
 
 
-class Objetivo(AgentMiddleware[EstadoQA, Any]):
+class Goal(AgentMiddleware[QaState, Any]):
     """**Goal.** Fija qué hay que resolver y cuándo se considera resuelto.
 
     Reinicia lo propio del turno (rondas y herramientas usadas), porque con un
     *checkpointer* (Studio) el estado sobrevive entre turnos.
     """
 
-    state_schema = EstadoQA
+    state_schema = QaState
 
-    def before_agent(self, state: EstadoQA, runtime: Runtime[Any]) -> dict[str, Any] | None:
+    def before_agent(self, state: QaState, runtime: Runtime[Any]) -> dict[str, Any] | None:
         messages = state["messages"]
-        pregunta = texto_de(messages[_inicio_turno(messages)]) if messages else ""
+        question = text_of(messages[_turn_start(messages)]) if messages else ""
         return {
-            "objetivo": ObjetivoQA(
-                pregunta=pregunta,
-                criterio_terminado=(
+            "goal": QaGoal(
+                question=question,
+                done_criterion=(
                     "Responder citando reunión y minuto de cada dato, o decir exactamente "
                     '"No se habló de eso en las reuniones registradas." si las herramientas '
                     "no devuelven nada pertinente."
                 ),
             ),
-            "rondas": 0,
-            "herramientas_usadas": None,
+            "rounds": 0,
+            "tools_used": None,
         }
 
 
 # --- Coordinate --------------------------------------------------------------------------------
 
 
-class Coordinacion(AgentMiddleware[EstadoQA, Any]):
+class Coordinate(AgentMiddleware[QaState, Any]):
     """**Coordinate**, por estigmergia: sin mensajes entre agentes.
 
     El estructurador y el pipeline dejan marcas en Postgres/pgvector (reuniones,
@@ -246,41 +246,41 @@ class Coordinacion(AgentMiddleware[EstadoQA, Any]):
     embeddings, la búsqueda semántica no encontrará nada.
     """
 
-    state_schema = EstadoQA
+    state_schema = QaState
 
     def __init__(
-        self, lector_marcas: Callable[[], EnvironmentMarks], modelo_embeddings: str
+        self, marks_reader: Callable[[], EnvironmentMarks], modelo_embeddings: str
     ) -> None:
         super().__init__()
-        self._lector_marcas = lector_marcas
-        self._modelo_embeddings = modelo_embeddings
+        self._marks_reader = marks_reader
+        self._embedding_model_name = modelo_embeddings
 
-    def before_agent(self, state: EstadoQA, runtime: Runtime[Any]) -> dict[str, Any] | None:
-        return self._coordinar(self._lector_marcas())
+    def before_agent(self, state: QaState, runtime: Runtime[Any]) -> dict[str, Any] | None:
+        return self._coordinate(self._marks_reader())
 
-    async def abefore_agent(self, state: EstadoQA, runtime: Runtime[Any]) -> dict[str, Any] | None:
+    async def abefore_agent(self, state: QaState, runtime: Runtime[Any]) -> dict[str, Any] | None:
         # La lectura es psycopg síncrono: en un hilo para no bloquear el servidor.
-        return self._coordinar(await asyncio.to_thread(self._lector_marcas))
+        return self._coordinate(await asyncio.to_thread(self._marks_reader))
 
-    def _coordinar(self, marcas: EnvironmentMarks) -> dict[str, Any]:
-        alertas: list[str] = []
-        if not marcas.meetings:
-            alertas.append("La base no tiene reuniones registradas.")
-        if marcas.embedding_models and self._modelo_embeddings not in marcas.embedding_models:
-            alertas.append(
-                f"Los fragmentos se indexaron con {', '.join(marcas.embedding_models)} y la "
-                f"búsqueda usa {self._modelo_embeddings}: `buscar` no encontrará resultados. "
+    def _coordinate(self, marks: EnvironmentMarks) -> dict[str, Any]:
+        alerts: list[str] = []
+        if not marks.meetings:
+            alerts.append("La base no tiene reuniones registradas.")
+        if marks.embedding_models and self._embedding_model_name not in marks.embedding_models:
+            alerts.append(
+                f"Los fragmentos se indexaron con {', '.join(marks.embedding_models)} y la "
+                f"búsqueda usa {self._embedding_model_name}: `buscar` no encontrará resultados. "
                 "Usa listar_historias y obtener_historia."
             )
-        if any(h.in_review for h in marcas.stories):
-            alertas.append("Hay historias con registros marcados para revisión.")
-        return {"marcas": marcas, "alertas": alertas}
+        if any(h.in_review for h in marks.stories):
+            alerts.append("Hay historias con registros marcados para revisión.")
+        return {"marks": marks, "alerts": alerts}
 
 
 # --- Sense ---------------------------------------------------------------------------------------
 
 
-class Percepcion(AgentMiddleware[EstadoQA, Any]):
+class Sense(AgentMiddleware[QaState, Any]):
     """**Sense.** Percibe la pregunta al empezar y lo observado antes de cada ronda.
 
     Determinista: extrae IDs de historia y de reunión, pistas de si preguntan por
@@ -288,49 +288,49 @@ class Percepcion(AgentMiddleware[EstadoQA, Any]):
     (incluidos los resultados vacíos, que importan para no inventar).
     """
 
-    state_schema = EstadoQA
+    state_schema = QaState
 
-    def before_agent(self, state: EstadoQA, runtime: Runtime[Any]) -> dict[str, Any] | None:
-        objetivo = state.get("objetivo")
-        pregunta = objetivo.pregunta if objetivo else ""
-        marcas = state.get("marcas")
-        meetings = [r.id for r in marcas.meetings] if marcas else []
+    def before_agent(self, state: QaState, runtime: Runtime[Any]) -> dict[str, Any] | None:
+        goal = state.get("goal")
+        question = goal.question if goal else ""
+        marks = state.get("marks")
+        meetings = [r.id for r in marks.meetings] if marks else []
         return {
-            "percepcion": PercepcionQA(
-                historias_mencionadas=sorted(
-                    {m.group(0).upper() for m in _ID_HISTORIA.finditer(pregunta)}
+            "perception": QaPerception(
+                mentioned_stories=sorted(
+                    {m.group(0).upper() for m in _STORY_ID.finditer(question)}
                 ),
-                reuniones_mencionadas=[r for r in meetings if r.lower() in pregunta.lower()],
-                pistas_tipo=[t for t, patron in _PISTAS_TIPO.items() if patron.search(pregunta)],
+                mentioned_meetings=[r for r in meetings if r.lower() in question.lower()],
+                type_hints=[t for t, patron in _TYPE_HINTS.items() if patron.search(question)],
             )
         }
 
-    def before_model(self, state: EstadoQA, runtime: Runtime[Any]) -> dict[str, Any] | None:
-        usadas = state.get("herramientas_usadas") or []
-        if not usadas:
+    def before_model(self, state: QaState, runtime: Runtime[Any]) -> dict[str, Any] | None:
+        used = state.get("tools_used") or []
+        if not used:
             return None
-        observaciones = [
+        observations = [
             f"{h.name}({json.dumps(h.arguments, ensure_ascii=False)}): "
             + (f"error: {h.error}" if h.error else f"{h.results} resultado(s)")
-            for h in usadas
+            for h in used
         ]
-        percepcion = state.get("percepcion") or PercepcionQA()
-        return {"percepcion": percepcion.model_copy(update={"observaciones": observaciones})}
+        perception = state.get("perception") or QaPerception()
+        return {"perception": perception.model_copy(update={"observations": observations})}
 
 
 # --- Plan ---------------------------------------------------------------------------------------
 
 
-class Planificacion(AgentMiddleware[EstadoQA, Any]):
+class Plan(AgentMiddleware[QaState, Any]):
     """**Plan.** El modelo propone qué consultar antes de empezar.
 
-    Salida estructurada (``PlanQA``, Pydantic). El plan es una guía: si el modelo
+    Salida estructurada (``QaPlan``, Pydantic). El plan es una guía: si el modelo
     devuelve algo inválido, se registra la advertencia y el agente sigue sin plan
     (lo que responda igual se apoya solo en herramientas). Un error del proveedor
     sí corta la ejecución.
     """
 
-    state_schema = EstadoQA
+    state_schema = QaState
 
     def __init__(
         self, model: BaseChatModel, tools: list[BaseTool], max_reintentos_llm: int
@@ -339,61 +339,61 @@ class Planificacion(AgentMiddleware[EstadoQA, Any]):
         # ``json_schema`` (``response_format``) y no ``function_calling``: este último
         # fuerza la herramienta con ``tool_choice``, y modelos como Claude Sonnet 5.5
         # responden 400 ("tool_choice ... not supported") en todos los proveedores.
-        estructurado: Runnable[Any, Any] = model.with_structured_output(
-            PlanQA, method="json_schema"
+        structured: Runnable[Any, Any] = model.with_structured_output(
+            QaPlan, method="json_schema"
         )
-        self._planificador = (
-            estructurado.with_retry(stop_after_attempt=max_reintentos_llm + 1)
+        self._planner = (
+            structured.with_retry(stop_after_attempt=max_reintentos_llm + 1)
             if max_reintentos_llm > 0
-            else estructurado
+            else structured
         )
-        catalogo = "\n".join(f"- `{h.name}`: {h.description}" for h in tools)
+        catalog = "\n".join(f"- `{h.name}`: {h.description}" for h in tools)
         self._prompt = (
-            RUTA_PROMPT_PLAN.read_text(encoding="utf-8").rstrip()
-            + f"\n\n## Herramientas disponibles\n\n{catalogo}\n"
+            PLAN_PROMPT_PATH.read_text(encoding="utf-8").rstrip()
+            + f"\n\n## Herramientas disponibles\n\n{catalog}\n"
         )
 
-    def _mensajes(self, state: EstadoQA) -> list[BaseMessage]:
-        objetivo = state.get("objetivo")
-        percepcion = state.get("percepcion") or PercepcionQA()
-        marcas = state.get("marcas")
-        contexto = "\n\n".join(
+    def _messages(self, state: QaState) -> list[BaseMessage]:
+        goal = state.get("goal")
+        perception = state.get("perception") or QaPerception()
+        marks = state.get("marks")
+        context = "\n\n".join(
             [
-                f"## Pregunta\n\n{objetivo.pregunta if objetivo else ''}",
-                f"## Percepción\n\n{percepcion.model_dump_json(indent=2)}",
-                "## Alertas\n\n" + "\n".join(f"- {a}" for a in state.get("alertas") or []),
-                f"## Marcas del entorno\n\n{resumir_marcas(marcas) if marcas else '(ninguna)'}",
+                f"## Pregunta\n\n{goal.question if goal else ''}",
+                f"## Percepción\n\n{perception.model_dump_json(indent=2)}",
+                "## Alertas\n\n" + "\n".join(f"- {a}" for a in state.get("alerts") or []),
+                f"## Marcas del entorno\n\n{summarize_marks(marks) if marks else '(ninguna)'}",
             ]
         )
-        return [SystemMessage(content=self._prompt), HumanMessage(content=contexto)]
+        return [SystemMessage(content=self._prompt), HumanMessage(content=context)]
 
     @staticmethod
-    def _validar(crudo: Any) -> PlanQA:
-        return crudo if isinstance(crudo, PlanQA) else PlanQA.model_validate(crudo)
+    def _validate(raw: Any) -> QaPlan:
+        return raw if isinstance(raw, QaPlan) else QaPlan.model_validate(raw)
 
     @staticmethod
-    def _sin_plan(error: Exception) -> dict[str, Any]:
+    def _without_plan(error: Exception) -> dict[str, Any]:
         log.warning("plan inválido; el agente sigue sin plan", extra={"error": str(error)})
-        return {"plan": PlanQA(nota=f"No se pudo planificar: {error}")}
+        return {"plan": QaPlan(note=f"No se pudo planificar: {error}")}
 
-    def before_agent(self, state: EstadoQA, runtime: Runtime[Any]) -> dict[str, Any] | None:
+    def before_agent(self, state: QaState, runtime: Runtime[Any]) -> dict[str, Any] | None:
         try:
-            return {"plan": self._validar(self._planificador.invoke(self._mensajes(state)))}
+            return {"plan": self._validate(self._planner.invoke(self._messages(state)))}
         except (OutputParserException, ValidationError) as error:
-            return self._sin_plan(error)
+            return self._without_plan(error)
 
-    async def abefore_agent(self, state: EstadoQA, runtime: Runtime[Any]) -> dict[str, Any] | None:
+    async def abefore_agent(self, state: QaState, runtime: Runtime[Any]) -> dict[str, Any] | None:
         try:
-            crudo = await self._planificador.ainvoke(self._mensajes(state))
-            return {"plan": self._validar(crudo)}
+            raw = await self._planner.ainvoke(self._messages(state))
+            return {"plan": self._validate(raw)}
         except (OutputParserException, ValidationError) as error:
-            return self._sin_plan(error)
+            return self._without_plan(error)
 
 
 # --- Reason ------------------------------------------------------------------------------------
 
 
-class Razonamiento(AgentMiddleware[EstadoQA, Any]):
+class Reason(AgentMiddleware[QaState, Any]):
     """**Reason.** Lo que el modelo ve en cada ronda y el tope del bucle.
 
     Arma el prompt de sistema con las instrucciones (``prompts/qa.md``) más el
@@ -403,69 +403,69 @@ class Razonamiento(AgentMiddleware[EstadoQA, Any]):
     decide el código (``QA_MAX_RONDAS_QA``), no el modelo.
     """
 
-    state_schema = EstadoQA
+    state_schema = QaState
 
-    def __init__(self, max_rondas: int) -> None:
+    def __init__(self, max_rounds: int) -> None:
         super().__init__()
-        self._max_rondas = max_rondas
-        self._instrucciones = RUTA_PROMPT_QA.read_text(encoding="utf-8").rstrip()
+        self._max_rounds = max_rounds
+        self._instructions = QA_PROMPT_PATH.read_text(encoding="utf-8").rstrip()
 
-    def before_model(self, state: EstadoQA, runtime: Runtime[Any]) -> dict[str, Any] | None:
-        return {"rondas": _rondas_del_turno(state["messages"]) + 1}
+    def before_model(self, state: QaState, runtime: Runtime[Any]) -> dict[str, Any] | None:
+        return {"rounds": _turn_rounds(state["messages"]) + 1}
 
-    def prompt_de_sistema(self, estado: EstadoQA, ultima: bool) -> str:
-        secciones = [self._instrucciones]
-        if objetivo := estado.get("objetivo"):
-            secciones.append(f"## Objetivo\n\n{objetivo.criterio_terminado}")
-        if (plan := estado.get("plan")) and plan.pasos:
-            pasos = "\n".join(
-                f"{i}. `{p.herramienta}`: {p.proposito}" for i, p in enumerate(plan.pasos, 1)
+    def system_prompt(self, estado: QaState, last: bool) -> str:
+        sections = [self._instructions]
+        if goal := estado.get("goal"):
+            sections.append(f"## Objetivo\n\n{goal.done_criterion}")
+        if (plan := estado.get("plan")) and plan.steps:
+            steps = "\n".join(
+                f"{i}. `{p.tool_use}`: {p.purpose}" for i, p in enumerate(plan.steps, 1)
             )
-            secciones.append(f"## Plan sugerido (puedes desviarte)\n\n{pasos}")
-        if (percepcion := estado.get("percepcion")) and percepcion.observaciones:
-            secciones.append(
+            sections.append(f"## Plan sugerido (puedes desviarte)\n\n{steps}")
+        if (perception := estado.get("perception")) and perception.observations:
+            sections.append(
                 "## Lo observado hasta ahora\n\n"
-                + "\n".join(f"- {o}" for o in percepcion.observaciones)
+                + "\n".join(f"- {o}" for o in perception.observations)
             )
-        if alertas := estado.get("alertas"):
-            secciones.append("## Alertas\n\n" + "\n".join(f"- {a}" for a in alertas))
-        if ultima:
-            secciones.append(
+        if alerts := estado.get("alerts"):
+            sections.append("## Alertas\n\n" + "\n".join(f"- {a}" for a in alerts))
+        if last:
+            sections.append(
                 "## Última ronda\n\nYa no hay herramientas disponibles: responde ahora con "
                 "lo que consultaste."
             )
-        return "\n\n".join(secciones)
+        return "\n\n".join(sections)
 
-    def _preparar(self, request: ModelRequest[Any]) -> ModelRequest[Any]:
-        estado: EstadoQA = request.state  # type: ignore[assignment]
-        ronda = estado.get("rondas") or _rondas_del_turno(request.messages) + 1
-        ultima = ronda >= self._max_rondas
-        cambios: dict[str, Any] = {
-            "system_message": SystemMessage(content=self.prompt_de_sistema(estado, ultima))
+    def _prepare(self, request: ModelRequest[Any]) -> ModelRequest[Any]:
+        estado: QaState = request.state  # type: ignore[assignment]
+        round_number = estado.get("rounds") or _turn_rounds(request.messages) + 1
+        last = round_number >= self._max_rounds
+        updates: dict[str, Any] = {
+            "system_message": SystemMessage(content=self.system_prompt(estado, last))
         }
-        if ultima:
-            cambios["tools"] = []
-        return request.override(**cambios)
+        if last:
+            updates["tools"] = []
+        return request.override(**updates)
 
     def wrap_model_call(
         self,
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
     ) -> ModelCallResult[Any]:
-        return handler(self._preparar(request))
+        return handler(self._prepare(request))
 
     async def awrap_model_call(
         self,
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> ModelCallResult[Any]:
-        return await handler(self._preparar(request))
+        return await handler(self._prepare(request))
 
 
 # --- Act ---------------------------------------------------------------------------------------
 
 
-class Accion(AgentMiddleware[EstadoQA, Any]):
+class Act(AgentMiddleware[QaState, Any]):
     """**Act.** Envuelve cada ejecución de herramienta y deja su registro en el estado.
 
     El registro (``HerramientaUsada``) sale del artefacto de la herramienta; si la
@@ -473,24 +473,24 @@ class Accion(AgentMiddleware[EstadoQA, Any]):
     error que vio el modelo. Las herramientas son de solo lectura.
     """
 
-    state_schema = EstadoQA
+    state_schema = QaState
 
     def wrap_tool_call(
         self,
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], ToolMessage | Command[Any]],
     ) -> ToolMessage | Command[Any]:
-        return self._registrar(request, handler(request))
+        return self._record(request, handler(request))
 
     async def awrap_tool_call(
         self,
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
     ) -> ToolMessage | Command[Any]:
-        return self._registrar(request, await handler(request))
+        return self._record(request, await handler(request))
 
     @staticmethod
-    def _registrar(
+    def _record(
         request: ToolCallRequest, respuesta: ToolMessage | Command[Any]
     ) -> ToolMessage | Command[Any]:
         if not isinstance(respuesta, ToolMessage):
@@ -502,6 +502,6 @@ class Accion(AgentMiddleware[EstadoQA, Any]):
             record = ToolUse(
                 name=llamada["name"],
                 arguments=dict(llamada["args"]),
-                error=texto_de(respuesta) if respuesta.status == "error" else None,
+                error=text_of(respuesta) if respuesta.status == "error" else None,
             )
-        return Command(update={"messages": [respuesta], "herramientas_usadas": [record]})
+        return Command(update={"messages": [respuesta], "tools_used": [record]})

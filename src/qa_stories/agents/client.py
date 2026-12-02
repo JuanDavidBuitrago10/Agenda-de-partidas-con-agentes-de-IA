@@ -38,37 +38,37 @@ from qa_stories.config import Configuracion
 
 log = logging.getLogger(__name__)
 
-NombreAgente = Literal["estructurador", "qa"]
+AgentName = Literal["estructurador", "qa"]
 
 # Errores del proveedor que se traducen a ``ErrorDelModelo``. Un error de
 # programación (TypeError, KeyError…) no entra aquí: debe verse como tal.
-ERRORES_DEL_PROVEEDOR: tuple[type[BaseException], ...] = (openai.OpenAIError,)
+PROVIDER_ERRORS: tuple[type[BaseException], ...] = (openai.OpenAIError,)
 
 
-class ConsumoLLM(BaseModel):
+class LlmUsage(BaseModel):
     """Lo que costó una llamada. ``costo_usd`` solo si el proveedor lo informa."""
 
-    agente: str
+    agent: str
     model: str
-    tokens_entrada: int
-    tokens_salida: int
-    costo_usd: float | None = None
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float | None = None
 
 
-class ErrorDelModelo(RuntimeError):
+class ModelError(RuntimeError):
     """El proveedor respondió con un error o con una respuesta vacía."""
 
 
-def registrar_consumo(consumo: ConsumoLLM) -> None:
-    log.info("llamada a modelo", extra={"consumo": consumo.model_dump()})
+def record_usage(usage: LlmUsage) -> None:
+    log.info("llamada a modelo", extra={"consumo": usage.model_dump()})
 
 
-class RegistroConsumo(BaseCallbackHandler):
+class UsageRecorder(BaseCallbackHandler):
     """Acumula y registra el consumo de cada llamada a un modelo de chat."""
 
-    def __init__(self, agente: str) -> None:
-        self.agente = agente
-        self.consumos: list[ConsumoLLM] = []
+    def __init__(self, agent: str) -> None:
+        self.agent = agent
+        self.usages: list[LlmUsage] = []
 
     def on_llm_end(
         self,
@@ -78,56 +78,56 @@ class RegistroConsumo(BaseCallbackHandler):
         parent_run_id: UUID | None = None,
         **kwargs: Any,
     ) -> None:
-        salida = response.llm_output or {}
-        uso_crudo: dict[str, Any] = salida.get("token_usage") or {}
-        model = str(salida.get("model_name") or "")
-        tokens_entrada = tokens_salida = 0
-        for lista in response.generations:
-            for generacion in lista:
-                if not isinstance(generacion, ChatGeneration):
+        output = response.llm_output or {}
+        raw_usage: dict[str, Any] = output.get("token_usage") or {}
+        model = str(output.get("model_name") or "")
+        input_tokens = output_tokens = 0
+        for items in response.generations:
+            for generation in items:
+                if not isinstance(generation, ChatGeneration):
                     continue
-                mensaje = generacion.message
-                info = generacion.generation_info or {}
+                mensaje = generation.message
+                info = generation.generation_info or {}
                 model = model or str(
                     info.get("model_name") or mensaje.response_metadata.get("model_name") or ""
                 )
                 if isinstance(mensaje, AIMessage) and mensaje.usage_metadata:
-                    tokens_entrada += mensaje.usage_metadata["input_tokens"]
-                    tokens_salida += mensaje.usage_metadata["output_tokens"]
-        if not tokens_entrada and not tokens_salida:
-            tokens_entrada = int(uso_crudo.get("prompt_tokens") or 0)
-            tokens_salida = int(uso_crudo.get("completion_tokens") or 0)
-        costo = uso_crudo.get("cost")
-        consumo = ConsumoLLM(
-            agente=self.agente,
+                    input_tokens += mensaje.usage_metadata["input_tokens"]
+                    output_tokens += mensaje.usage_metadata["output_tokens"]
+        if not input_tokens and not output_tokens:
+            input_tokens = int(raw_usage.get("prompt_tokens") or 0)
+            output_tokens = int(raw_usage.get("completion_tokens") or 0)
+        costo = raw_usage.get("cost")
+        usage = LlmUsage(
+            agent=self.agent,
             model=model or "desconocido",
-            tokens_entrada=tokens_entrada,
-            tokens_salida=tokens_salida,
-            costo_usd=float(costo) if costo is not None else None,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost_usd=float(costo) if costo is not None else None,
         )
-        self.consumos.append(consumo)
-        registrar_consumo(consumo)
+        self.usages.append(usage)
+        record_usage(usage)
 
 
-def crear_modelo_chat(config: Configuracion, agente: NombreAgente) -> BaseChatModel:
+def create_chat_model(config: Configuracion, agent: AgentName) -> BaseChatModel:
     """Único punto donde se construye el modelo real de un agente.
 
     Lee ``QA_MODELO_<AGENTE>``, ``QA_TEMPERATURA_<AGENTE>`` y ``QA_MAX_TOKENS_<AGENTE>``.
     """
-    model = config.requerir(f"modelo_{agente}")
-    temperatura: float = getattr(config, f"temperatura_{agente}")
-    max_tokens: int = getattr(config, f"max_tokens_{agente}")
+    model = config.requerir(f"modelo_{agent}")
+    temperature: float = getattr(config, f"temperatura_{agent}")
+    max_tokens: int = getattr(config, f"max_tokens_{agent}")
     return ChatOpenAI(
         # Nombres de campo (no los alias ``model``/``api_key``/``base_url``) para mypy.
         model_name=model,
         openai_api_key=SecretStr(config.requerir("openrouter_api_key")),
         openai_api_base=config.openrouter_url,
-        temperature=temperatura,
+        temperature=temperature,
         max_retries=0,
         # Pide el bloque ``usage`` también al final del streaming (RNF-09).
         stream_usage=True,
         # OpenRouter agrega el costo en USD al bloque ``usage``.
         extra_body={"usage": {"include": True}, "max_tokens": max_tokens},
-        tags=[f"agente:{agente}"],
-        metadata={"agente": agente},
+        tags=[f"agente:{agent}"],
+        metadata={"agente": agent},
     )

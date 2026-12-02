@@ -4,7 +4,7 @@ Responde lo predefinido, en orden, y guarda lo que recibió. Cada respuesta pued
 ser un texto o una lista de llamadas a herramientas (``pedir``). En streaming el
 texto llega en trozos de 10 caracteres.
 
-La salida estructurada del planificador (``with_structured_output(PlanQA)``)
+La salida estructurada del planificador (``with_structured_output(QaPlan)``)
 **no consume el guion**: responde siempre ``plan`` (por defecto, sin pasos). Así
 cada prueba del agente de QA guiona solo las rondas del razonamiento.
 """
@@ -21,8 +21,8 @@ from langchain_core.runnables import Runnable
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
-MODELO_FALSO = "modelo-falso"
-NOMBRE_PLAN = "PlanQA"
+FAKE_MODEL = "modelo-falso"
+PLAN_TOOL_NAME = "QaPlan"
 _USO = {"input_tokens": 100, "output_tokens": 50, "total_tokens": 150}
 
 
@@ -30,12 +30,12 @@ def pedir(name: str, arguments: dict[str, Any] | None = None, id_: str = "c1") -
     return ToolCall(name=name, args=arguments or {}, id=id_, type="tool_call")
 
 
-class ModeloGuionado(BaseChatModel):
+class ScriptedModel(BaseChatModel):
     respuestas: list[str | list[ToolCall] | BaseException] = []
-    plan: dict[str, Any] = {"pasos": []}
+    plan: dict[str, Any] = {"steps": []}
     llamadas: list[list[BaseMessage]] = []
     herramientas_ofrecidas: list[list[str]] = []
-    planes_pedidos: int = 0
+    plans_requested: int = 0
 
     def __init__(self, *respuestas: str | list[ToolCall] | BaseException, **kwargs: Any) -> None:
         super().__init__(respuestas=list(respuestas), **kwargs)
@@ -55,19 +55,19 @@ class ModeloGuionado(BaseChatModel):
         tool_choice: str | None = None,
         **kwargs: Any,
     ) -> Runnable[LanguageModelInput, AIMessage]:
-        nombres = [convert_to_openai_tool(t)["function"]["name"] for t in tools]
-        return self.bind(tools=nombres, **kwargs)
+        names = [convert_to_openai_tool(t)["function"]["name"] for t in tools]
+        return self.bind(tools=names, **kwargs)
 
     # --- Respuestas -------------------------------------------------------------------
 
-    def _siguiente(self, messages: list[BaseMessage], tools: list[str]) -> AIMessage:
-        if tools == [NOMBRE_PLAN]:
-            self.planes_pedidos += 1
+    def _next_message(self, messages: list[BaseMessage], tools: list[str]) -> AIMessage:
+        if tools == [PLAN_TOOL_NAME]:
+            self.plans_requested += 1
             return AIMessage(
                 content="",
-                tool_calls=[pedir(NOMBRE_PLAN, self.plan, "plan")],
+                tool_calls=[pedir(PLAN_TOOL_NAME, self.plan, "plan")],
                 usage_metadata=_USO,  # type: ignore[arg-type]
-                response_metadata={"model_name": MODELO_FALSO},
+                response_metadata={"model_name": FAKE_MODEL},
             )
         self.llamadas.append(list(messages))
         self.herramientas_ofrecidas.append(tools)
@@ -79,12 +79,12 @@ class ModeloGuionado(BaseChatModel):
                 content="",
                 tool_calls=respuesta,
                 usage_metadata=_USO,  # type: ignore[arg-type]
-                response_metadata={"model_name": MODELO_FALSO},
+                response_metadata={"model_name": FAKE_MODEL},
             )
         return AIMessage(
             content=respuesta,
             usage_metadata=_USO,  # type: ignore[arg-type]
-            response_metadata={"model_name": MODELO_FALSO},
+            response_metadata={"model_name": FAKE_MODEL},
         )
 
     def _generate(
@@ -94,10 +94,10 @@ class ModeloGuionado(BaseChatModel):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
-        mensaje = self._siguiente(messages, kwargs.get("tools", []))
+        mensaje = self._next_message(messages, kwargs.get("tools", []))
         return ChatResult(
             generations=[ChatGeneration(message=mensaje)],
-            llm_output={"model_name": MODELO_FALSO},
+            llm_output={"model_name": FAKE_MODEL},
         )
 
     def _stream(
@@ -107,13 +107,13 @@ class ModeloGuionado(BaseChatModel):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
-        mensaje = self._siguiente(messages, kwargs.get("tools", []))
+        mensaje = self._next_message(messages, kwargs.get("tools", []))
         text = mensaje.text
         for i in range(0, len(text), 10):
-            trozo = ChatGenerationChunk(message=AIMessageChunk(content=text[i : i + 10]))
+            piece = ChatGenerationChunk(message=AIMessageChunk(content=text[i : i + 10]))
             if run_manager:
-                run_manager.on_llm_new_token(trozo.text, chunk=trozo)
-            yield trozo
+                run_manager.on_llm_new_token(piece.text, chunk=piece)
+            yield piece
         # Último trozo: llamadas a herramientas, uso y modelo.
         yield ChatGenerationChunk(
             message=AIMessageChunk(
@@ -129,6 +129,6 @@ class ModeloGuionado(BaseChatModel):
                     for i, llamada in enumerate(mensaje.tool_calls)
                 ],
                 usage_metadata=mensaje.usage_metadata,
-                response_metadata={"model_name": MODELO_FALSO},
+                response_metadata={"model_name": FAKE_MODEL},
             )
         )

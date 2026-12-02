@@ -15,7 +15,7 @@ from qa_stories.persistence.embeddings import EmbeddingGenerator
 DIMENSION = 1024
 
 
-class EmbeddingsFalsos(EmbeddingGenerator):
+class FakeEmbeddings(EmbeddingGenerator):
     def __init__(self, name: str = "falso-v1") -> None:
         self._nombre = name
         self.llamadas = 0

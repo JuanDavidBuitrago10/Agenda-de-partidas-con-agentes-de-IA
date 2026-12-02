@@ -44,19 +44,19 @@ from qa_stories.persistence import repositories
 from qa_stories.persistence.embeddings import EmbeddingGenerator
 from qa_stories.persistence.repositories import DbConnection, EnvironmentMarks, ToolUse
 
-FabricaConexion = Callable[[], AbstractContextManager[DbConnection]]
+ConnectionFactory = Callable[[], AbstractContextManager[DbConnection]]
 
 
-def conexion_compartida(connection: DbConnection) -> FabricaConexion:
+def shared_connection(connection: DbConnection) -> ConnectionFactory:
     """Fábrica que presta siempre ``conexion`` (sin cerrarla), a un usuario a la vez."""
-    candado = threading.Lock()
+    lock = threading.Lock()
 
     @contextmanager
-    def prestar() -> Iterator[DbConnection]:
-        with candado:
+    def lend() -> Iterator[DbConnection]:
+        with lock:
             yield connection
 
-    return prestar
+    return lend
 
 
 # --- Argumentos (Pydantic v2) -------------------------------------------------------------
@@ -66,15 +66,15 @@ class _Args(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class ArgsListarHistorias(_Args):
+class ListStoriesArgs(_Args):
     pass
 
 
-class ArgsHistoria(_Args):
+class StoryArgs(_Args):
     story_id: str = Field(pattern=STORY_ID_PATTERN, description="ID como HU-20")
 
 
-class ArgsBuscar(_Args):
+class SearchArgs(_Args):
     text: str = Field(min_length=1, description="Qué buscar, en lenguaje natural")
     story_id: str | None = Field(
         default=None, pattern=STORY_ID_PATTERN, description="Limitar a una historia"
@@ -84,120 +84,120 @@ class ArgsBuscar(_Args):
         default=None,
         description="voz: lo dicho; pantalla: lo mostrado; registro: resumen y casos por historia",
     )
-    limite: int = Field(default=8, ge=1, le=20)
+    limit: int = Field(default=8, ge=1, le=20)
 
 
-NOMBRES_HERRAMIENTAS = ("listar_historias", "obtener_historia", "buscar", "ver_capturas")
+TOOL_NAMES = ("listar_historias", "obtener_historia", "buscar", "ver_capturas")
 
-Resultado = tuple[str, ToolUse]
+ToolResult = tuple[str, ToolUse]
 
 
 # --- Ejecución de solo lectura -------------------------------------------------------------
 
 
-def en_solo_lectura[T](fabrica: FabricaConexion, consulta: Callable[[DbConnection], T]) -> T:
+def in_read_only[T](factory: ConnectionFactory, consulta: Callable[[DbConnection], T]) -> T:
     """Corre ``consulta`` dentro de una transacción ``READ ONLY``."""
-    with fabrica() as connection, connection.transaction():
+    with factory() as connection, connection.transaction():
         connection.execute("SET TRANSACTION READ ONLY")
         return consulta(connection)
 
 
-def _resultado(name: str, arguments: _Args, datos: Any) -> Resultado:
-    cantidad = len(datos) if isinstance(datos, list) else None
-    if isinstance(datos, dict) and "registros" in datos:
-        cantidad = len(datos["registros"])
+def _result(name: str, arguments: _Args, data: Any) -> ToolResult:
+    count = len(data) if isinstance(data, list) else None
+    if isinstance(data, dict) and "registros" in data:
+        count = len(data["registros"])
     return (
-        json.dumps(datos, ensure_ascii=False, default=str),
+        json.dumps(data, ensure_ascii=False, default=str),
         ToolUse(
             name=name,
             arguments=arguments.model_dump(exclude_none=True),
-            results=cantidad,
+            results=count,
         ),
     )
 
 
-def leer_marcas(fabrica: FabricaConexion) -> EnvironmentMarks:
+def read_marks(factory: ConnectionFactory) -> EnvironmentMarks:
     """Marcas que dejó el pipeline (estigmergia), leídas en solo lectura."""
-    return en_solo_lectura(fabrica, repositories.environment_marks)
+    return in_read_only(factory, repositories.environment_marks)
 
 
 # --- Herramientas ----------------------------------------------------------------------------
 
 
-def crear_herramientas(fabrica: FabricaConexion, embeddings: EmbeddingGenerator) -> list[BaseTool]:
+def create_tools(factory: ConnectionFactory, embeddings: EmbeddingGenerator) -> list[BaseTool]:
     """Las cuatro herramientas, ligadas a una fuente de conexiones y a los embeddings."""
 
     @tool(
         "listar_historias",
-        args_schema=ArgsListarHistorias,
+        args_schema=ListStoriesArgs,
         response_format="content_and_artifact",
     )
-    def listar_historias() -> Resultado:
+    def list_stories() -> ToolResult:
         """Lista todas las historias de usuario registradas, con las reuniones donde se
         discutieron y si alguna está marcada para revisión."""
-        datos = en_solo_lectura(
-            fabrica,
+        data = in_read_only(
+            factory,
             lambda c: [h.model_dump(mode="json") for h in repositories.list_stories(c)],
         )
-        return _resultado("listar_historias", ArgsListarHistorias(), datos)
+        return _result("listar_historias", ListStoriesArgs(), data)
 
-    @tool("obtener_historia", args_schema=ArgsHistoria, response_format="content_and_artifact")
-    def obtener_historia(story_id: str) -> Resultado:
+    @tool("obtener_historia", args_schema=StoryArgs, response_format="content_and_artifact")
+    def get_story(story_id: str) -> ToolResult:
         """Devuelve el registro completo de una historia en cada reunión: segmentos, resumen,
         comportamiento esperado, casos de prueba con su minuto, casos borde, preguntas
         abiertas, confianza y si está marcado para revisión."""
-        args = ArgsHistoria(story_id=story_id)
-        records = en_solo_lectura(fabrica, lambda c: repositories.get_records(c, args.story_id))
-        datos: dict[str, Any] = {
+        args = StoryArgs(story_id=story_id)
+        records = in_read_only(factory, lambda c: repositories.get_records(c, args.story_id))
+        data: dict[str, Any] = {
             "historia_id": args.story_id,
             "registros": [r.model_dump(mode="json") for r in records],
         }
         if not records:
-            datos["nota"] = "Esa historia no está en las reuniones registradas."
-        return _resultado("obtener_historia", args, datos)
+            data["note"] = "Esa historia no está en las reuniones registradas."
+        return _result("obtener_historia", args, data)
 
-    @tool("buscar", args_schema=ArgsBuscar, response_format="content_and_artifact")
-    def buscar(
+    @tool("buscar", args_schema=SearchArgs, response_format="content_and_artifact")
+    def search(
         text: str,
         story_id: str | None = None,
         meeting_id: str | None = None,
         fragment_type: Literal["voice", "screen", "record"] | None = None,
-        limite: int = 8,
-    ) -> Resultado:
+        limit: int = 8,
+    ) -> ToolResult:
         """Búsqueda semántica en lo dicho y mostrado en las reuniones (y en los tramos que no
         se asignaron a ninguna historia). Devuelve fragmentos con reunión, fecha, minuto e
         historia (null si no se asignó a ninguna)."""
-        args = ArgsBuscar(
+        args = SearchArgs(
             text=text,
             story_id=story_id,
             meeting_id=meeting_id,
             fragment_type=fragment_type,
-            limite=limite,
+            limit=limit,
         )
         # El vector se calcula fuera de la transacción: es una llamada de red.
         vector = embeddings.generate_query(args.text)
-        encontrados = en_solo_lectura(
-            fabrica,
+        found = in_read_only(
+            factory,
             lambda c: repositories.search(
                 c,
                 vector,
                 embeddings.model,
-                limite=args.limite,
+                limit=args.limit,
                 story_id=args.story_id,
                 meeting_id=args.meeting_id,
                 fragment_type=args.fragment_type,
             ),
         )
-        return _resultado("buscar", args, [f.model_dump(mode="json") for f in encontrados])
+        return _result("buscar", args, [f.model_dump(mode="json") for f in found])
 
-    @tool("ver_capturas", args_schema=ArgsHistoria, response_format="content_and_artifact")
-    def ver_capturas(story_id: str) -> Resultado:
+    @tool("ver_capturas", args_schema=StoryArgs, response_format="content_and_artifact")
+    def view_screenshots(story_id: str) -> ToolResult:
         """Lista las capturas de pantalla clave de una historia, con reunión, minuto y
         descripción."""
-        args = ArgsHistoria(story_id=story_id)
-        capturas = en_solo_lectura(
-            fabrica, lambda c: repositories.get_screenshots(c, args.story_id)
+        args = StoryArgs(story_id=story_id)
+        screenshots = in_read_only(
+            factory, lambda c: repositories.get_screenshots(c, args.story_id)
         )
-        return _resultado("ver_capturas", args, [c.model_dump(mode="json") for c in capturas])
+        return _result("ver_capturas", args, [c.model_dump(mode="json") for c in screenshots])
 
-    return [listar_historias, obtener_historia, buscar, ver_capturas]
+    return [list_stories, get_story, search, view_screenshots]

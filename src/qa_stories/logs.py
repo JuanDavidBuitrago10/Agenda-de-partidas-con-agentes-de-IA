@@ -42,7 +42,7 @@ class FormateadorJson(logging.Formatter):
     """Una línea JSON por evento. Los ``extra={...}`` del llamador se agregan como campos."""
 
     def format(self, record: logging.LogRecord) -> str:
-        linea: dict[str, Any] = {
+        timeline: dict[str, Any] = {
             "en": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
             "nivel": record.levelname,
             "logger": record.name,
@@ -50,11 +50,11 @@ class FormateadorJson(logging.Formatter):
             "mensaje": record.getMessage(),
         }
         for clave, valor in vars(record).items():
-            if clave not in _ATRIBUTOS_ESTANDAR and clave not in linea:
-                linea[clave] = valor
+            if clave not in _ATRIBUTOS_ESTANDAR and clave not in timeline:
+                timeline[clave] = valor
         if record.exc_info:
-            linea["excepcion"] = self.formatException(record.exc_info)
-        return json.dumps(linea, ensure_ascii=False, default=str)
+            timeline["excepcion"] = self.formatException(record.exc_info)
+        return json.dumps(timeline, ensure_ascii=False, default=str)
 
 
 def configurar_logs(nivel: str = "INFO") -> None:

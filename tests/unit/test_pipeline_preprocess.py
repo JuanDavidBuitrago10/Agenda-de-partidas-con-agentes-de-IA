@@ -19,9 +19,9 @@ UTC = ZoneInfo("UTC")
 
 @pytest.fixture
 def dir_datos(tmp_path: Path, dir_sim_2611: Path) -> Path:
-    datos = tmp_path / "datos"
-    pipeline.ingerir(SimulatedSource(dir_sim_2611.parent), "sim-2611", datos)
-    return datos
+    data = tmp_path / "datos"
+    pipeline.ingerir(SimulatedSource(dir_sim_2611.parent), "sim-2611", data)
+    return data
 
 
 def carpeta(dir_datos: Path) -> Path:
@@ -32,14 +32,14 @@ def test_guarda_la_linea_de_tiempo_en_disco(dir_datos: Path) -> None:
     resultado = pipeline.preprocesar("sim-2611", dir_datos, UTC)
 
     assert (resultado.events, resultado.eventos_voz, resultado.eventos_pantalla) == (40, 30, 10)
-    linea = Timeline.model_validate_json(resultado.ruta.read_text(encoding="utf-8"))
-    assert len(linea.events) == 40
+    timeline = Timeline.model_validate_json(resultado.ruta.read_text(encoding="utf-8"))
+    assert len(timeline.events) == 40
 
 
 def test_actualiza_el_estado(dir_datos: Path) -> None:
     pipeline.preprocesar("sim-2611", dir_datos, UTC)
     estado = pipeline.leer_estado(carpeta(dir_datos), "sim-2611")
-    assert "preprocesamiento" in estado.pasos
+    assert "preprocesamiento" in estado.steps
     assert pipeline.TIMELINE_FILE in estado.archivos
 
 
