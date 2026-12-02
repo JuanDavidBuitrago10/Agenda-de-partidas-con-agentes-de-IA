@@ -3,7 +3,7 @@
 Llama al modelo real configurado en .env (QA_MODELO_ESTRUCTURADOR, vía
 OpenRouter). Gasta tokens, por eso solo corre con:
 
-    uv run pytest -m integracion -s
+    uv run pytest -m integration -s
 
 Con la reunión del apéndice A, el estructurador debe detectar HU-18 (dos
 segmentos), HU-20 y HU-21, y dejar sin asignar el tramo 15:20 a 16:20.
@@ -20,7 +20,7 @@ from qa_stories.config import Configuracion
 from qa_stories.domain.models import tiempo_a_segundos
 from qa_stories.ingestion.simulated import FuenteSimulada
 
-pytestmark = pytest.mark.integracion
+pytestmark = pytest.mark.integration
 
 EJECUCIONES = 3
 

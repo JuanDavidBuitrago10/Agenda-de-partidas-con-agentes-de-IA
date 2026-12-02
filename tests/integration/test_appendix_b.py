@@ -6,7 +6,7 @@ salida de referencia del estructurador. Revisión **por datos**: cada respuesta
 debe contener los datos concretos que pide el apéndice (cifras, ID de historia,
 minutos), no se juzga el estilo.
 
-    uv run pytest -m integracion -k apendice -s
+    uv run pytest -m integration -k apendice -s
 """
 
 import json
@@ -30,7 +30,7 @@ from qa_stories.ingestion.simulated import FuenteSimulada
 from qa_stories.persistence.db import aplicar_migraciones, conectar
 from qa_stories.persistence.embeddings import EmbeddingsRemotos
 
-pytestmark = [pytest.mark.integracion, pytest.mark.db]
+pytestmark = [pytest.mark.integration, pytest.mark.db]
 
 NO_SE_HABLO = "no se habló de eso en las reuniones registradas"
 

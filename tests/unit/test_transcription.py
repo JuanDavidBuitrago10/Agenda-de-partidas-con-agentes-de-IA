@@ -1,7 +1,7 @@
 """Transcripción de MP4: unión de bloques y conversión a EventoVoz, sin modelos reales.
 
 El transcriptor real (faster-whisper) se prueba en
-``tests/integracion/test_transcripcion_real.py``. Aquí un transcriptor guionado
+``tests/integration/test_transcripcion_real.py``. Aquí un transcriptor guionado
 devuelve segmentos fijos por archivo.
 """
 

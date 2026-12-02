@@ -153,9 +153,9 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
   no consume el guion (responde `plan`). Con un modelo guionado, usar `max_reintentos_llm=0`: un
   reintento pediría una respuesta que el guion no tiene. En unitarias del agente, inyectar
   `lector_marcas` en vez de tocar la base.
-- `tests/integration/`: marcadas con `@pytest.mark.integracion`; no corren por defecto (RNF-06).
+- `tests/integration/`: marcadas con `@pytest.mark.integration`; no corren por defecto (RNF-06).
   Ojo: `-m db` reemplaza el filtro por defecto y **también** corre las que gastan tokens; para solo
-  Postgres usar `-m "db and not integracion"`.
+  Postgres usar `-m "db and not integration"`.
 - Cobertura mínima de 80 % en validación, línea de tiempo y herramientas de QA (RNF-05).
 
 ## Comandos
@@ -173,8 +173,8 @@ uv run qa serve                            # web + API en http://127.0.0.1:8000
 uv run qa ask "pregunta"
 uv run langgraph dev                       # Studio para depurar el agente de QA (langgraph.json)
 uv run pytest                              # unitarias + Postgres (si responde); sin tokens
-uv run pytest -m "db and not integracion"  # solo Postgres (esquema pruebas)
-uv run pytest -m integracion               # modelos reales (gasta tokens)
+uv run pytest -m "db and not integration"  # solo Postgres (esquema pruebas)
+uv run pytest -m integration               # modelos reales (gasta tokens)
 uv run ruff format . && uv run ruff check .
 uv run mypy
 docker compose up -d                       # Postgres + pgvector (alternativa al Postgres local)

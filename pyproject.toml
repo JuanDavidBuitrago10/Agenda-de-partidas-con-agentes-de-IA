@@ -52,10 +52,10 @@ testpaths = ["tests"]
 # Permite importar ayudas compartidas como tests.unit.salida_referencia.
 pythonpath = ["."]
 # RNF-06: las pruebas que llaman a modelos reales no corren por defecto.
-# Se ejecutan explícitamente con: uv run pytest -m integracion
-addopts = "-m 'not integracion' --strict-markers"
+# Se ejecutan explícitamente con: uv run pytest -m integration
+addopts = "-m 'not integration' --strict-markers"
 markers = [
-    "integracion: llama a servicios o modelos reales (no corre por defecto)",
+    "integration: llama a servicios o modelos reales (no corre por defecto)",
     "db: usa Postgres real en una base de pruebas aparte; se salta si no responde",
 ]
 

@@ -287,9 +287,9 @@ con ngrok, lee [`web-videos/README.md`](web-videos/README.md).
 uv run ruff format .         # formato
 uv run ruff check .          # lint
 uv run mypy                  # tipos en modo estricto
-uv run pytest -m integracion -s  # llaman a modelos reales (el LLM gasta tokens)
-uv run pytest -m "db and not integracion"   # solo Postgres (esquema `pruebas`), sin gastar tokens
-uv run pytest -m integracion -k apendice -s   # las 6 preguntas del apéndice B (modelo real)
+uv run pytest -m integration -s  # llaman a modelos reales (el LLM gasta tokens)
+uv run pytest -m "db and not integration"   # solo Postgres (esquema `pruebas`), sin gastar tokens
+uv run pytest -m integration -k apendice -s   # las 6 preguntas del apéndice B (modelo real)
 ```
 
 ## Estado por fases

@@ -4,7 +4,7 @@ Usa el modelo de embeddings real (QA_MODELO_EMBEDDINGS, remoto vía OpenRouter;
 gasta tokens) y Postgres en la base de pruebas. La salida del estructurador es la
 de referencia, así que no se llama a ningún LLM.
 
-    uv run pytest -m integracion -k busqueda
+    uv run pytest -m integration -k busqueda
 """
 
 import json
@@ -22,7 +22,7 @@ from qa_stories.ingestion.simulated import FuenteSimulada
 from qa_stories.persistence import repositories
 from qa_stories.persistence.embeddings import EmbeddingsRemotos
 
-pytestmark = [pytest.mark.integracion, pytest.mark.db]
+pytestmark = [pytest.mark.integration, pytest.mark.db]
 
 
 @pytest.fixture(scope="module")

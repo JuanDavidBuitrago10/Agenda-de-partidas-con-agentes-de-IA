@@ -4,7 +4,7 @@ Usa el modelo de ``QA_MODELO_TRANSCRIPCION`` (se descarga la primera vez) y
 espeak-ng para generar la voz, así no hace falta una grabación real (RNF-08).
 Corre solo con:
 
-    uv run pytest -m integracion tests/integracion/test_transcripcion_real.py -s
+    uv run pytest -m integration tests/integration/test_transcripcion_real.py -s
 """
 
 import shutil
@@ -20,7 +20,7 @@ from qa_stories.preprocessing.local_transcription import TranscriptorLocal
 from qa_stories.preprocessing.transcription import transcribir_bloques
 
 pytestmark = [
-    pytest.mark.integracion,
+    pytest.mark.integration,
     pytest.mark.skipif(
         not all(shutil.which(h) for h in ("ffmpeg", "ffprobe", "espeak-ng")),
         reason="hacen falta ffmpeg, ffprobe y espeak-ng",
