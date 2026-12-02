@@ -25,8 +25,8 @@ from qa_stories.agents.structurer import NonJsonResponse
 from qa_stories.config import MissingSetting, Settings, enable_tracing
 from qa_stories.domain.validation import InvalidOutput
 from qa_stories.ingestion import ModeUnavailable, create_source
-from qa_stories.ingestion.base import InvalidMeetingId, MeetingNotFound
-from qa_stories.ingestion.web_videos import WebVideosError, WebVideosSource, id_from_name
+from qa_stories.ingestion.base import InvalidMeetingId, MeetingNotFound, MeetingSource
+from qa_stories.ingestion.web_videos import WebVideosError, WebVideosSource
 from qa_stories.logs import configure_logging
 from qa_stories.persistence.db import DatabaseUnavailable, apply_migrations, connect
 from qa_stories.persistence.embeddings import (
@@ -39,6 +39,7 @@ from qa_stories.persistence.embeddings import (
 from qa_stories.persistence.repositories import DbConnection
 from qa_stories.preprocessing.audio import AudioError, BlockLimits
 from qa_stories.preprocessing.local_transcription import LocalTranscriber
+from qa_stories.preprocessing.speakers import NameReader, RapidOcrReader
 from qa_stories.preprocessing.timeline import InvalidTimeline
 from qa_stories.preprocessing.transcription import Transcriber
 
@@ -68,7 +69,8 @@ def ingest(
         str,
         typer.Option(
             "--reunion",
-            help="ID de la reunión (sim-2611, conferenceRecords/... o el ID de qa videos).",
+            help="ID de la reunión (sim-2611, conferenceRecords/...). En web-videos, el nombre del "
+            "video o su ID vid-... (ver qa videos).",
         ),
     ],
     mode: Annotated[
@@ -81,6 +83,7 @@ def ingest(
     effective_mode = mode.value if mode is not None else config.mode
     try:
         source = create_source(effective_mode, config)
+        meeting = _resolve_video(source, meeting)
         result = pipeline.ingest(source, meeting, config.data_dir)
     except (ModeUnavailable, MissingSetting, WebVideosError) as error:
         typer.echo(f"Error: {error}", err=True)
@@ -115,9 +118,19 @@ def ingest(
         typer.echo(f"La llamada {result.call_id} no tiene grabaciones listas.")
 
 
+def _resolve_video(source: MeetingSource, reference: str) -> str:
+    """In web-videos mode, turns a video name into its meeting ID (vid-...)."""
+    if not isinstance(source, WebVideosSource):
+        return reference
+    meeting_id = source.resolve(reference)
+    if meeting_id != reference:
+        typer.echo(f"Video {reference!r} → reunión {meeting_id}")
+    return meeting_id
+
+
 @app.command("videos")
 def videos() -> None:
-    """Lista los videos del servicio web-videos con el ID de reunión de cada uno."""
+    """Lista los videos del servicio web-videos con su ID de reunión, si ya se descargaron."""
     config = Settings()
     try:
         source = create_source("web-videos", config)
@@ -130,7 +143,7 @@ def videos() -> None:
         typer.echo("El servicio no tiene videos.")
     for video in sorted(items, key=lambda v: v.modified):
         typer.echo(
-            f"{id_from_name(video.name)}\t{video.name}\t"
+            f"{source.known_id(video) or '(sin ingerir)'}\t{video.name}\t"
             f"{video.size_bytes / 1e6:.1f} MB\tsubido {video.modified:%Y-%m-%d %H:%M}"
         )
 
@@ -154,6 +167,11 @@ def create_transcriber(config: Settings) -> Transcriber | None:
     )
 
 
+def create_speaker_reader(config: Settings) -> NameReader | None:
+    """Only place that builds the real OCR reader. Tests replace it."""
+    return RapidOcrReader() if config.detect_speakers else None
+
+
 def block_limits(config: Settings) -> BlockLimits:
     return BlockLimits(
         max_seconds=config.block_max_seconds,
@@ -175,6 +193,7 @@ def preprocess(
             config.tz,
             transcriber=create_transcriber(config),
             limits=block_limits(config),
+            speaker_reader=create_speaker_reader(config),
         )
     except pipeline.PreprocessingUnavailable as error:
         typer.echo(f"Error: {error}", err=True)
@@ -336,6 +355,7 @@ def run(
     config = Settings()
     try:
         source = create_source(mode.value if mode is not None else config.mode, config)
+        meeting = _resolve_video(source, meeting)
         model = create_model(config, "structurer")
         embeddings = create_embeddings(config)
         transcriber = create_transcriber(config)
@@ -351,6 +371,7 @@ def run(
                     config.tz,
                     transcriber=transcriber,
                     limits=block_limits(config),
+                    speaker_reader=create_speaker_reader(config),
                 )
                 pipeline.register_events(mid, config.data_dir, connection)
                 structuring = pipeline.structure(

@@ -10,28 +10,32 @@ Decisiones:
 - **Un video es una llamada con una sola grabación.** No hay transcript de
   Meet ni participantes: la voz sale del audio del video en el
   preprocesamiento (``pipeline._eventos_voz``).
-- **ID de la reunión = nombre del video normalizado** (``id_desde_nombre``):
-  ``Reunión QA (PO) 1.mp4`` → ``reunion-qa-po-1``. Así cabe en el patrón de
-  ``id_corto`` y sirve de nombre de carpeta. Si dos videos dan el mismo ID se
-  rechaza en vez de elegir uno. ``qa videos`` muestra la correspondencia.
+- **Meeting ID = checksum of the video content**: ``vid-`` + the first 12 hex
+  characters of its SHA-256 (``vid-3f9a2c7d1e4b``). The same video uploaded
+  twice is the same meeting (never processed or paid for twice), renaming it
+  does not change its ID, and no separate registry has to survive: the ID can
+  always be recomputed from the file. The original file name is kept as the
+  meeting title (``space``). The person refers to a video by its name the
+  first time (``qa ingest --modo web-videos --reunion "<nombre>"``); the ID is
+  computed while downloading, without reading the file twice.
 - **Fecha = la de grabación del MP4** (``creation_time`` de la cabecera
   ``mvhd``) y, si no la trae, la fecha de subida que informa la API. La
   duración también sale de ``mvhd``.
-- **Caché de descarga.** La interfaz pide los metadatos (``obtener``) antes del
-  video, pero la fecha está dentro del video. Por eso ``obtener`` lo descarga
-  una vez a ``<dir_cache>/<id>.mp4`` y ``descargar_video`` lo enlaza (hard
-  link: no ocupa el doble de disco) en la carpeta de la reunión. Mientras el
-  tamaño y la fecha de subida no cambien, no se vuelve a descargar.
+- **Download cache with an index.** ``<cache_dir>/<id>.mp4`` holds each video
+  once; ``<cache_dir>/index.json`` maps what the API reports (size + upload
+  date) to the ID and checksum, so a video is downloaded only once and an
+  ingested video can be read again without the service. ``download_video``
+  hard-links the cached file into the meeting folder (no extra disk space).
 - La cabecera ``mvhd`` se lee aquí en Python, sin ffprobe: la ingesta no debe
   depender de ``preprocesamiento/`` y la cabecera es un formato estable.
 """
 
+import hashlib
 import logging
 import os
 import re
 import shutil
 import struct
-import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import BinaryIO
@@ -82,15 +86,34 @@ class VideoInfo(BaseModel):
 _video_list = TypeAdapter(list[VideoInfo])
 
 
-def id_from_name(name: str) -> str:
-    """``Reunión QA (PO) 1.mp4`` → ``reunion-qa-po-1``.
+VIDEO_ID_PREFIX = "vid-"
+VIDEO_ID_HEX = 12
+_VIDEO_ID = re.compile(rf"^{VIDEO_ID_PREFIX}[0-9a-f]{{{VIDEO_ID_HEX}}}$")
+INDEX_FILE = "index.json"
 
-    Quita la extensión y las tildes, pasa a minúsculas y cambia cada tramo de
-    caracteres que no sean letras o números por un guion.
-    """
-    base = name.removesuffix(".mp4").removesuffix(".MP4")
-    ascii_name = unicodedata.normalize("NFKD", base).encode("ascii", "ignore").decode()
-    return re.sub(r"[^a-z0-9]+", "-", ascii_name.lower()).strip("-")
+
+def video_id(sha256_hex: str) -> str:
+    """``vid-`` + the first 12 hex characters of the content checksum."""
+    return f"{VIDEO_ID_PREFIX}{sha256_hex[:VIDEO_ID_HEX]}"
+
+
+def is_video_id(reference: str) -> bool:
+    return bool(_VIDEO_ID.match(reference))
+
+
+class CacheEntry(BaseModel):
+    """A downloaded video: its ID, checksum and what the service said about it."""
+
+    id: str
+    sha256: str
+    name: str
+    size_bytes: int
+    modified: AwareDatetime
+
+
+class CacheIndex(BaseModel):
+    # Key: what the API reports, size + upload date (``_api_key``).
+    entries: dict[str, CacheEntry] = {}
 
 
 # --- Cabecera mvhd del MP4 ---------------------------------------------------------
@@ -221,25 +244,10 @@ class WebVideosSource(MeetingSource):
                 "página?)."
             ) from error
 
-    def _find(self, call_id: str) -> VideoInfo:
-        call_id = short_id(call_id)
-        videos = self.list_videos()
-        matches = [v for v in videos if id_from_name(v.name) == call_id]
-        if len(matches) > 1:
-            names = ", ".join(repr(v.name) for v in matches)
-            raise MeetingNotFound(
-                f"Varios videos dan el ID {call_id!r} ({names}); renombra uno en el servicio."
-            )
-        if not matches:
-            available = ", ".join(sorted(id_from_name(v.name) for v in videos))
-            raise MeetingNotFound(
-                f"No hay un video con ID {call_id!r} en el servicio. "
-                f"Disponibles: {available or '(ninguno)'}. Usa qa videos para ver los nombres."
-            )
-        return matches[0]
-
-    def _download(self, video: VideoInfo, destination: Path) -> None:
+    def _download(self, video: VideoInfo, destination: Path) -> str:
+        """Streams the video to ``destination`` and returns its SHA-256."""
         tmp_path = destination.with_name(destination.name + ".tmp")
+        checksum = hashlib.sha256()
         try:
             with (
                 self._client.stream(
@@ -249,58 +257,113 @@ class WebVideosSource(MeetingSource):
                 self._check(response)
                 with tmp_path.open("wb") as file_obj:
                     for chunk in response.iter_bytes(_CHUNK_SIZE):
+                        checksum.update(chunk)
                         file_obj.write(chunk)
         except httpx.HTTPError as error:
             tmp_path.unlink(missing_ok=True)
             raise WebVideosError(f"Falló la descarga de {video.name!r}: {error}") from error
         os.replace(tmp_path, destination)
+        return checksum.hexdigest()
 
-    # --- Caché ---
+    # --- Cache ---
 
     @staticmethod
-    def _fingerprint(video: VideoInfo) -> str:
-        # La API no da un checksum. Tamaño + fecha de subida cambian si alguien
-        # borra el video y sube otro con el mismo nombre (el servicio nunca
-        # sobrescribe), que es la única forma de que cambie.
-        return f"{SPACE}:{video.size_bytes}:{video.modified.isoformat()}"
+    def _api_key(video: VideoInfo) -> str:
+        # The API gives no checksum. Size + upload date identify an upload: the
+        # service never overwrites, so a changed video is a new upload.
+        return f"{video.size_bytes}:{video.modified.isoformat()}"
 
-    def _cached(self, call_id: str, video: VideoInfo) -> Path:
-        """Ruta del video en la caché, descargándolo si falta o cambió."""
+    def _index(self) -> CacheIndex:
+        path = self._cache_dir / INDEX_FILE
+        if not path.is_file():
+            return CacheIndex()
+        return CacheIndex.model_validate_json(path.read_bytes())
+
+    def _save_index(self, index: CacheIndex) -> None:
         self._cache_dir.mkdir(parents=True, exist_ok=True)
-        path = self._cache_dir / f"{call_id}.mp4"
-        fingerprint_path = path.with_suffix(".huella")
-        fingerprint = self._fingerprint(video)
-        if (
-            path.is_file()
-            and fingerprint_path.is_file()
-            and fingerprint_path.read_text(encoding="utf-8") == fingerprint
-        ):
-            return path
+        path = self._cache_dir / INDEX_FILE
+        tmp_path = path.with_name(path.name + ".tmp")
+        tmp_path.write_text(index.model_dump_json(indent=2), encoding="utf-8")
+        os.replace(tmp_path, path)
+
+    def _video_path(self, meeting_id: str) -> Path:
+        return self._cache_dir / f"{meeting_id}.mp4"
+
+    def _ensure_downloaded(self, video: VideoInfo) -> CacheEntry:
+        """The cache entry of ``video``, downloading it (once) if needed."""
+        index = self._index()
+        key = self._api_key(video)
+        entry = index.entries.get(key)
+        if entry is not None and self._video_path(entry.id).is_file():
+            return entry
+        self._cache_dir.mkdir(parents=True, exist_ok=True)
         log.info(
             "descargando video",
             extra={"video": video.name, "mb": round(video.size_bytes / 1e6, 1)},
         )
-        self._download(video, path)
-        fingerprint_path.write_text(fingerprint, encoding="utf-8")
-        return path
+        tmp_path = self._cache_dir / f"descarga-{os.getpid()}.mp4"
+        checksum = self._download(video, tmp_path)
+        entry = CacheEntry(
+            id=video_id(checksum),
+            sha256=checksum,
+            name=video.name,
+            size_bytes=video.size_bytes,
+            modified=video.modified,
+        )
+        os.replace(tmp_path, self._video_path(entry.id))  # same content: same file
+        index.entries[key] = entry
+        self._save_index(index)
+        return entry
 
-    # --- FuenteDeReunion ---
+    def _entry(self, meeting_id: str) -> CacheEntry:
+        meeting_id = short_id(meeting_id)
+        for entry in self._index().entries.values():
+            if entry.id == meeting_id and self._video_path(entry.id).is_file():
+                return entry
+        raise MeetingNotFound(
+            f"No hay un video descargado con ID {meeting_id!r}. La primera vez se ingiere "
+            'por el nombre del video: qa ingest --modo web-videos --reunion "<nombre>" '
+            "(qa videos muestra los nombres)."
+        )
+
+    # --- Public ---
+
+    def known_id(self, video: VideoInfo) -> str | None:
+        """The meeting ID of an already-downloaded video, or ``None``."""
+        entry = self._index().entries.get(self._api_key(video))
+        return entry.id if entry is not None else None
+
+    def resolve(self, reference: str) -> str:
+        """Meeting ID for a video name (downloading it once) or for a known ID."""
+        if is_video_id(reference):
+            return self._entry(reference).id
+        videos = self.list_videos()
+        matches = [v for v in videos if v.name == reference] or [
+            v for v in videos if v.name.casefold() == reference.casefold()
+        ]
+        if not matches:
+            names = ", ".join(repr(v.name) for v in videos) or "(ninguno)"
+            raise MeetingNotFound(
+                f"No hay un video llamado {reference!r} en el servicio. Disponibles: {names}."
+            )
+        return self._ensure_downloaded(matches[0]).id
+
+    # --- MeetingSource ---
 
     def fetch(self, call_id: str) -> RawMeeting:
-        call_id = short_id(call_id)
-        video = self._find(call_id)
-        header = read_mp4_header(self._cached(call_id, video))
-        start = header.created or video.modified
+        entry = self._entry(call_id)
+        header = read_mp4_header(self._video_path(entry.id))
+        start = header.created or entry.modified
         if header.created is None:
             log.warning(
                 "el MP4 no trae fecha de grabación: se usa la fecha de subida",
-                extra={"video": video.name},
+                extra={"video": entry.name},
             )
         end = start + timedelta(seconds=header.duration_s or 0)
-        resource = f"conferenceRecords/{call_id}"
+        resource = f"conferenceRecords/{entry.id}"
         return RawMeeting(
             record=ConferenceRecord(
-                name=resource, start_time=start, end_time=end, space=f"{SPACE}/{video.name}"
+                name=resource, start_time=start, end_time=end, space=f"{SPACE}/{entry.name}"
             ),
             participants=ListParticipantsResponse(),
             recordings=ListRecordingsResponse(
@@ -317,14 +380,13 @@ class WebVideosSource(MeetingSource):
         )
 
     def video_fingerprint(self, call_id: str, recording: Recording) -> str | None:
-        return self._fingerprint(self._find(call_id))
+        return self._entry(call_id).sha256
 
     def download_video(self, call_id: str, recording: Recording, destination: Path) -> None:
-        call_id = short_id(call_id)
-        source = self._cached(call_id, self._find(call_id))
+        source = self._video_path(self._entry(call_id).id)
         destination.unlink(missing_ok=True)
         try:
             os.link(source, destination)
         except OSError:
-            # Otro disco o un sistema de archivos sin hard links: se copia.
+            # Another disk or a filesystem without hard links: copy.
             shutil.copyfile(source, destination)

@@ -6,6 +6,7 @@ bytes armados a mano con solo las cajas que importan (``ftyp`` y
 un MP4 de verdad.
 """
 
+import hashlib
 import shutil
 import struct
 import subprocess
@@ -22,8 +23,9 @@ from qa_stories.ingestion.base import TRANSCRIPT_FILE, VIDEO_FILE, MeetingNotFou
 from qa_stories.ingestion.web_videos import (
     WebVideosError,
     WebVideosSource,
-    id_from_name,
+    is_video_id,
     read_mp4_header,
+    video_id,
 )
 
 LLAVE = "llave-de-prueba"
@@ -53,20 +55,14 @@ def mp4(created: datetime | None, seconds: int, version: int = 0) -> bytes:
     )
 
 
-# --- id_desde_nombre -----------------------------------------------------------------
+# --- Video IDs ---------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("name", "esperado"),
-    [
-        ("Reunión QA (PO) 1.mp4", "reunion-qa-po-1"),
-        ("sprint_12 - refinamiento.mp4", "sprint-12-refinamiento"),
-        ("  Año   Nuevo [final].MP4", "ano-nuevo-final"),
-        ("clase.mp4", "clase"),
-    ],
-)
-def test_id_desde_nombre(name: str, esperado: str) -> None:
-    assert id_from_name(name) == esperado
+def test_video_id_is_a_short_content_checksum() -> None:
+    checksum = hashlib.sha256(b"video").hexdigest()
+    assert video_id(checksum) == "vid-" + checksum[:12]
+    assert is_video_id(video_id(checksum))
+    assert not is_video_id("reunion-qa-1")
 
 
 # --- Cabecera mvhd ----------------------------------------------------------------------
@@ -154,13 +150,34 @@ def source(tmp_path: Path, servicio: ServicioFalso, api_key: str = LLAVE) -> Web
 
 
 NOMBRE = "Reunión QA 1.mp4"
-ID = "reunion-qa-1"
 
 
-def test_obtener_arma_una_reunion_con_una_grabacion_y_sin_transcript(tmp_path: Path) -> None:
-    meeting = source(tmp_path, ServicioFalso({NOMBRE: mp4(GRABADO, 1800)})).fetch(ID)
+def expected_id(content: bytes) -> str:
+    return video_id(hashlib.sha256(content).hexdigest())
 
-    assert meeting.record.name == f"conferenceRecords/{ID}"
+
+ID = expected_id(mp4(GRABADO, 60))
+
+
+def test_resolve_by_name_downloads_once_and_returns_the_checksum_id(tmp_path: Path) -> None:
+    servicio = ServicioFalso({NOMBRE: mp4(GRABADO, 60)})
+    f = source(tmp_path, servicio)
+
+    assert f.resolve(NOMBRE) == ID
+    assert f.resolve(NOMBRE) == ID
+    assert f.resolve(ID) == ID
+    assert servicio.descargas == [NOMBRE]
+
+
+def test_fetch_builds_one_recording_without_transcript_and_keeps_the_name(
+    tmp_path: Path,
+) -> None:
+    f = source(tmp_path, ServicioFalso({NOMBRE: mp4(GRABADO, 1800)}))
+    meeting_id = f.resolve(NOMBRE)
+
+    meeting = f.fetch(meeting_id)
+
+    assert meeting.record.name == f"conferenceRecords/{meeting_id}"
     assert meeting.record.space == f"web-videos/{NOMBRE}"
     (recording,) = meeting.recordings.recordings
     assert recording.state == "FILE_GENERATED"
@@ -170,52 +187,72 @@ def test_obtener_arma_una_reunion_con_una_grabacion_y_sin_transcript(tmp_path: P
     assert meeting.participants.participants == []
 
 
-def test_sin_fecha_de_grabacion_usa_la_fecha_de_subida(tmp_path: Path) -> None:
-    meeting = source(tmp_path, ServicioFalso({NOMBRE: mp4(None, 60)})).fetch(ID)
+def test_without_recording_date_uses_the_upload_date(tmp_path: Path) -> None:
+    f = source(tmp_path, ServicioFalso({NOMBRE: mp4(None, 60)}))
+    meeting = f.fetch(f.resolve(NOMBRE))
     assert meeting.recordings.recordings[0].start_time == SUBIDO
 
 
-def test_manda_la_llave_y_salta_el_aviso_de_ngrok(tmp_path: Path) -> None:
+def test_sends_the_key_and_skips_the_ngrok_warning(tmp_path: Path) -> None:
     servicio = ServicioFalso({NOMBRE: mp4(GRABADO, 60)})
     source(tmp_path, servicio).list_videos()
     assert servicio.cabeceras[0]["X-API-Key"] == LLAVE
     assert servicio.cabeceras[0]["ngrok-skip-browser-warning"] == "1"
 
 
-def test_descarga_una_sola_vez(tmp_path: Path) -> None:
+def test_same_video_under_two_names_is_one_meeting(tmp_path: Path) -> None:
+    content = mp4(GRABADO, 60)
+    f = source(tmp_path, ServicioFalso({NOMBRE: content, "copia.mp4": content}))
+    assert f.resolve(NOMBRE) == f.resolve("copia.mp4") == ID
+
+
+def test_renaming_the_video_keeps_its_id(tmp_path: Path) -> None:
     servicio = ServicioFalso({NOMBRE: mp4(GRABADO, 60)})
-    f = source(tmp_path, servicio)
+    first = source(tmp_path, servicio).resolve(NOMBRE)
+    servicio.videos = {"Refinamiento sprint 12.mp4": servicio.videos.pop(NOMBRE)}
 
-    meeting = f.fetch(ID)
-    f.fetch(ID)
-    f.download_video(ID, meeting.recordings.recordings[0], tmp_path / "video.mp4")
-
-    assert servicio.descargas == [NOMBRE]
-    assert (tmp_path / "video.mp4").read_bytes() == mp4(GRABADO, 60)
+    assert source(tmp_path, servicio).resolve("Refinamiento sprint 12.mp4") == first
 
 
-def test_si_el_video_cambia_se_vuelve_a_descargar(tmp_path: Path) -> None:
+def test_a_new_upload_is_a_new_meeting(tmp_path: Path) -> None:
     servicio = ServicioFalso({NOMBRE: mp4(GRABADO, 60)})
-    source(tmp_path, servicio).fetch(ID)
-    # Borrado y subido de nuevo: otro tamaño.
+    first = source(tmp_path, servicio).resolve(NOMBRE)
+    # Deleted and uploaded again with other content.
     servicio.videos[NOMBRE] = mp4(GRABADO, 90) + _caja(b"free", bytes(16))
 
-    meeting = source(tmp_path, servicio).fetch(ID)
+    second = source(tmp_path, servicio).resolve(NOMBRE)
 
+    assert second != first
     assert len(servicio.descargas) == 2
-    assert meeting.recordings.recordings[0].end_time == GRABADO + timedelta(seconds=90)
 
 
-def test_id_inexistente_lista_los_disponibles(tmp_path: Path) -> None:
+def test_downloaded_meeting_works_with_the_service_off(tmp_path: Path) -> None:
+    source(tmp_path, ServicioFalso({NOMBRE: mp4(GRABADO, 60)})).resolve(NOMBRE)
+
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("sin conexión", request=request)
+
+    offline = WebVideosSource(URL, LLAVE, tmp_path / "cache", httpx.MockTransport(down))
+    meeting = offline.fetch(ID)
+    offline.download_video(ID, meeting.recordings.recordings[0], tmp_path / "video.mp4")
+
+    assert (tmp_path / "video.mp4").read_bytes() == mp4(GRABADO, 60)
+    assert (
+        offline.video_fingerprint(ID, meeting.recordings.recordings[0])
+        == hashlib.sha256(mp4(GRABADO, 60)).hexdigest()
+    )
+
+
+def test_unknown_name_lists_the_available_ones(tmp_path: Path) -> None:
     f = source(tmp_path, ServicioFalso({NOMBRE: mp4(GRABADO, 60)}))
-    with pytest.raises(MeetingNotFound, match="Disponibles: reunion-qa-1"):
-        f.fetch("otra")
+    with pytest.raises(MeetingNotFound, match="Reunión QA 1.mp4"):
+        f.resolve("otra.mp4")
 
 
-def test_dos_videos_con_el_mismo_id_se_rechazan(tmp_path: Path) -> None:
-    servicio = ServicioFalso({"Reunión QA 1.mp4": mp4(GRABADO, 60), "reunion qa 1.mp4": b""})
-    with pytest.raises(MeetingNotFound, match="Varios videos"):
-        source(tmp_path, servicio).fetch(ID)
+def test_unknown_id_explains_how_to_ingest_by_name(tmp_path: Path) -> None:
+    f = source(tmp_path, ServicioFalso({NOMBRE: mp4(GRABADO, 60)}))
+    with pytest.raises(MeetingNotFound, match="qa videos"):
+        f.fetch("vid-000000000000")
 
 
 def test_llave_incorrecta(tmp_path: Path) -> None:
@@ -254,42 +291,51 @@ def test_pagina_html_en_vez_de_json(tmp_path: Path) -> None:
 # --- Con el pipeline y la CLI -------------------------------------------------------------
 
 
-def test_ingerir_deja_el_video_y_un_transcript_vacio(tmp_path: Path) -> None:
+def test_ingest_leaves_the_video_and_an_empty_transcript(tmp_path: Path) -> None:
     servicio = ServicioFalso({NOMBRE: mp4(GRABADO, 60)})
     data = tmp_path / "datos"
+    meeting_id = source(tmp_path, servicio).resolve(NOMBRE)
 
-    primera = pipeline.ingest(source(tmp_path, servicio), ID, data)
-    segunda = pipeline.ingest(source(tmp_path, servicio), ID, data)
+    first = pipeline.ingest(source(tmp_path, servicio), meeting_id, data)
+    second = pipeline.ingest(source(tmp_path, servicio), meeting_id, data)
 
-    folder = data / "meetings" / ID
+    folder = data / "meetings" / meeting_id
     assert (folder / VIDEO_FILE).read_bytes() == mp4(GRABADO, 60)
     assert '"transcriptEntries": []' in (folder / TRANSCRIPT_FILE).read_text(encoding="utf-8")
-    assert not primera.meetings[0].unchanged
-    assert segunda.meetings[0].unchanged
+    assert not first.meetings[0].unchanged
+    assert second.meetings[0].unchanged
     assert servicio.descargas == [NOMBRE]
 
 
 runner = CliRunner()
 
 
-def test_cli_videos_muestra_id_y_nombre(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    servicio = ServicioFalso({NOMBRE: mp4(GRABADO, 60)})
-    monkeypatch.setattr(cli, "create_source", lambda mode, config: source(tmp_path, servicio))
-
-    result = runner.invoke(app, ["videos"])
-
-    assert result.exit_code == 0, result.output
-    assert f"{ID}\t{NOMBRE}" in result.stdout
-
-
-def test_cli_ingest_web_videos(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_videos_shows_the_id_once_ingested(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     servicio = ServicioFalso({NOMBRE: mp4(GRABADO, 60)})
     monkeypatch.setenv("QA_DIR_DATOS", str(tmp_path / "datos"))
     monkeypatch.setattr(cli, "create_source", lambda mode, config: source(tmp_path, servicio))
 
-    result = runner.invoke(app, ["ingest", "--modo", "web-videos", "--reunion", ID])
+    before = runner.invoke(app, ["videos"])
+    runner.invoke(app, ["ingest", "--modo", "web-videos", "--reunion", NOMBRE])
+    after = runner.invoke(app, ["videos"])
+
+    assert f"(sin ingerir)\t{NOMBRE}" in before.stdout
+    assert f"{ID}\t{NOMBRE}" in after.stdout
+
+
+def test_cli_ingest_by_name_prints_the_meeting_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    servicio = ServicioFalso({NOMBRE: mp4(GRABADO, 60)})
+    monkeypatch.setenv("QA_DIR_DATOS", str(tmp_path / "datos"))
+    monkeypatch.setattr(cli, "create_source", lambda mode, config: source(tmp_path, servicio))
+
+    result = runner.invoke(app, ["ingest", "--modo", "web-videos", "--reunion", NOMBRE])
 
     assert result.exit_code == 0, result.output
+    assert f"→ reunión {ID}" in result.stdout
     assert VIDEO_FILE in result.stdout
 
 

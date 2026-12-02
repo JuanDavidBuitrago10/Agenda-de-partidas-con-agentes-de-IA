@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 import pytest
 from tests.unit.test_pipeline_transcribe import TranscriptorFalso
-from tests.unit.test_web_videos import GRABADO, ID, NOMBRE, ServicioFalso, mp4, source
+from tests.unit.test_web_videos import GRABADO, NOMBRE, ServicioFalso, mp4, source
 
 from qa_stories import pipeline
 from qa_stories.persistence.db import apply_migrations, connect
@@ -37,7 +37,9 @@ def test_un_mp4_del_servicio_termina_en_la_tabla_eventos(
     monkeypatch.setattr(pipeline, "prepare_audio", preparar_audio_falso)
     data = tmp_path / "datos"
 
-    pipeline.ingest(source(tmp_path, ServicioFalso({NOMBRE: mp4(GRABADO, 120)})), ID, data)
+    videos = source(tmp_path, ServicioFalso({NOMBRE: mp4(GRABADO, 120)}))
+    ID = videos.resolve(NOMBRE)
+    pipeline.ingest(videos, ID, data)
     pipeline.preprocess(
         ID, data, ZoneInfo("America/Bogota"), transcriber=TranscriptorFalso(), limits=LIMITES
     )
