@@ -65,8 +65,8 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 - `qa estructurar` deja `estructura.json` en disco; `qa guardar` lo lee. El agente no escribe:
   lo hace el pipeline.
 - Entre capas se pasan modelos Pydantic, **nunca diccionarios sueltos**.
-- Los contratos de `dominio/modelos.py` siguen la sección 6 tal cual. Cambiarlos requiere
-  explicarlo y tener aprobación antes.
+- Los contratos de `dominio/modelos.py` siguen la estructura de la sección 6, con los nombres
+  traducidos al inglés (aprobado). Cambiar su estructura requiere explicarlo y tener aprobación antes.
 - Los contratos del dominio heredan de `Contrato` (`extra="forbid"`): un campo fuera del contrato es un error.
 - La estructura de carpetas sigue la sección 8. Archivos nuevos fuera de ella se justifican antes.
   Aprobado hasta ahora: `ingesta/modelos_meet.py`, `fixtures/.../participants.json`, `logs.py`,
@@ -118,8 +118,15 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 ## Estilo de código
 
 - Python 3.12, `uv` para dependencias. Nunca `pip install` directo.
-- Identificadores, comentarios, docstrings y mensajes en **español**, como la especificación.
-  Excepción: los campos que reflejan una API externa (por ejemplo, `start_time` de Meet).
+- **El código se escribe en inglés** (regla del equipo, buena práctica): nombres de variables,
+  funciones, clases, módulos, carpetas y archivos; comentarios y docstrings; nombres de pruebas;
+  campos de los contratos y del JSON que intercambian las capas; tablas y columnas de Postgres.
+- **En español solo lo que ve o usa la persona**: mensajes de la CLI y de errores, textos de la
+  web, logs, los comandos y opciones de la CLI (`qa preprocesar --reunion`) y las variables
+  `QA_*`. Los campos de `config.py` van en inglés y se mapean a su `QA_*` con alias.
+- `web-videos/` es otro servicio y no se rige por esta regla.
+- Mientras dura la migración (rama `refactor/codigo-en-ingles`) conviven los dos idiomas; el
+  código nuevo se escribe ya en inglés.
 - Comentar el *porqué* de las decisiones de arquitectura, no el *qué* evidente.
 - Tipos completos; mypy en modo estricto debe pasar.
 - Logs: `log = logging.getLogger(__name__)` y el procesamiento de una reunión dentro de
@@ -130,7 +137,7 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 
 ## Pruebas
 
-- pytest para cada requerimiento implementado. Nombres de prueba descriptivos en español.
+- pytest para cada requerimiento implementado. Nombres de prueba descriptivos en inglés.
 - `tests/unit/`: sin red, sin base de datos real, sin modelos reales. `tests/conftest.py` anula
   `QA_DATABASE_URL` y la llave en todas las pruebas para que nada toque recursos reales por accidente.
 - Pruebas `@pytest.mark.db`: Postgres real de `QA_DATABASE_URL`, en el **esquema `pruebas`**
