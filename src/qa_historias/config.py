@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-Modo = Literal["simulado", "real"]
+Modo = Literal["simulado", "real", "web-videos"]
 
 
 class ConfiguracionIncompleta(RuntimeError):
@@ -64,6 +64,12 @@ class Configuracion(BaseSettings):
     modelo_vision: str | None = None
     modelo_qa: str | None = None
     modelo_embeddings: str | None = None
+
+    # --- Servicio web-videos (ingesta/web_videos.py) -------------------------------
+    # Grabaciones de Meet subidas al servicio de videos del equipo (QA_MODO=web-videos).
+    # Sin valores por defecto: la URL cambia según quién lo aloje y la llave es secreta.
+    web_videos_url: str | None = None
+    web_videos_api_key: SecretStr | None = None
 
     # --- OpenRouter (fase 3) --------------------------------------------------------
     openrouter_api_key: SecretStr | None = None

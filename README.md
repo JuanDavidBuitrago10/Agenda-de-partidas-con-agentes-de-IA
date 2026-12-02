@@ -24,7 +24,7 @@ ningún agente escribe en disco ni en la base.
 
 - [uv](https://docs.astral.sh/uv/) (instala Python 3.12 por su cuenta)
 - Docker con Compose (para Postgres + pgvector, desde la fase 4)
-- ffmpeg (solo para el modo real, fase 6)
+- ffmpeg (para transcribir MP4 y para el modo real)
 
 ## Puesta en marcha
 
@@ -173,6 +173,48 @@ resumen para la persona sale por stdout. Para ver solo el resumen:
 Cada reunión ingerida tiene `datos/reuniones/<id>/estado.json` con la huella
 (SHA-256) de cada archivo y la fecha de cada paso terminado. Es lo que permite
 que una segunda ingesta no cambie nada (RF-03).
+
+### Grabaciones MP4 del servicio web-videos
+
+Las grabaciones de Meet que el equipo sube a [web-videos](web-videos/README.md) se
+procesan igual que una reunión de Meet, pero sin transcript: la voz sale del audio
+del video, transcrito con Whisper en local (sin costo por minuto y sin que el audio
+salga de la máquina).
+
+En `.env`:
+
+```bash
+QA_WEB_VIDEOS_URL=https://dig-matriarch-body.ngrok-free.dev
+QA_WEB_VIDEOS_API_KEY=...          # pídesela al responsable del servicio
+QA_MODELO_TRANSCRIPCION=small      # small, medium, large-v3...
+```
+
+```bash
+uv run qa videos
+# refinamiento-sprint-12-po   Refinamiento Sprint 12 (PO).mp4   412.3 MB   subido 2026-11-28 09:30
+
+uv run qa ingest --modo web-videos --reunion refinamiento-sprint-12-po
+uv run qa preprocesar --reunion refinamiento-sprint-12-po
+# Línea de tiempo de refinamiento-sprint-12-po guardada: 318 eventos (318 de voz, 0 de pantalla) ...
+# Eventos de refinamiento-sprint-12-po guardados en la base.
+
+uv run qa run --modo web-videos --reunion refinamiento-sprint-12-po   # todo de punta a punta
+```
+
+- **ID de la reunión:** el nombre del video sin tildes, en minúsculas y con guiones
+  (`qa videos` muestra la correspondencia).
+- **Fecha:** la de grabación que trae el MP4; si no la trae, la de subida.
+- **Bloques:** si el audio pasa de `QA_MAX_SEGUNDOS_BLOQUE` (10 min) o de
+  `QA_MAX_MB_BLOQUE` (20 MB), se transcribe en bloques que se solapan
+  `QA_SOLAPE_SEGUNDOS_BLOQUE` (10 s); las frases del solape no se repiten.
+- **Cada frase** queda con su `hh:mm:ss` desde el inicio del video y hablante
+  `Desconocido` (Whisper no sabe quién habla).
+- **Caché:** el video se descarga una vez a `datos/web-videos/` y la transcripción queda
+  en `datos/reuniones/<id>/transcripcion.json`. Repetir los comandos no vuelve a
+  descargar ni a transcribir mientras no cambien el video ni el modelo.
+- La primera transcripción descarga el modelo de Whisper (`small` ≈ 480 MB) a la caché
+  de Hugging Face, fuera del repositorio.
+- Todavía no hay eventos de pantalla: la descripción de frames llega en la fase 6.
 
 ## Web y agente de QA
 

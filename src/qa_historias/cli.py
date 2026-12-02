@@ -26,6 +26,7 @@ from qa_historias.config import Configuracion, ConfiguracionIncompleta, activar_
 from qa_historias.dominio.validacion import SalidaInvalida
 from qa_historias.ingesta import ModoNoDisponible, crear_fuente
 from qa_historias.ingesta.base import IdDeReunionInvalido, ReunionNoEncontrada
+from qa_historias.ingesta.web_videos import ErrorWebVideos, FuenteWebVideos, id_desde_nombre
 from qa_historias.logs import configurar_logs
 from qa_historias.persistencia.db import BaseNoDisponible, aplicar_migraciones, conectar
 from qa_historias.persistencia.embeddings import (
@@ -51,6 +52,7 @@ app = typer.Typer(
 class ModoCli(StrEnum):
     simulado = "simulado"
     real = "real"
+    web_videos = "web-videos"
 
 
 @app.callback()
@@ -63,7 +65,11 @@ def principal() -> None:
 @app.command("ingest")
 def ingest(
     reunion: Annotated[
-        str, typer.Option("--reunion", help="ID de la reunión (sim-2611 o conferenceRecords/...).")
+        str,
+        typer.Option(
+            "--reunion",
+            help="ID de la reunión (sim-2611, conferenceRecords/... o el ID de qa videos).",
+        ),
     ],
     modo: Annotated[
         ModoCli | None,
@@ -76,7 +82,7 @@ def ingest(
     try:
         fuente = crear_fuente(modo_efectivo, config)
         resultado = pipeline.ingerir(fuente, reunion, config.dir_datos)
-    except ModoNoDisponible as error:
+    except (ModoNoDisponible, ConfiguracionIncompleta, ErrorWebVideos) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     except (ReunionNoEncontrada, IdDeReunionInvalido) as error:
@@ -107,6 +113,26 @@ def ingest(
         )
     if not resultado.reuniones:
         typer.echo(f"La llamada {resultado.id_llamada} no tiene grabaciones listas.")
+
+
+@app.command("videos")
+def videos() -> None:
+    """Lista los videos del servicio web-videos con el ID de reunión de cada uno."""
+    config = Configuracion()
+    try:
+        fuente = crear_fuente("web-videos", config)
+        assert isinstance(fuente, FuenteWebVideos)
+        lista = fuente.listar()
+    except (ConfiguracionIncompleta, ErrorWebVideos) as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=2) from error
+    if not lista:
+        typer.echo("El servicio no tiene videos.")
+    for video in sorted(lista, key=lambda v: v.modificado):
+        typer.echo(
+            f"{id_desde_nombre(video.nombre)}\t{video.nombre}\t"
+            f"{video.tamano_bytes / 1e6:.1f} MB\tsubido {video.modificado:%Y-%m-%d %H:%M}"
+        )
 
 
 def crear_transcriptor(config: Configuracion) -> Transcriptor | None:
@@ -342,10 +368,7 @@ def run(
                     f"{len(estructura.validacion.rechazados)} rechazada(s), "
                     f"{resumen.fragmentos} fragmentos."
                 )
-    except ModoNoDisponible as error:
-        typer.echo(f"Error: {error}", err=True)
-        raise typer.Exit(code=2) from error
-    except ConfiguracionIncompleta as error:
+    except (ModoNoDisponible, ConfiguracionIncompleta, ErrorWebVideos) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     except (
