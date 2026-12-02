@@ -233,6 +233,15 @@ def test_servicio_apagado(tmp_path: Path) -> None:
         f.listar()
 
 
+def test_tunel_de_ngrok_apagado_no_se_confunde_con_video_inexistente(tmp_path: Path) -> None:
+    def sin_tunel(pedido: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, headers={"Ngrok-Error-Code": "ERR_NGROK_3200"}, text="<html>")
+
+    f = FuenteWebVideos(URL, LLAVE, tmp_path, httpx.MockTransport(sin_tunel))
+    with pytest.raises(ErrorWebVideos, match="no está encendido"):
+        f.listar()
+
+
 def test_pagina_html_en_vez_de_json(tmp_path: Path) -> None:
     def html(pedido: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text="<html>aviso de ngrok</html>")

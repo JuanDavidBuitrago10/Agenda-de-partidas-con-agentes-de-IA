@@ -177,6 +177,14 @@ class FuenteWebVideos(FuenteDeReunion):
     # --- API ---
 
     def _revisar(self, respuesta: httpx.Response) -> None:
+        # Un error de ngrok (p. ej. ERR_NGROK_3200, túnel apagado) llega como 404 con
+        # la cabecera ``Ngrok-Error-Code``: no es "video inexistente", es el servicio caído.
+        codigo_ngrok = respuesta.headers.get("Ngrok-Error-Code")
+        if codigo_ngrok:
+            raise ErrorWebVideos(
+                f"El servicio de videos en {self._url} no está encendido (ngrok {codigo_ngrok}). "
+                "Solo responde mientras el equipo que lo aloja lo tenga prendido."
+            )
         if respuesta.status_code == 401:
             raise ErrorWebVideos(
                 "El servicio de videos rechazó la llave. Revisa QA_WEB_VIDEOS_API_KEY."
