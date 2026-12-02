@@ -335,9 +335,7 @@ class Plan(AgentMiddleware[QaState, Any]):
         # ``json_schema`` (``response_format``) y no ``function_calling``: este último
         # fuerza la herramienta con ``tool_choice``, y modelos como Claude Sonnet 5.5
         # responden 400 ("tool_choice ... not supported") en todos los proveedores.
-        structured: Runnable[Any, Any] = model.with_structured_output(
-            QaPlan, method="json_schema"
-        )
+        structured: Runnable[Any, Any] = model.with_structured_output(QaPlan, method="json_schema")
         self._planner = (
             structured.with_retry(stop_after_attempt=max_llm_retries + 1)
             if max_llm_retries > 0

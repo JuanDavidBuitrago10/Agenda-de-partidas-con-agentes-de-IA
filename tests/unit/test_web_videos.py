@@ -239,7 +239,7 @@ def test_tunel_de_ngrok_apagado_no_se_confunde_con_video_inexistente(tmp_path: P
 
     f = WebVideosSource(URL, LLAVE, tmp_path, httpx.MockTransport(sin_tunel))
     with pytest.raises(WebVideosError, match="no está encendido"):
-        f.listar()
+        f.list_videos()
 
 
 def test_pagina_html_en_vez_de_json(tmp_path: Path) -> None:
