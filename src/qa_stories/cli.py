@@ -18,7 +18,7 @@ from langchain_core.language_models import BaseChatModel
 from pydantic import ValidationError
 
 from qa_stories import pipeline
-from qa_stories.agents import qa as agente_qa
+from qa_stories.agents import qa as qa_agent
 from qa_stories.agents.client import AgentName, ModelError, create_chat_model
 from qa_stories.agents.qa_tools import create_tools, shared_connection
 from qa_stories.agents.structurer import NonJsonResponse
@@ -195,7 +195,7 @@ def preprocess(
     typer.echo(
         f"Línea de tiempo de {result.meeting_id} {state}: {result.events} eventos "
         f"({result.voice_events} de voz, {result.screen_events} de pantalla) "
-        f"en {result.ruta}"
+        f"en {result.path}"
     )
 
     # RF-06: la línea de tiempo también va a la tabla eventos, antes del agente.
@@ -405,7 +405,7 @@ def ask(
         with _open_db(config) as connection:
             factory = shared_connection(connection)
 
-            agent = agente_qa.build_agent(
+            agent = qa_agent.build_agent(
                 model,
                 create_tools(factory, embeddings),
                 factory,
@@ -413,13 +413,13 @@ def ask(
                 config.qa_max_rounds,
                 config.max_llm_retries,
             )
-            for event in agente_qa.respond(question, [], agent):
-                if isinstance(event, agente_qa.TextEvent):
+            for event in qa_agent.respond(question, [], agent):
+                if isinstance(event, qa_agent.TextEvent):
                     typer.echo(event.text, nl=False)
-                elif isinstance(event, agente_qa.ToolEvent):
+                elif isinstance(event, qa_agent.ToolEvent):
                     h = event.tool_use
-                    detalle = f"error: {h.error}" if h.error else f"{h.results} resultado(s)"
-                    typer.echo(f"\n[herramienta] {h.name} {h.arguments} -> {detalle}", err=True)
+                    detail = f"error: {h.error}" if h.error else f"{h.results} resultado(s)"
+                    typer.echo(f"\n[herramienta] {h.name} {h.arguments} -> {detail}", err=True)
             typer.echo("")
     except MissingSetting as error:
         typer.echo(f"Error: {error}", err=True)

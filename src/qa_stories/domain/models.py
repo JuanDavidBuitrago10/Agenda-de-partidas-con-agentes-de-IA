@@ -32,21 +32,21 @@ Time = Annotated[str, Field(pattern=TIME_PATTERN)]
 STORY_ID_PATTERN = r"^HU-\d+$"
 
 
-def seconds_to_time(segundos: int) -> str:
+def seconds_to_time(seconds: int) -> str:
     """``545`` → ``"00:09:05"``."""
-    if segundos < 0:
-        raise ValueError(f"Un tiempo no puede ser negativo: {segundos}")
-    horas, resto = divmod(segundos, 3600)
-    if horas > 99:
-        raise ValueError(f"Un tiempo no puede superar 99 horas: {segundos} s")
-    minutos, seg = divmod(resto, 60)
-    return f"{horas:02d}:{minutos:02d}:{seg:02d}"
+    if seconds < 0:
+        raise ValueError(f"Un tiempo no puede ser negativo: {seconds}")
+    hours, resto = divmod(seconds, 3600)
+    if hours > 99:
+        raise ValueError(f"Un tiempo no puede superar 99 horas: {seconds} s")
+    minutes, secs = divmod(resto, 60)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}"
 
 
 def time_to_seconds(t: str) -> int:
     """``"00:09:05"`` → ``545``. Útil para ordenar y comparar tiempos."""
-    horas, minutos, segundos = (int(part) for part in t.split(":"))
-    return horas * 3600 + minutos * 60 + segundos
+    hours, minutes, seconds = (int(part) for part in t.split(":"))
+    return hours * 3600 + minutes * 60 + seconds
 
 
 class Contract(BaseModel):

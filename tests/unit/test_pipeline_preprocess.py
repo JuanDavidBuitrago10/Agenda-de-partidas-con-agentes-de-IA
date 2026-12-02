@@ -32,7 +32,7 @@ def test_guarda_la_linea_de_tiempo_en_disco(data_dir: Path) -> None:
     result = pipeline.preprocess("sim-2611", data_dir, UTC)
 
     assert (result.events, result.voice_events, result.screen_events) == (40, 30, 10)
-    timeline = Timeline.model_validate_json(result.ruta.read_text(encoding="utf-8"))
+    timeline = Timeline.model_validate_json(result.path.read_text(encoding="utf-8"))
     assert len(timeline.events) == 40
 
 
@@ -45,11 +45,11 @@ def test_actualiza_el_estado(data_dir: Path) -> None:
 
 def test_reprocesar_no_cambia_nada(data_dir: Path) -> None:
     primera = pipeline.preprocess("sim-2611", data_dir, UTC)
-    antes = primera.ruta.stat().st_mtime_ns
+    antes = primera.path.stat().st_mtime_ns
     segunda = pipeline.preprocess("sim-2611", data_dir, UTC)
     assert not primera.unchanged
     assert segunda.unchanged
-    assert segunda.ruta.stat().st_mtime_ns == antes
+    assert segunda.path.stat().st_mtime_ns == antes
 
 
 class ExtractorQueFalla(FrameExtractor):

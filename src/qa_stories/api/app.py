@@ -31,7 +31,7 @@ from fastapi.staticfiles import StaticFiles
 from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, Field
 
-from qa_stories.agents import qa as agente_qa
+from qa_stories.agents import qa as qa_agent
 from qa_stories.agents.client import ModelError, create_chat_model
 from qa_stories.agents.qa_tools import create_tools, shared_connection
 from qa_stories.config import Settings, enable_tracing
@@ -257,7 +257,7 @@ def _chat_stream(
 
             factory = shared_connection(connection)
 
-            agent = agente_qa.build_agent(
+            agent = qa_agent.build_agent(
                 services.model,
                 create_tools(factory, embeddings),
                 factory,
@@ -265,12 +265,12 @@ def _chat_stream(
                 config.qa_max_rounds,
                 config.max_llm_retries,
             )
-            for event in agente_qa.respond(
+            for event in qa_agent.respond(
                 question, previous, agent, {"conversation_id": str(conversation_id)}
             ):
-                if isinstance(event, agente_qa.TextEvent):
+                if isinstance(event, qa_agent.TextEvent):
                     yield _sse("text", {"text": event.text})
-                elif isinstance(event, agente_qa.ToolEvent):
+                elif isinstance(event, qa_agent.ToolEvent):
                     yield _sse("tool", event.tool_use.model_dump(mode="json"))
                 else:
                     reply = ConversationMessage(

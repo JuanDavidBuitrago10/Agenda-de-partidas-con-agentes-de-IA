@@ -83,5 +83,5 @@ def test_criterio_rf07_con_modelo_real(data_dir: Path, ejecucion: int) -> None:
         s(t.start) <= s("00:15:20") and s(t.end) >= s("00:16:20") for t in validation.unassigned
     ), "el tramo 15:20-16:20 no quedó en sin_asignar"
     # ... y no se lo atribuye a HU-21 aunque siga en pantalla.
-    for segmento in stories["HU-21"].segments:
-        assert s(segmento.end) <= s("00:15:20"), "HU-21 se extiende sobre el tramo sin asignar"
+    for segment in stories["HU-21"].segments:
+        assert s(segment.end) <= s("00:15:20"), "HU-21 se extiende sobre el tramo sin asignar"

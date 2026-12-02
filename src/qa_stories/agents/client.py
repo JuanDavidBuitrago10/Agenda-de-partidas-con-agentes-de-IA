@@ -97,13 +97,13 @@ class UsageRecorder(BaseCallbackHandler):
         if not input_tokens and not output_tokens:
             input_tokens = int(raw_usage.get("prompt_tokens") or 0)
             output_tokens = int(raw_usage.get("completion_tokens") or 0)
-        costo = raw_usage.get("cost")
+        cost = raw_usage.get("cost")
         usage = LlmUsage(
             agent=self.agent,
             model=model or "desconocido",
             input_tokens=input_tokens,
             output_tokens=output_tokens,
-            cost_usd=float(costo) if costo is not None else None,
+            cost_usd=float(cost) if cost is not None else None,
         )
         self.usages.append(usage)
         record_usage(usage)

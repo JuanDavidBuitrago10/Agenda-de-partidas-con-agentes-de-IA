@@ -76,8 +76,8 @@ def test_registro_partido_en_piezas(chunks: list[Chunk]) -> None:
     # resumen + 4 comportamientos + 4 casos + 1 borde + 0 preguntas
     assert len(hu18) == 10
     assert all(t.startswith("HU-18 Recuperar contraseña.") for t in textos)
-    caso = next(f for f in hu18 if "cambiar la contraseña desde el perfil" in f.text)
-    assert (caso.start_minute, caso.end_minute) == ("00:09:05", "00:09:05")
+    test_case = next(f for f in hu18 if "cambiar la contraseña desde el perfil" in f.text)
+    assert (test_case.start_minute, test_case.end_minute) == ("00:09:05", "00:09:05")
     summary = next(f for f in hu18 if "Resumen:" in f.text)
     assert (summary.start_minute, summary.end_minute) == ("00:00:42", "00:10:20")
 

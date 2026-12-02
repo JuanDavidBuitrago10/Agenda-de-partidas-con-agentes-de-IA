@@ -71,7 +71,7 @@ def folder(data_dir: Path) -> Path:
 
 def _preprocesar(data_dir: Path, transcriber: Transcriber | None) -> Timeline:
     result = pipeline.preprocess("sim-2611", data_dir, UTC, transcriber=transcriber, limits=LIMITES)
-    return Timeline.model_validate_json(result.ruta.read_text(encoding="utf-8"))
+    return Timeline.model_validate_json(result.path.read_text(encoding="utf-8"))
 
 
 def test_sin_transcript_transcribe_el_video(data_dir: Path) -> None:

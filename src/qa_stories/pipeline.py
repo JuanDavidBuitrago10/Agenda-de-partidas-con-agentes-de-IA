@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, Field, TypeAdapter
 
-from qa_stories.agents import structurer as agente_estructurador
+from qa_stories.agents import structurer as structurer_agent
 from qa_stories.agents.client import LlmUsage
 from qa_stories.domain.models import ScreenEvent, Timeline, VoiceEvent
 from qa_stories.domain.validation import ValidationResult, validate_output
@@ -83,17 +83,17 @@ def meeting_folder(data_dir: Path, meeting_id: str) -> Path:
 
 
 def read_state(folder: Path, meeting_id: str) -> MeetingState:
-    ruta = folder / STATE_FILE
-    if ruta.is_file():
-        return MeetingState.model_validate_json(ruta.read_text(encoding="utf-8"))
+    path = folder / STATE_FILE
+    if path.is_file():
+        return MeetingState.model_validate_json(path.read_text(encoding="utf-8"))
     return MeetingState(meeting_id=meeting_id)
 
 
-def _write_atomic(ruta: Path, content: bytes) -> None:
+def _write_atomic(path: Path, content: bytes) -> None:
     """Escribe en un temporal y lo renombra: nunca queda un archivo a medias."""
-    tmp_path = ruta.with_name(ruta.name + ".tmp")
+    tmp_path = path.with_name(path.name + ".tmp")
     tmp_path.write_bytes(content)
-    os.replace(tmp_path, ruta)
+    os.replace(tmp_path, path)
 
 
 def _save_state(folder: Path, state: MeetingState) -> None:
@@ -194,11 +194,11 @@ def _ingest_recording(
         # para reponer archivos borrados o modificados a mano.
         for name, content in _serialize(meeting.data).items():
             fingerprint = _sha256(content)
-            ruta = folder / name
-            if ruta.is_file() and _sha256(ruta.read_bytes()) == fingerprint:
+            path = folder / name
+            if path.is_file() and _sha256(path.read_bytes()) == fingerprint:
                 state.files[name] = fingerprint
                 continue
-            _write_atomic(ruta, content)
+            _write_atomic(path, content)
             state.files[name] = fingerprint
             written.append(name)
 
@@ -236,7 +236,7 @@ class PreprocessingUnavailable(RuntimeError):
 
 class PreprocessingResult(BaseModel):
     meeting_id: str
-    ruta: Path
+    path: Path
     voice_events: int
     screen_events: int
     unchanged: bool
@@ -292,10 +292,10 @@ class Transcription(BaseModel):
     events: list[VoiceEvent]
 
 
-def _file_fingerprint(ruta: Path) -> str:
+def _file_fingerprint(path: Path) -> str:
     """SHA-256 por partes: un video de una hora no se carga entero en memoria."""
     fingerprint = hashlib.sha256()
-    with ruta.open("rb") as file_name:
+    with path.open("rb") as file_name:
         while part := file_name.read(1024 * 1024):
             fingerprint.update(part)
     return fingerprint.hexdigest()
@@ -332,9 +332,9 @@ def _voice_events(
         )
 
     fingerprint = _file_fingerprint(video)
-    ruta = folder / TRANSCRIPTION_FILE
-    if ruta.is_file():
-        saved = Transcription.model_validate_json(ruta.read_bytes())
+    path = folder / TRANSCRIPTION_FILE
+    if path.is_file():
+        saved = Transcription.model_validate_json(path.read_bytes())
         if saved.video_fingerprint == fingerprint and saved.model == transcriber.model:
             log.info("transcripción reutilizada", extra={"events": len(saved.events)})
             return saved.events
@@ -344,7 +344,7 @@ def _voice_events(
     content = Transcription(
         video_fingerprint=fingerprint, model=transcriber.model, events=events
     ).model_dump_json(indent=2)
-    _write_atomic(ruta, content.encode())
+    _write_atomic(path, content.encode())
     state = read_state(folder, meeting_id)
     state.files[TRANSCRIPTION_FILE] = _sha256(content.encode())
     state.steps["transcripcion"] = datetime.now(UTC)
@@ -382,10 +382,10 @@ def preprocess(
         timeline = build_timeline(short, meeting, screen, time_zone, voice)
 
         content = timeline.model_dump_json(indent=2).encode()
-        ruta = folder / TIMELINE_FILE
-        unchanged = ruta.is_file() and ruta.read_bytes() == content
+        path = folder / TIMELINE_FILE
+        unchanged = path.is_file() and path.read_bytes() == content
         if not unchanged:
-            _write_atomic(ruta, content)
+            _write_atomic(path, content)
             state = read_state(folder, short)
             state.files[TIMELINE_FILE] = _sha256(content)
             state.steps["preprocesamiento"] = datetime.now(UTC)
@@ -394,7 +394,7 @@ def preprocess(
         n_voice = sum(1 for e in timeline.events if e.type == "voice")
         result = PreprocessingResult(
             meeting_id=short,
-            ruta=ruta,
+            path=path,
             voice_events=n_voice,
             screen_events=len(timeline.events) - n_voice,
             unchanged=unchanged,
@@ -422,12 +422,12 @@ class StructuringResult(BaseModel):
 
 def read_timeline(data_dir: Path, meeting_id: str) -> Timeline:
     short = short_id(meeting_id)
-    ruta = meeting_folder(data_dir, short) / TIMELINE_FILE
-    if not ruta.is_file():
+    path = meeting_folder(data_dir, short) / TIMELINE_FILE
+    if not path.is_file():
         raise MeetingNotFound(
             f"La reunión {short!r} no tiene línea de tiempo. Corre primero qa preprocesar."
         )
-    return Timeline.model_validate_json(ruta.read_text(encoding="utf-8"))
+    return Timeline.model_validate_json(path.read_text(encoding="utf-8"))
 
 
 def structure(
@@ -449,7 +449,7 @@ def structure(
     with meeting_context(short):
         timeline = read_timeline(data_dir, short)
         # El agente decide (devuelve JSON) ...
-        raw = agente_estructurador.structure(timeline, model, max_attempts, max_llm_retries)
+        raw = structurer_agent.structure(timeline, model, max_attempts, max_llm_retries)
         # ... y el código verifica (RF-08).
         validation = validate_output(raw.json_text, timeline)
 
@@ -512,12 +512,12 @@ def register_events(meeting_id: str, data_dir: Path, connection: DbConnection) -
 
 def read_structure(data_dir: Path, meeting_id: str) -> StructuringResult:
     short = short_id(meeting_id)
-    ruta = meeting_folder(data_dir, short) / STRUCTURE_FILE
-    if not ruta.is_file():
+    path = meeting_folder(data_dir, short) / STRUCTURE_FILE
+    if not path.is_file():
         raise MeetingNotFound(
             f"La reunión {short!r} no tiene estructura. Corre primero qa estructurar."
         )
-    return StructuringResult.model_validate_json(ruta.read_text(encoding="utf-8"))
+    return StructuringResult.model_validate_json(path.read_text(encoding="utf-8"))
 
 
 def save(

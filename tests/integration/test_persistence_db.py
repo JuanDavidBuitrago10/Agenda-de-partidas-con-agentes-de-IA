@@ -43,12 +43,12 @@ def data_dir(tmp_path: Path, dir_sim_2611: Path) -> Path:
 
 
 def contar(connection: DbConnection, tabla: str, meeting_id: str | None = None) -> int:
-    consulta = f"SELECT count(*) FROM {tabla}"  # tabla viene de la prueba, no del usuario
+    query = f"SELECT count(*) FROM {tabla}"  # tabla viene de la prueba, no del usuario
     if meeting_id is None:
-        fila = connection.execute(consulta).fetchone()  # type: ignore[call-overload]
+        fila = connection.execute(query).fetchone()  # type: ignore[call-overload]
     else:
         fila = connection.execute(  # type: ignore[call-overload]
-            consulta + " WHERE meeting_id = %s", (meeting_id,)
+            query + " WHERE meeting_id = %s", (meeting_id,)
         ).fetchone()
     assert fila is not None
     return int(fila[0])

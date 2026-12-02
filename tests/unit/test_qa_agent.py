@@ -191,8 +191,8 @@ def test_incluye_el_historial_de_la_conversacion() -> None:
     ]
     model = ScriptedModel("Ok.")
     correr(model, previous=previous)
-    vistos = [(type(m).__name__, m.content) for m in model.llamadas[0][1:]]
-    assert vistos == [
+    seen = [(type(m).__name__, m.content) for m in model.llamadas[0][1:]]
+    assert seen == [
         ("HumanMessage", "¿Y la HU-3?"),
         ("AIMessage", "La HU-3 trata de pagos."),
         ("HumanMessage", "¿Qué casos tiene la HU-7?"),
@@ -283,8 +283,8 @@ def test_la_memoria_no_reenvia_herramientas_de_turnos_pasados() -> None:
     model = ScriptedModel("Ok.")
     agent = qa.build_agent(model, herramientas_falsas([]), sin_base, "emb-1", 6, marks_reader=marks)
     agent.invoke({"messages": previos_con_herramientas})
-    vistos = [type(m).__name__ for m in model.llamadas[0][1:]]
-    assert vistos == ["HumanMessage", "AIMessage", "HumanMessage"]
+    seen = [type(m).__name__ for m in model.llamadas[0][1:]]
+    assert seen == ["HumanMessage", "AIMessage", "HumanMessage"]
 
 
 def test_el_grafo_muestra_los_componentes_como_nodos() -> None:
@@ -316,11 +316,11 @@ def test_prompt_de_qa() -> None:
 
 
 @pytest.mark.parametrize(
-    "ruta", sorted((Path(qa_components.__file__).parent / "prompts").glob("*.md"))
+    "path", sorted((Path(qa_components.__file__).parent / "prompts").glob("*.md"))
 )
-def test_ningun_prompt_filtra_los_apendices(ruta: Path) -> None:
+def test_ningun_prompt_filtra_los_apendices(path: Path) -> None:
     # El criterio de las fases se mide con sim-2611 y el apéndice B.
-    prompt = ruta.read_text(encoding="utf-8")
+    prompt = path.read_text(encoding="utf-8")
     for pista in (
         "HU-18",
         "HU-20",

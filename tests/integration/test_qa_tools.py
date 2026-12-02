@@ -67,8 +67,8 @@ def test_obtener_historia(tools: dict[str, BaseTool]) -> None:
     [unico] = data["registros"]
     assert unico["meeting_id"] == "sim-2611"
     assert unico["needs_review"] is False
-    minutos = [c["minute"] for c in unico["record"]["test_cases"]]
-    assert "00:09:05" in minutos
+    minutes = [c["minute"] for c in unico["record"]["test_cases"]]
+    assert "00:09:05" in minutes
     assert record.results == 1
 
 

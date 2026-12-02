@@ -93,13 +93,13 @@ def test_id_visible_en_pantalla(timeline: Timeline) -> None:
     ],
 )
 def test_id_dicho_en_voz(text: str, esperado: bool) -> None:
-    numero = "50" if "filas" in text else "7"
+    number = "50" if "filas" in text else "7"
     timeline = Timeline(
         meeting_id="x",
         meeting_date="2026-11-26",  # type: ignore[arg-type]
         events=[VoiceEvent(t="00:00:01", speaker="Laura", text=text)],
     )
-    assert id_mentioned(f"HU-{numero}", timeline) is esperado
+    assert id_mentioned(f"HU-{number}", timeline) is esperado
 
 
 # --- Reglas 3 y 4: minutos y capturas existen -------------------------------------------

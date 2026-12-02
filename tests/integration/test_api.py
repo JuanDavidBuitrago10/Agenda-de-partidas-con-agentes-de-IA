@@ -45,8 +45,8 @@ def http(url_pruebas: str, base_con_sim_2611: Path) -> TestClient:
 
 def eventos_sse(text: str) -> list[tuple[str, Any]]:
     events = []
-    for bloque in text.strip().split("\n\n"):
-        lines = dict(line.split(": ", 1) for line in bloque.splitlines())
+    for block in text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines())
         events.append((lines["event"], json.loads(lines["data"])))
     return events
 
@@ -61,12 +61,12 @@ def test_listar_historias(http: TestClient) -> None:
 
 
 def test_detalle_de_historia(http: TestClient) -> None:
-    detalle = http.get("/stories/HU-18").json()
-    assert detalle["title"] == "Recuperar contraseña"
-    [record] = detalle["records"]
+    detail = http.get("/stories/HU-18").json()
+    assert detail["title"] == "Recuperar contraseña"
+    [record] = detail["records"]
     assert record["meeting_id"] == "sim-2611"
     assert len(record["record"]["segments"]) == 2
-    assert {c["frame"] for c in detalle["screenshots"]} == {
+    assert {c["frame"] for c in detail["screenshots"]} == {
         "frames/sim-2611/0105.png",
         "frames/sim-2611/0220.png",
     }
@@ -220,7 +220,7 @@ def test_conversacion_inexistente(http: TestClient) -> None:
 def test_documentacion_openapi(http: TestClient) -> None:
     assert http.get("/docs").status_code == 200
     rutas = http.get("/openapi.json").json()["paths"]
-    for ruta in [
+    for path in [
         "/stories",
         "/stories/{story_id}",
         "/meetings",
@@ -228,7 +228,7 @@ def test_documentacion_openapi(http: TestClient) -> None:
         "/chat",
         "/conversations/{conversation_id}",
     ]:
-        assert ruta in rutas
+        assert path in rutas
 
 
 def test_sirve_la_web(http: TestClient) -> None:

@@ -95,11 +95,11 @@ ToolResult = tuple[str, ToolUse]
 # --- Ejecución de solo lectura -------------------------------------------------------------
 
 
-def in_read_only[T](factory: ConnectionFactory, consulta: Callable[[DbConnection], T]) -> T:
+def in_read_only[T](factory: ConnectionFactory, query: Callable[[DbConnection], T]) -> T:
     """Corre ``consulta`` dentro de una transacción ``READ ONLY``."""
     with factory() as connection, connection.transaction():
         connection.execute("SET TRANSACTION READ ONLY")
-        return consulta(connection)
+        return query(connection)
 
 
 def _result(name: str, arguments: _Args, data: Any) -> ToolResult:

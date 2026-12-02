@@ -89,8 +89,7 @@ def _text(reply: BaseMessage) -> str:
     if isinstance(reply.content, str):
         return reply.content
     return "".join(
-        bloque.get("text", "") if isinstance(bloque, dict) else str(bloque)
-        for bloque in reply.content
+        block.get("text", "") if isinstance(block, dict) else str(block) for block in reply.content
     )
 
 

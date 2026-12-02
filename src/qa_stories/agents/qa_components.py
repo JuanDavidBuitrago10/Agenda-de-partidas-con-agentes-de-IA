@@ -299,7 +299,7 @@ class Sense(AgentMiddleware[QaState, Any]):
                     {m.group(0).upper() for m in _STORY_ID.finditer(question)}
                 ),
                 mentioned_meetings=[r for r in meetings if r.lower() in question.lower()],
-                type_hints=[t for t, patron in _TYPE_HINTS.items() if patron.search(question)],
+                type_hints=[t for t, pattern in _TYPE_HINTS.items() if pattern.search(question)],
             )
         }
 

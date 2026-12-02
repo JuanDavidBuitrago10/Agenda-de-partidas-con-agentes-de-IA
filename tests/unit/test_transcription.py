@@ -22,7 +22,7 @@ from qa_stories.preprocessing.transcription import (
 )
 
 
-def seg(start: float, end: float, text: str, words: bool = False) -> TranscribedSegment:
+def secs(start: float, end: float, text: str, words: bool = False) -> TranscribedSegment:
     """Segmento; con ``palabras=True`` reparte el tiempo por igual entre sus palabras."""
     items: list[Word] = []
     if words:
@@ -61,7 +61,7 @@ class TranscriptorGuionado(Transcriber):
 
 
 def test_un_solo_bloque_conserva_segmentos_y_tiempos() -> None:
-    segments = [seg(0, 2, "hola"), seg(5, 8, "chao")]
+    segments = [secs(0, 2, "hola"), secs(5, 8, "chao")]
 
     assert merge_blocks([(block("a", 0, 10), segments)]) == segments
 
@@ -70,8 +70,8 @@ def test_los_tiempos_de_cada_bloque_se_desplazan_al_video() -> None:
     # Bloques de 100 s con 10 s de solape: [0, 110) y [100, 200). Corte en 105.
     merged = merge_blocks(
         [
-            (block("a", 0, 110), [seg(30, 32, "uno")]),
-            (block("b", 100, 200), [seg(40, 43, "dos")]),
+            (block("a", 0, 110), [secs(30, 32, "uno")]),
+            (block("b", 100, 200), [secs(40, 43, "dos")]),
         ]
     )
 
@@ -82,8 +82,8 @@ def test_lo_dicho_en_el_solape_no_se_repite() -> None:
     # "en el solape" ocurre en 101-104 del video: sale en los dos bloques.
     merged = merge_blocks(
         [
-            (block("a", 0, 110), [seg(90, 95, "antes"), seg(101, 104, "en el solape")]),
-            (block("b", 100, 200), [seg(1, 4, "en el solape"), seg(20, 22, "despues")]),
+            (block("a", 0, 110), [secs(90, 95, "antes"), secs(101, 104, "en el solape")]),
+            (block("b", 100, 200), [secs(1, 4, "en el solape"), secs(20, 22, "despues")]),
         ]
     )
 
@@ -94,8 +94,8 @@ def test_la_frase_cortada_al_inicio_del_bloque_siguiente_se_descarta() -> None:
     # La frase empieza en 98 (bloque a la tiene entera); el bloque b solo oye el final.
     merged = merge_blocks(
         [
-            (block("a", 0, 110), [seg(98, 103, "una frase completa")]),
-            (block("b", 100, 200), [seg(0, 3, "frase completa"), seg(30, 31, "otra")]),
+            (block("a", 0, 110), [secs(98, 103, "una frase completa")]),
+            (block("b", 100, 200), [secs(0, 3, "frase completa"), secs(30, 31, "otra")]),
         ]
     )
 
@@ -107,8 +107,8 @@ def test_un_segmento_que_cruza_el_corte_se_parte_por_palabras() -> None:
     # El bloque a aporta las que empiezan antes de 105; el b, las que empiezan después.
     merged = merge_blocks(
         [
-            (block("a", 0, 110), [seg(102, 108, "uno dos tres cuatro cinco seis", words=True)]),
-            (block("b", 100, 200), [seg(2, 8, "uno dos tres CUATRO CINCO SEIS", words=True)]),
+            (block("a", 0, 110), [secs(102, 108, "uno dos tres cuatro cinco seis", words=True)]),
+            (block("b", 100, 200), [secs(2, 8, "uno dos tres CUATRO CINCO SEIS", words=True)]),
         ]
     )
 
@@ -119,8 +119,8 @@ def test_un_segmento_que_cruza_el_corte_se_parte_por_palabras() -> None:
 def test_sin_tiempos_por_palabra_decide_el_inicio_del_segmento() -> None:
     merged = merge_blocks(
         [
-            (block("a", 0, 110), [seg(103, 108, "empieza antes del corte")]),
-            (block("b", 100, 200), [seg(3, 8, "empieza antes del corte")]),
+            (block("a", 0, 110), [secs(103, 108, "empieza antes del corte")]),
+            (block("b", 100, 200), [secs(3, 8, "empieza antes del corte")]),
         ]
     )
 
@@ -130,12 +130,12 @@ def test_sin_tiempos_por_palabra_decide_el_inicio_del_segmento() -> None:
 def test_tres_bloques_cada_corte_en_la_mitad_de_su_solape() -> None:
     merged = merge_blocks(
         [
-            (block("a", 0, 110), [seg(104, 104.5, "a-antes"), seg(106, 107, "a-despues")]),
+            (block("a", 0, 110), [secs(104, 104.5, "a-antes"), secs(106, 107, "a-despues")]),
             (
                 block("b", 100, 210),
-                [seg(5.5, 6, "b-uno"), seg(104, 104.5, "b-antes"), seg(106, 107, "b-despues")],
+                [secs(5.5, 6, "b-uno"), secs(104, 104.5, "b-antes"), secs(106, 107, "b-despues")],
             ),
-            (block("c", 200, 300), [seg(4, 5, "c-antes"), seg(6, 7, "c-despues")]),
+            (block("c", 200, 300), [secs(4, 5, "c-antes"), secs(6, 7, "c-despues")]),
         ]
     )
 
@@ -151,13 +151,13 @@ def test_sin_bloques_no_hay_segmentos() -> None:
 
 
 def test_eventos_de_voz_con_tiempo_truncado_y_hablante_desconocido() -> None:
-    events = to_voice_events([seg(545.9, 550, " Buenos días ")])
+    events = to_voice_events([secs(545.9, 550, " Buenos días ")])
 
     assert events == [VoiceEvent(t="00:09:05", speaker=UNKNOWN_SPEAKER, text="Buenos días")]
 
 
 def test_segmentos_vacios_se_descartan_y_el_resto_queda_en_orden() -> None:
-    events = to_voice_events([seg(20, 21, "segundo"), seg(5, 6, "  "), seg(10, 11, "primero")])
+    events = to_voice_events([secs(20, 21, "segundo"), secs(5, 6, "  "), secs(10, 11, "primero")])
 
     assert [e.text for e in events] == ["primero", "segundo"]
 
@@ -165,8 +165,8 @@ def test_segmentos_vacios_se_descartan_y_el_resto_queda_en_orden() -> None:
 def test_transcribir_bloques_transcribe_cada_bloque_una_vez_y_une() -> None:
     transcriber = TranscriptorGuionado(
         {
-            "b0.ogg": [seg(10, 12, "hola"), seg(101, 103, "repetida")],
-            "b1.ogg": [seg(1, 3, "repetida"), seg(50, 52, "chao")],
+            "b0.ogg": [secs(10, 12, "hola"), secs(101, 103, "repetida")],
+            "b1.ogg": [secs(1, 3, "repetida"), secs(50, 52, "chao")],
         }
     )
     blocks = [block("b0.ogg", 0, 110), block("b1.ogg", 100, 200)]

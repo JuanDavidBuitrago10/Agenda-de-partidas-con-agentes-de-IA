@@ -225,18 +225,18 @@ def create_dev_graph(config: RunnableConfig) -> QaAgent:
     from qa_stories.persistence.embeddings import RemoteEmbeddings
 
     enable_tracing()
-    configuracion = Settings()
-    url = configuracion.require("database_url")
+    settings = Settings()
+    url = settings.require("database_url")
 
     def factory() -> psycopg.Connection[tuple[Any, ...]]:
         return connect(url)
 
-    embeddings = RemoteEmbeddings.from_config(configuracion)
+    embeddings = RemoteEmbeddings.from_config(settings)
     return build_agent(
-        create_chat_model(configuracion, AGENT_NAME),
+        create_chat_model(settings, AGENT_NAME),
         create_tools(factory, embeddings),
         factory,
         embeddings.model,
-        configuracion.qa_max_rounds,
-        configuracion.max_llm_retries,
+        settings.qa_max_rounds,
+        settings.max_llm_retries,
     )

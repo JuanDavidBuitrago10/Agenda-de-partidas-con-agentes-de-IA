@@ -86,10 +86,10 @@ def test_estado_registra_huellas_y_paso(fixtures: Path, data_dir: Path) -> None:
 
 def test_cambio_en_la_fuente_se_reingiere(fixtures: Path, data_dir: Path) -> None:
     ingest(fixtures, data_dir)
-    ruta = fixtures / "sim-2611" / FRAMES_FILE
-    frames = json.loads(ruta.read_text(encoding="utf-8"))
+    path = fixtures / "sim-2611" / FRAMES_FILE
+    frames = json.loads(path.read_text(encoding="utf-8"))
     frames[0]["description"] = "Descripción corregida"
-    ruta.write_text(json.dumps(frames, ensure_ascii=False), encoding="utf-8")
+    path.write_text(json.dumps(frames, ensure_ascii=False), encoding="utf-8")
 
     result = ingest(fixtures, data_dir)
 
@@ -107,10 +107,10 @@ def test_archivo_borrado_en_datos_se_repone(fixtures: Path, data_dir: Path) -> N
 
 def test_campos_desconocidos_de_la_api_se_conservan(fixtures: Path, data_dir: Path) -> None:
     # RF-03: lo descargado se retiene completo, aunque no lo usemos todavía.
-    ruta = fixtures / "sim-2611" / CONFERENCE_RECORD_FILE
-    record = json.loads(ruta.read_text(encoding="utf-8"))
+    path = fixtures / "sim-2611" / CONFERENCE_RECORD_FILE
+    record = json.loads(path.read_text(encoding="utf-8"))
     record["campoNuevoDeGoogle"] = {"valor": 1}
-    ruta.write_text(json.dumps(record), encoding="utf-8")
+    path.write_text(json.dumps(record), encoding="utf-8")
 
     ingest(fixtures, data_dir)
 

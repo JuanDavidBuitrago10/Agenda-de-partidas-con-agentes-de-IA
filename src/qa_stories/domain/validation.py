@@ -72,16 +72,16 @@ class ValidationResult(BaseModel):
 
 def id_mentioned(story_id: str, timeline: Timeline) -> bool:
     """Regla 2: ¿el ID se ve en pantalla o se dice en la reunión?"""
-    numero = story_id.removeprefix("HU-")
+    number = story_id.removeprefix("HU-")
     # "HU-20", "HU 20", "hu-20"... o el número suelto. El número no puede ser parte
     # de otro número: "50" no cuenta dentro de "50.000" ni de "150".
-    patron = re.compile(
-        rf"(?:\bHU[-\s]?{numero}\b)|(?<![\w.,]){numero}(?![\w]|[.,]\d)", re.IGNORECASE
+    pattern = re.compile(
+        rf"(?:\bHU[-\s]?{number}\b)|(?<![\w.,]){number}(?![\w]|[.,]\d)", re.IGNORECASE
     )
     for event in timeline.events:
         if isinstance(event, ScreenEvent) and story_id in event.visible_ids:
             return True
-        if isinstance(event, VoiceEvent) and patron.search(event.text):
+        if isinstance(event, VoiceEvent) and pattern.search(event.text):
             return True
     return False
 
@@ -93,18 +93,18 @@ def _rule_violations(record: StoryRecord, timeline: Timeline) -> list[str]:
 
     if not id_mentioned(record.story_id, timeline):
         reasons.append(f"{record.story_id} no se dice ni se ve en la reunión")
-    for caso in record.test_cases:
-        if caso.minute not in tiempos:
+    for test_case in record.test_cases:
+        if test_case.minute not in tiempos:
             reasons.append(
-                f"el caso de prueba {caso.description!r} cita el minuto {caso.minute}, "
+                f"el caso de prueba {test_case.description!r} cita el minuto {test_case.minute}, "
                 "que no es el de ningún evento"
             )
-    for captura in record.key_screenshots:
-        if captura not in frames:
-            reasons.append(f"la captura {captura!r} no existe en la línea de tiempo")
-    for segmento in record.segments:
-        if time_to_seconds(segmento.start) > time_to_seconds(segmento.end):
-            reasons.append(f"el segmento {segmento.start}–{segmento.end} termina antes de empezar")
+    for screenshot in record.key_screenshots:
+        if screenshot not in frames:
+            reasons.append(f"la captura {screenshot!r} no existe en la línea de tiempo")
+    for segment in record.segments:
+        if time_to_seconds(segment.start) > time_to_seconds(segment.end):
+            reasons.append(f"el segmento {segment.start}–{segment.end} termina antes de empezar")
     return reasons
 
 
@@ -117,17 +117,17 @@ def _pydantic_errors(error: ValidationError) -> list[str]:
 
 def _read_root(json_text: str) -> tuple[list[Any], list[Any]]:
     try:
-        raiz = json.loads(json_text)
+        root = json.loads(json_text)
     except json.JSONDecodeError as error:
         raise InvalidOutput(f"La salida no es JSON: {error}") from error
-    if not isinstance(raiz, dict):
+    if not isinstance(root, dict):
         raise InvalidOutput("La salida debe ser un objeto JSON")
-    claves = set(raiz)
-    if claves != {"stories", "unassigned"}:
+    keys = set(root)
+    if keys != {"stories", "unassigned"}:
         raise InvalidOutput(
-            f"La salida debe tener exactamente 'historias' y 'sin_asignar'; tiene {sorted(claves)}"
+            f"La salida debe tener exactamente 'historias' y 'sin_asignar'; tiene {sorted(keys)}"
         )
-    stories, unassigned = raiz["stories"], raiz["unassigned"]
+    stories, unassigned = root["stories"], root["unassigned"]
     if not isinstance(stories, list) or not isinstance(unassigned, list):
         raise InvalidOutput("'stories' y 'unassigned' deben ser listas")
     return stories, unassigned
@@ -137,12 +137,12 @@ def validate_output(json_text: str, timeline: Timeline) -> ValidationResult:
     stories, spans = _read_root(json_text)
     valid: list[ValidatedRecord] = []
     rejected: list[Rejection] = []
-    vistos: set[str] = set()
+    seen: set[str] = set()
 
-    for index, elemento in enumerate(stories):
-        story_id = elemento.get("story_id") if isinstance(elemento, dict) else None
+    for index, item in enumerate(stories):
+        story_id = item.get("story_id") if isinstance(item, dict) else None
         try:
-            record = StoryRecord.model_validate(elemento)
+            record = StoryRecord.model_validate(item)
         except ValidationError as error:
             rejected.append(
                 Rejection(
@@ -155,7 +155,7 @@ def validate_output(json_text: str, timeline: Timeline) -> ValidationResult:
             continue
 
         reasons = _rule_violations(record, timeline)
-        if record.story_id in vistos:
+        if record.story_id in seen:
             reasons.append(f"{record.story_id} está repetida; debe ser un solo registro")
         if reasons:
             rejected.append(
@@ -168,15 +168,15 @@ def validate_output(json_text: str, timeline: Timeline) -> ValidationResult:
             )
             continue
 
-        vistos.add(record.story_id)
+        seen.add(record.story_id)
         valid.append(
             ValidatedRecord(record=record, needs_review=record.id_confidence < REVIEW_THRESHOLD)
         )
 
     unassigned: list[UnassignedSpan] = []
-    for index, elemento in enumerate(spans):
+    for index, item in enumerate(spans):
         try:
-            span = UnassignedSpan.model_validate(elemento)
+            span = UnassignedSpan.model_validate(item)
         except ValidationError as error:
             rejected.append(
                 Rejection(
