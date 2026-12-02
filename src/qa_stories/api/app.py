@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 from qa_stories.agents import qa as agente_qa
 from qa_stories.agents.client import ModelError, create_chat_model
 from qa_stories.agents.qa_tools import create_tools, shared_connection
-from qa_stories.config import Configuracion, activar_trazas
+from qa_stories.config import Settings, enable_tracing
 from qa_stories.persistence import repositories
 from qa_stories.persistence.db import apply_migrations, connect
 from qa_stories.persistence.embeddings import (
@@ -59,36 +59,36 @@ log = logging.getLogger(__name__)
 # --- Servicios ----------------------------------------------------------------------------
 
 
-class Servicios:
+class Services:
     """Dependencias externas de la API. Los constructores se llaman la primera vez que se usan."""
 
     def __init__(
         self,
-        config: Configuracion,
-        fabrica_conexion: Callable[[], DbConnection],
-        fabrica_modelo: Callable[[], BaseChatModel],
-        fabrica_embeddings: Callable[[], EmbeddingGenerator],
+        config: Settings,
+        connection_factory: Callable[[], DbConnection],
+        model_factory: Callable[[], BaseChatModel],
+        embeddings_factory: Callable[[], EmbeddingGenerator],
     ) -> None:
         self.config = config
-        self._fabrica_conexion = fabrica_conexion
-        self._fabrica_modelo = fabrica_modelo
-        self._fabrica_embeddings = fabrica_embeddings
-        self._modelo: BaseChatModel | None = None
+        self._connection_factory = connection_factory
+        self._model_factory = model_factory
+        self._embeddings_factory = embeddings_factory
+        self._model: BaseChatModel | None = None
         self._embeddings: EmbeddingGenerator | None = None
 
     @classmethod
-    def from_config(cls, config: Configuracion) -> "Servicios":
-        activar_trazas()
+    def from_config(cls, config: Settings) -> "Services":
+        enable_tracing()
         return cls(
             config,
-            fabrica_conexion=lambda: connect(config.requerir("database_url")),
-            fabrica_modelo=lambda: create_chat_model(config, "qa"),
-            fabrica_embeddings=lambda: RemoteEmbeddings.from_config(config),
+            connection_factory=lambda: connect(config.require("database_url")),
+            model_factory=lambda: create_chat_model(config, "qa"),
+            embeddings_factory=lambda: RemoteEmbeddings.from_config(config),
         )
 
     @contextmanager
     def connection(self) -> Iterator[DbConnection]:
-        connection = self._fabrica_conexion()
+        connection = self._connection_factory()
         try:
             yield connection
         finally:
@@ -96,56 +96,56 @@ class Servicios:
 
     @property
     def model(self) -> BaseChatModel:
-        if self._modelo is None:
-            self._modelo = self._fabrica_modelo()
-        return self._modelo
+        if self._model is None:
+            self._model = self._model_factory()
+        return self._model
 
     @property
     def embeddings(self) -> EmbeddingGenerator:
         if self._embeddings is None:
-            self._embeddings = self._fabrica_embeddings()
+            self._embeddings = self._embeddings_factory()
         return self._embeddings
 
 
-def _servicios(request: Request) -> Servicios:
-    servicios: Servicios = request.app.state.servicios
-    return servicios
+def _services(request: Request) -> Services:
+    services: Services = request.app.state.services
+    return services
 
 
-def _conexion(servicios: Annotated[Servicios, Depends(_servicios)]) -> Iterator[DbConnection]:
-    with servicios.connection() as connection:
+def _connection(services: Annotated[Services, Depends(_services)]) -> Iterator[DbConnection]:
+    with services.connection() as connection:
         yield connection
 
 
-ConexionDep = Annotated[DbConnection, Depends(_conexion)]
-ServiciosDep = Annotated[Servicios, Depends(_servicios)]
+ConnectionDep = Annotated[DbConnection, Depends(_connection)]
+ServicesDep = Annotated[Services, Depends(_services)]
 
 
 # --- Esquemas de la API ---------------------------------------------------------------------
 
 
-class HistoriaDetalle(BaseModel):
+class StoryDetail(BaseModel):
     id: str
     title: str
     records: list[MeetingRecord]  # uno por reunión, de la más antigua a la más reciente
     screenshots: list[Screenshot]
 
 
-class EntradaChat(BaseModel):
-    mensaje: str = Field(min_length=1, max_length=4000)
-    conversacion_id: uuid.UUID | None = None
+class ChatInput(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+    conversation_id: uuid.UUID | None = None
 
 
 # --- Aplicación ------------------------------------------------------------------------------
 
 
-def crear_app(servicios: Servicios | None = None) -> FastAPI:
-    servicios = servicios or Servicios.from_config(Configuracion())
+def create_app(services: Services | None = None) -> FastAPI:
+    services = services or Services.from_config(Settings())
 
     @asynccontextmanager
-    async def ciclo_de_vida(_: FastAPI) -> AsyncIterator[None]:
+    async def app_lifespan(_: FastAPI) -> AsyncIterator[None]:
         # Las migraciones se aplican una vez al arrancar, no en cada petición.
-        with servicios.connection() as connection:
+        with services.connection() as connection:
             apply_migrations(connection)
         yield
 
@@ -153,55 +153,55 @@ def crear_app(servicios: Servicios | None = None) -> FastAPI:
         title="QA de historias de usuario",
         description="Historias, reuniones y chat de QA con citas al minuto.",
         version="0.1.0",
-        lifespan=ciclo_de_vida,
+        lifespan=app_lifespan,
     )
-    app.state.servicios = servicios
+    app.state.services = services
 
-    @app.get("/historias", response_model=list[StorySummary], tags=["historias"])
-    def list_stories(connection: ConexionDep) -> list[StorySummary]:
+    @app.get("/stories", response_model=list[StorySummary], tags=["stories"])
+    def list_stories(connection: ConnectionDep) -> list[StorySummary]:
         return repositories.list_stories(connection)
 
-    @app.get("/historias/{story_id}", response_model=HistoriaDetalle, tags=["historias"])
-    def get_story(story_id: str, connection: ConexionDep) -> HistoriaDetalle:
+    @app.get("/stories/{story_id}", response_model=StoryDetail, tags=["stories"])
+    def get_story(story_id: str, connection: ConnectionDep) -> StoryDetail:
         records = repositories.get_records(connection, story_id)
         if not records:
             raise HTTPException(404, f"No existe la historia {story_id}")
-        return HistoriaDetalle(
+        return StoryDetail(
             id=story_id,
             title=records[-1].record.title,
             records=records,
             screenshots=repositories.get_screenshots(connection, story_id),
         )
 
-    @app.get("/reuniones", response_model=list[MeetingSummary], tags=["reuniones"])
-    def listar_reuniones(connection: ConexionDep) -> list[MeetingSummary]:
+    @app.get("/meetings", response_model=list[MeetingSummary], tags=["meetings"])
+    def list_meetings(connection: ConnectionDep) -> list[MeetingSummary]:
         return repositories.list_meetings(connection)
 
-    @app.get("/reuniones/{meeting_id}/video", tags=["reuniones"])
-    def video(meeting_id: str, connection: ConexionDep, servicios: ServiciosDep) -> FileResponse:
-        """El MP4 de la reunión. La web enlaza ``/reuniones/<id>/video#t=<segundos>``."""
-        relativa = repositories.video_path(connection, meeting_id)
-        if relativa is None:
+    @app.get("/meetings/{meeting_id}/video", tags=["meetings"])
+    def video(meeting_id: str, connection: ConnectionDep, services: ServicesDep) -> FileResponse:
+        """El MP4 de la reunión. La web enlaza ``/meetings/<id>/video#t=<segundos>``."""
+        relative = repositories.video_path(connection, meeting_id)
+        if relative is None:
             raise HTTPException(404, f"La reunión {meeting_id} no tiene video")
-        base = servicios.config.dir_datos.resolve()
-        ruta = (base / relativa).resolve()
-        if not ruta.is_relative_to(base) or not ruta.is_file():
+        base = services.config.data_dir.resolve()
+        path = (base / relative).resolve()
+        if not path.is_relative_to(base) or not path.is_file():
             raise HTTPException(404, f"No se encontró el video de {meeting_id}")
-        return FileResponse(ruta, media_type="video/mp4")
+        return FileResponse(path, media_type="video/mp4")
 
-    @app.get("/conversaciones", response_model=list[ConversationSummary], tags=["chat"])
-    def listar_conversaciones(
-        connection: ConexionDep, limit: Annotated[int, Query(ge=1, le=200)] = 50
+    @app.get("/conversations", response_model=list[ConversationSummary], tags=["chat"])
+    def list_conversations(
+        connection: ConnectionDep, limit: Annotated[int, Query(ge=1, le=200)] = 50
     ) -> list[ConversationSummary]:
         """Conversaciones guardadas, de la más reciente a la más antigua, para retomarlas."""
         return repositories.list_conversations(connection, limit)
 
-    @app.get("/conversaciones/{conversacion_id}", response_model=Conversation, tags=["chat"])
-    def obtener_conversacion(conversacion_id: uuid.UUID, connection: ConexionDep) -> Conversation:
-        conversacion = repositories.get_conversation(connection, conversacion_id)
-        if conversacion is None:
+    @app.get("/conversations/{conversation_id}", response_model=Conversation, tags=["chat"])
+    def get_conversation(conversation_id: uuid.UUID, connection: ConnectionDep) -> Conversation:
+        conversation = repositories.get_conversation(connection, conversation_id)
+        if conversation is None:
             raise HTTPException(404, "No existe esa conversación")
-        return conversacion
+        return conversation
 
     @app.post(
         "/chat",
@@ -209,101 +209,99 @@ def crear_app(servicios: Servicios | None = None) -> FastAPI:
         response_class=StreamingResponse,
         responses={200: {"content": {"text/event-stream": {}}}},
     )
-    def chat(agent_input: EntradaChat, servicios: ServiciosDep) -> StreamingResponse:
+    def chat(chat_input: ChatInput, services: ServicesDep) -> StreamingResponse:
         """Pregunta al agente de QA. Responde en streaming (SSE) y guarda la conversación."""
-        with servicios.connection() as connection:
-            if agent_input.conversacion_id is None:
-                conversacion_id = repositories.create_conversation(connection)
+        with services.connection() as connection:
+            if chat_input.conversation_id is None:
+                conversation_id = repositories.create_conversation(connection)
                 previous: list[ConversationMessage] = []
             else:
-                existente = repositories.get_conversation(connection, agent_input.conversacion_id)
-                if existente is None:
+                existing = repositories.get_conversation(connection, chat_input.conversation_id)
+                if existing is None:
                     raise HTTPException(404, "No existe esa conversación")
-                conversacion_id, previous = existente.id, existente.messages
+                conversation_id, previous = existing.id, existing.messages
 
         return StreamingResponse(
-            _flujo_chat(servicios, conversacion_id, agent_input.mensaje, previous),
+            _chat_stream(services, conversation_id, chat_input.message, previous),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
     # La web se sirve al final para que no tape las rutas de la API.
-    dir_web = servicios.config.dir_web
-    if dir_web.is_dir():
-        app.mount("/", StaticFiles(directory=dir_web, html=True), name="web")
+    web_dir = services.config.web_dir
+    if web_dir.is_dir():
+        app.mount("/", StaticFiles(directory=web_dir, html=True), name="web")
     else:
-        log.warning("no se encontró la carpeta de la web", extra={"dir_web": str(dir_web)})
+        log.warning("no se encontró la carpeta de la web", extra={"web_dir": str(web_dir)})
 
     return app
 
 
-def _sse(evento: str, data: Any) -> str:
-    return f"event: {evento}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
+def _sse(event: str, data: Any) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
 
 
-def _flujo_chat(
-    servicios: Servicios,
-    conversacion_id: uuid.UUID,
+def _chat_stream(
+    services: Services,
+    conversation_id: uuid.UUID,
     question: str,
     previous: list[ConversationMessage],
 ) -> Iterator[str]:
     """Corre el agente, reenvía sus eventos y al final guarda pregunta y respuesta."""
-    yield _sse("conversacion", {"id": str(conversacion_id)})
-    config = servicios.config
-    pregunta_registrada = ConversationMessage(role="user", text=question, at=datetime.now(UTC))
-    with servicios.connection() as connection:
+    yield _sse("conversation", {"id": str(conversation_id)})
+    config = services.config
+    user_message = ConversationMessage(role="user", text=question, at=datetime.now(UTC))
+    with services.connection() as connection:
         try:
-            embeddings = servicios.embeddings
+            embeddings = services.embeddings
 
             factory = shared_connection(connection)
 
             agent = agente_qa.build_agent(
-                servicios.model,
+                services.model,
                 create_tools(factory, embeddings),
                 factory,
                 embeddings.model,
-                config.max_rondas_qa,
-                config.max_reintentos_llm,
+                config.qa_max_rounds,
+                config.max_llm_retries,
             )
-            for evento in agente_qa.respond(
-                question, previous, agent, {"conversacion_id": str(conversacion_id)}
+            for event in agente_qa.respond(
+                question, previous, agent, {"conversation_id": str(conversation_id)}
             ):
-                if isinstance(evento, agente_qa.TextEvent):
-                    yield _sse("texto", {"texto": evento.text})
-                elif isinstance(evento, agente_qa.ToolEvent):
-                    yield _sse("herramienta", evento.tool_use.model_dump(mode="json"))
+                if isinstance(event, agente_qa.TextEvent):
+                    yield _sse("text", {"text": event.text})
+                elif isinstance(event, agente_qa.ToolEvent):
+                    yield _sse("tool", event.tool_use.model_dump(mode="json"))
                 else:
-                    respuesta = ConversationMessage(
+                    reply = ConversationMessage(
                         role="assistant",
-                        text=evento.text,
-                        tools=evento.tools,
+                        text=event.text,
+                        tools=event.tools,
                         at=datetime.now(UTC),
                     )
-                    repositories.add_messages(
-                        connection, conversacion_id, [pregunta_registrada, respuesta]
-                    )
+                    repositories.add_messages(connection, conversation_id, [user_message, reply])
                     yield _sse(
-                        "fin",
+                        "end",
                         {
-                            "texto": evento.text,
-                            "herramientas": [h.model_dump(mode="json") for h in evento.tools],
+                            "text": event.text,
+                            "tools": [h.model_dump(mode="json") for h in event.tools],
                         },
                     )
         except Exception as error:  # el cliente ya recibió 200: el error viaja como evento
             log.exception("falló el chat")
-            mensaje = (
+            message = (
                 str(error)
                 if isinstance(error, ModelError | EmbeddingsError)
                 else "Error interno del servidor"
             )
             repositories.add_messages(
                 connection,
-                conversacion_id,
+                conversation_id,
                 [
-                    pregunta_registrada,
+                    user_message,
                     ConversationMessage(
-                        role="assistant", text=f"[Error] {mensaje}", at=datetime.now(UTC)
+                        role="assistant", text=f"[Error] {message}", at=datetime.now(UTC)
                     ),
                 ],
             )
-            yield _sse("error", {"mensaje": mensaje})
+            yield _sse("error", {"message": message})

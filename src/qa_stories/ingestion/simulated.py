@@ -25,8 +25,8 @@ from qa_stories.ingestion.meet_models import Recording
 
 
 class SimulatedSource(MeetingSource):
-    def __init__(self, dir_fixtures: Path) -> None:
-        self._fixtures_dir = dir_fixtures
+    def __init__(self, fixtures_dir: Path) -> None:
+        self._fixtures_dir = fixtures_dir
 
     def fetch(self, call_id: str) -> RawMeeting:
         folder = self._fixtures_dir / short_id(call_id)

@@ -25,7 +25,7 @@ from qa_stories import pipeline
 from qa_stories.agents import qa
 from qa_stories.agents.client import create_chat_model
 from qa_stories.agents.qa_tools import create_tools, shared_connection
-from qa_stories.config import Configuracion
+from qa_stories.config import Settings
 from qa_stories.ingestion.simulated import SimulatedSource
 from qa_stories.persistence.db import apply_migrations, connect
 from qa_stories.persistence.embeddings import RemoteEmbeddings
@@ -40,7 +40,7 @@ def entorno(url_pruebas: str, tmp_path_factory: pytest.TempPathFactory) -> Any:
     """Base con sim-2611 + embeddings reales + modelo real, una vez para las 6 preguntas."""
     if not LLAVE_CONFIGURADA:
         pytest.skip("QA_OPENROUTER_API_KEY no está en .env")
-    config = Configuracion(openrouter_api_key=LLAVE_CONFIGURADA)  # type: ignore[arg-type]
+    config = Settings(openrouter_api_key=LLAVE_CONFIGURADA)  # type: ignore[arg-type]
     reiniciar_esquema_de_pruebas(url_pruebas)
     connection = connect(url_pruebas)
     apply_migrations(connection)
@@ -48,11 +48,11 @@ def entorno(url_pruebas: str, tmp_path_factory: pytest.TempPathFactory) -> Any:
     fixtures = Path(__file__).resolve().parents[2] / "fixtures" / "meetings"
     data = tmp_path_factory.mktemp("datos")
     embeddings = RemoteEmbeddings.from_config(config)
-    pipeline.ingerir(SimulatedSource(fixtures), "sim-2611", data)
-    pipeline.preprocesar("sim-2611", data, ZoneInfo("UTC"))
-    respuesta = json.dumps(reference_output(), ensure_ascii=False)
-    pipeline.structure("sim-2611", data, ScriptedModel(respuesta), 2)
-    pipeline.guardar("sim-2611", data, connection, embeddings)
+    pipeline.ingest(SimulatedSource(fixtures), "sim-2611", data)
+    pipeline.preprocess("sim-2611", data, ZoneInfo("UTC"))
+    reply = json.dumps(reference_output(), ensure_ascii=False)
+    pipeline.structure("sim-2611", data, ScriptedModel(reply), 2)
+    pipeline.save("sim-2611", data, connection, embeddings)
 
     factory = shared_connection(connection)
     agent = qa.build_agent(
@@ -60,8 +60,8 @@ def entorno(url_pruebas: str, tmp_path_factory: pytest.TempPathFactory) -> Any:
         create_tools(factory, embeddings),
         factory,
         embeddings.model,
-        config.max_rondas_qa,
-        config.max_reintentos_llm,
+        config.qa_max_rounds,
+        config.max_llm_retries,
     )
     yield agent
     connection.close()

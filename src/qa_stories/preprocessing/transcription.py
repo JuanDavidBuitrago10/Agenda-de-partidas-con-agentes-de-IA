@@ -161,20 +161,20 @@ def to_voice_events(segments: list[TranscribedSegment]) -> list[VoiceEvent]:
     ]
 
 
-def transcribe_blocks(blocks: list[AudioBlock], transcriptor: Transcriber) -> list[VoiceEvent]:
+def transcribe_blocks(blocks: list[AudioBlock], transcriber: Transcriber) -> list[VoiceEvent]:
     """Transcribe cada bloque y devuelve la voz de todo el video, en orden."""
     transcribed = []
     for i, block in enumerate(blocks, start=1):
         start = time.monotonic()
-        segments = transcriptor.transcribe(block.path)
+        segments = transcriber.transcribe(block.path)
         log.info(
             "bloque transcrito",
             extra={
-                "bloque": f"{i}/{len(blocks)}",
-                "modelo": transcriptor.model,
-                "segmentos": len(segments),
+                "block": f"{i}/{len(blocks)}",
+                "model": transcriber.model,
+                "segments": len(segments),
                 "audio_s": round(block.duration_s, 1),
-                "tardo_s": round(time.monotonic() - start, 1),
+                "took_s": round(time.monotonic() - start, 1),
             },
         )
         transcribed.append((block, segments))

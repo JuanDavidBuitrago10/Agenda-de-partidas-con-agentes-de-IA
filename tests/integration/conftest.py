@@ -85,9 +85,9 @@ def base_con_sim_2611(
     from qa_stories.ingestion.simulated import SimulatedSource
 
     data = tmp_path / "datos"
-    pipeline.ingerir(SimulatedSource(dir_sim_2611.parent), "sim-2611", data)
-    pipeline.preprocesar("sim-2611", data, ZoneInfo("UTC"))
-    respuesta = json.dumps(reference_output(), ensure_ascii=False)
-    pipeline.structure("sim-2611", data, ScriptedModel(respuesta), 2)
-    pipeline.guardar("sim-2611", data, connection, FakeEmbeddings())
+    pipeline.ingest(SimulatedSource(dir_sim_2611.parent), "sim-2611", data)
+    pipeline.preprocess("sim-2611", data, ZoneInfo("UTC"))
+    reply = json.dumps(reference_output(), ensure_ascii=False)
+    pipeline.structure("sim-2611", data, ScriptedModel(reply), 2)
+    pipeline.save("sim-2611", data, connection, FakeEmbeddings())
     return data

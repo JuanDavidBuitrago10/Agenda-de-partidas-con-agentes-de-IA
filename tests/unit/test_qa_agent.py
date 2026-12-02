@@ -91,14 +91,14 @@ def correr(
     previous: list[ConversationMessage] | None = None,
     max_rounds: int = 6,
     lector: EnvironmentMarks | None = None,
-    modelo_embeddings: str = "emb-1",
+    embeddings_model: str = "emb-1",
     question: str = "¿Qué casos tiene la HU-7?",
 ) -> list[qa.AgentEvent]:
     agent = qa.build_agent(
         model,
         herramientas_falsas(ejecutadas if ejecutadas is not None else []),
         sin_base,
-        modelo_embeddings,
+        embeddings_model,
         max_rounds,
         marks_reader=lambda: lector or marks(),
     )
@@ -245,15 +245,15 @@ def test_el_prompt_lleva_objetivo_plan_y_alertas() -> None:
 def test_el_plan_ve_la_percepcion_y_las_marcas() -> None:
     model = ScriptedModel("Ok.")
     agent = qa.build_agent(model, herramientas_falsas([]), sin_base, "emb-1", 6, marks_reader=marks)
-    estado = agent.invoke(
+    state = agent.invoke(
         {"messages": [HumanMessage(content="¿Qué se mostró en pantalla de la hu-7 en r1?")]}
     )
-    perception = estado["perception"]
+    perception = state["perception"]
     assert perception.mentioned_stories == ["HU-7"]
     assert perception.mentioned_meetings == ["r1"]
     assert perception.type_hints == ["screen"]
-    assert estado["goal"].question.startswith("¿Qué se mostró")
-    assert estado["marks"].unassigned_spans == 1
+    assert state["goal"].question.startswith("¿Qué se mostró")
+    assert state["marks"].unassigned_spans == 1
 
 
 def test_un_plan_invalido_no_detiene_al_agente() -> None:
@@ -378,14 +378,14 @@ def test_en_modo_asincrono_corre_los_siete_componentes(reintentos: int) -> None:
         "Listo.",
         plan={"steps": [{"tool_use": "obtener_historia", "purpose": "ver la HU-7"}]},
     )
-    estado = correr_async(model, reintentos=reintentos)
+    state = correr_async(model, reintentos=reintentos)
 
-    assert estado["messages"][-1].content == "Listo."
-    assert estado["goal"].question == "¿Qué casos tiene la HU-7?"  # Goal
-    assert estado["perception"].mentioned_stories == ["HU-7"]  # Sense
-    assert estado["alerts"]  # Coordinate
-    assert estado["plan"].steps[0].tool_use == "obtener_historia"  # Plan
-    used = estado["tools_used"]  # Act
+    assert state["messages"][-1].content == "Listo."
+    assert state["goal"].question == "¿Qué casos tiene la HU-7?"  # Goal
+    assert state["perception"].mentioned_stories == ["HU-7"]  # Sense
+    assert state["alerts"]  # Coordinate
+    assert state["plan"].steps[0].tool_use == "obtener_historia"  # Plan
+    used = state["tools_used"]  # Act
     assert [u.name for u in used] == ["obtener_historia", "no_existe"]
     assert used[0].error is None and used[1].error
     sistema = str(model.llamadas[1][0].content)  # Reason
@@ -395,9 +395,9 @@ def test_en_modo_asincrono_corre_los_siete_componentes(reintentos: int) -> None:
 
 def test_en_modo_asincrono_la_ultima_ronda_no_ofrece_herramientas() -> None:
     model = ScriptedModel([pedir("buscar", {"text": "x"})], "Con lo que hay.")
-    estado = correr_async(model, max_rounds=2)
+    state = correr_async(model, max_rounds=2)
     assert model.herramientas_ofrecidas == [NOMBRES, []]
-    assert estado["rounds"] == 2
+    assert state["rounds"] == 2
 
 
 def test_en_modo_asincrono_la_memoria_filtra_turnos_pasados() -> None:

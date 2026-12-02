@@ -194,7 +194,7 @@ def probe(path: Path) -> MediaInfo:
         try:
             created = datetime.fromisoformat(created_txt.replace("Z", "+00:00"))
         except ValueError:
-            log.warning("creation_time ilegible en los metadatos", extra={"valor": created_txt})
+            log.warning("creation_time ilegible en los metadatos", extra={"value": created_txt})
 
     return MediaInfo(
         duration_s=duration,
@@ -241,9 +241,9 @@ def extract_audio(video: Path, destination: Path) -> MediaInfo:
     log.info(
         "audio extraído",
         extra={
-            "duracion_s": round(info.duration_s, 1),
-            "mb_video": round(video_info.size_bytes / 1e6, 1),
-            "mb_audio": round(info.size_bytes / 1e6, 1),
+            "duration_s": round(info.duration_s, 1),
+            "video_mb": round(video_info.size_bytes / 1e6, 1),
+            "audio_mb": round(info.size_bytes / 1e6, 1),
         },
     )
     return info
@@ -272,5 +272,5 @@ def prepare_audio(video: Path, meeting_folder: Path, limits: BlockLimits) -> lis
         path = folder / f"bloque_{i:03d}{EXTENSION}"
         _encode(audio, path, start_s=span.start_s, duration_s=span.duration_s)
         blocks.append(AudioBlock(path=path, start_s=span.start_s, end_s=span.end_s))
-    log.info("audio dividido en bloques", extra={"bloques": len(blocks)})
+    log.info("audio dividido en bloques", extra={"blocks": len(blocks)})
     return blocks

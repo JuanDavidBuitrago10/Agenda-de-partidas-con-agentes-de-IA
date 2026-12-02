@@ -22,12 +22,12 @@ from qa_stories.agents import qa as agente_qa
 from qa_stories.agents.client import AgentName, ModelError, create_chat_model
 from qa_stories.agents.qa_tools import create_tools, shared_connection
 from qa_stories.agents.structurer import NonJsonResponse
-from qa_stories.config import Configuracion, ConfiguracionIncompleta, activar_trazas
+from qa_stories.config import Settings, MissingSetting, enable_tracing
 from qa_stories.domain.validation import InvalidOutput
 from qa_stories.ingestion import ModeUnavailable, create_source
 from qa_stories.ingestion.base import InvalidMeetingId, MeetingNotFound
 from qa_stories.ingestion.web_videos import WebVideosError, WebVideosSource, id_from_name
-from qa_stories.logs import configurar_logs
+from qa_stories.logs import configure_logging
 from qa_stories.persistence.db import DatabaseUnavailable, apply_migrations, connect
 from qa_stories.persistence.embeddings import (
     EmbeddingGenerator,
@@ -49,40 +49,40 @@ app = typer.Typer(
 )
 
 
-class ModoCli(StrEnum):
+class CliMode(StrEnum):
     simulado = "simulado"
     real = "real"
     web_videos = "web-videos"
 
 
 @app.callback()
-def principal() -> None:
+def main_callback() -> None:
     """Se ejecuta antes de cualquier comando."""
-    configurar_logs(Configuracion().nivel_log)
-    activar_trazas()
+    configure_logging(Settings().log_level)
+    enable_tracing()
 
 
 @app.command("ingest")
 def ingest(
-    reunion: Annotated[
+    meeting: Annotated[
         str,
         typer.Option(
             "--reunion",
             help="ID de la reunión (sim-2611, conferenceRecords/... o el ID de qa videos).",
         ),
     ],
-    modo: Annotated[
-        ModoCli | None,
+    mode: Annotated[
+        CliMode | None,
         typer.Option("--modo", help="De dónde sale la reunión. Por defecto, QA_MODO."),
     ] = None,
 ) -> None:
     """Paso de ingesta (RF-01 a RF-03): copia la reunión a data/meetings/<id>/."""
-    config = Configuracion()
-    modo_efectivo = modo.value if modo is not None else config.modo
+    config = Settings()
+    effective_mode = mode.value if mode is not None else config.mode
     try:
-        fuente = create_source(modo_efectivo, config)
-        resultado = pipeline.ingerir(fuente, reunion, config.dir_datos)
-    except (ModeUnavailable, ConfiguracionIncompleta, WebVideosError) as error:
+        source = create_source(effective_mode, config)
+        result = pipeline.ingest(source, meeting, config.data_dir)
+    except (ModeUnavailable, MissingSetting, WebVideosError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     except (MeetingNotFound, InvalidMeetingId) as error:
@@ -94,36 +94,36 @@ def ingest(
         )
         raise typer.Exit(code=1) from error
 
-    for part in resultado.meetings:
-        if part.sin_cambios:
+    for part in result.meetings:
+        if part.unchanged:
             typer.echo(
-                f"Reunión {part.meeting_id}: sin cambios, ya estaba ingerida en {part.carpeta}."
+                f"Reunión {part.meeting_id}: sin cambios, ya estaba ingerida en {part.folder}."
             )
         else:
             typer.echo(
-                f"Reunión {part.meeting_id}: {len(part.archivos_escritos)} archivo(s) "
-                f"escrito(s) en {part.carpeta}: {', '.join(part.archivos_escritos)}"
+                f"Reunión {part.meeting_id}: {len(part.files_written)} archivo(s) "
+                f"escrito(s) en {part.folder}: {', '.join(part.files_written)}"
             )
-    for omitida in resultado.skipped:
-        typer.echo(f"Reunión {omitida.meeting_id}: omitida, {omitida.reason}.")
-    if resultado.entries_outside_recordings:
+    for skipped_item in result.skipped:
+        typer.echo(f"Reunión {skipped_item.meeting_id}: omitida, {skipped_item.reason}.")
+    if result.entries_outside_recordings:
         typer.echo(
-            f"Aviso: {resultado.entries_outside_recordings} entrada(s) del transcript "
+            f"Aviso: {result.entries_outside_recordings} entrada(s) del transcript "
             "quedaron fuera de toda grabación y no se ingirieron."
         )
-    if not resultado.meetings:
-        typer.echo(f"La llamada {resultado.id_llamada} no tiene grabaciones listas.")
+    if not result.meetings:
+        typer.echo(f"La llamada {result.call_id} no tiene grabaciones listas.")
 
 
 @app.command("videos")
 def videos() -> None:
     """Lista los videos del servicio web-videos con el ID de reunión de cada uno."""
-    config = Configuracion()
+    config = Settings()
     try:
-        fuente = create_source("web-videos", config)
-        assert isinstance(fuente, WebVideosSource)
-        items = fuente.list_videos()
-    except (ConfiguracionIncompleta, WebVideosError) as error:
+        source = create_source("web-videos", config)
+        assert isinstance(source, WebVideosSource)
+        items = source.list_videos()
+    except (MissingSetting, WebVideosError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     if not items:
@@ -135,7 +135,7 @@ def videos() -> None:
         )
 
 
-def crear_transcriptor(config: Configuracion) -> Transcriber | None:
+def create_transcriber(config: Settings) -> Transcriber | None:
     """Único punto donde se construye el transcriptor real. Las pruebas lo reemplazan.
 
     Devuelve ``None`` si no hay modelo configurado: la mayoría de reuniones
@@ -143,40 +143,40 @@ def crear_transcriptor(config: Configuracion) -> Transcriber | None:
     reunión sí hace falta transcribirla. Construirlo es barato: el modelo se
     carga la primera vez que se transcribe.
     """
-    if config.modelo_transcripcion is None:
+    if config.transcription_model is None:
         return None
     # Hoy QA_TRANSCRIPTOR solo admite "local"; el día que exista la API, aquí
     # se elige la clase según su valor.
     return LocalTranscriber(
-        config.modelo_transcripcion,
-        config.idioma_transcripcion,
-        config.dispositivo_transcripcion,
+        config.transcription_model,
+        config.transcription_language,
+        config.transcription_device,
     )
 
 
-def limites_bloque(config: Configuracion) -> BlockLimits:
+def block_limits(config: Settings) -> BlockLimits:
     return BlockLimits(
-        max_seconds=config.max_segundos_bloque,
-        max_bytes=config.max_mb_bloque * 1024 * 1024,
-        overlap_seconds=config.solape_segundos_bloque,
+        max_seconds=config.block_max_seconds,
+        max_bytes=config.block_max_mb * 1024 * 1024,
+        overlap_seconds=config.block_overlap_seconds,
     )
 
 
 @app.command("preprocesar")
-def preprocesar(
-    reunion: Annotated[str, typer.Option("--reunion", help="ID de la reunión ya ingerida.")],
+def preprocess(
+    meeting: Annotated[str, typer.Option("--reunion", help="ID de la reunión ya ingerida.")],
 ) -> None:
     """Línea de tiempo: voz (transcript de Meet o audio del video) y pantalla (RF-04 a RF-06)."""
-    config = Configuracion()
+    config = Settings()
     try:
-        resultado = pipeline.preprocesar(
-            reunion,
-            config.dir_datos,
-            config.zona,
-            transcriptor=crear_transcriptor(config),
-            limites=limites_bloque(config),
+        result = pipeline.preprocess(
+            meeting,
+            config.data_dir,
+            config.tz,
+            transcriber=create_transcriber(config),
+            limits=block_limits(config),
         )
-    except pipeline.PreprocesamientoNoDisponible as error:
+    except pipeline.PreprocessingUnavailable as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     except (
@@ -191,45 +191,45 @@ def preprocesar(
         typer.echo(f"Error: los datos ingeridos no tienen el formato esperado.\n{error}", err=True)
         raise typer.Exit(code=1) from error
 
-    estado = "sin cambios" if resultado.sin_cambios else "guardada"
+    state = "sin cambios" if result.unchanged else "guardada"
     typer.echo(
-        f"Línea de tiempo de {resultado.meeting_id} {estado}: {resultado.events} eventos "
-        f"({resultado.eventos_voz} de voz, {resultado.eventos_pantalla} de pantalla) "
-        f"en {resultado.ruta}"
+        f"Línea de tiempo de {result.meeting_id} {state}: {result.events} eventos "
+        f"({result.voice_events} de voz, {result.screen_events} de pantalla) "
+        f"en {result.ruta}"
     )
 
     # RF-06: la línea de tiempo también va a la tabla eventos, antes del agente.
     if config.database_url:
-        with _abrir_base(config) as connection:
-            pipeline.registrar_eventos(resultado.meeting_id, config.dir_datos, connection)
-        typer.echo(f"Eventos de {resultado.meeting_id} guardados en la base.")
+        with _open_db(config) as connection:
+            pipeline.register_events(result.meeting_id, config.data_dir, connection)
+        typer.echo(f"Eventos de {result.meeting_id} guardados en la base.")
     else:
         typer.echo(
             "Aviso: QA_DATABASE_URL no está configurada; los eventos no se guardaron en la base."
         )
 
 
-def crear_modelo(config: Configuracion, agent: AgentName) -> BaseChatModel:
+def create_model(config: Settings, agent: AgentName) -> BaseChatModel:
     """Único punto donde la CLI construye un modelo real. Las pruebas lo reemplazan."""
     return create_chat_model(config, agent)
 
 
 @app.command("estructurar")
 def structure(
-    reunion: Annotated[str, typer.Option("--reunion", help="ID de la reunión preprocesada.")],
+    meeting: Annotated[str, typer.Option("--reunion", help="ID de la reunión preprocesada.")],
 ) -> None:
     """Llama al agente y valida; imprime el resultado y lo deja en disco (no en la base)."""
-    config = Configuracion()
+    config = Settings()
     try:
-        model = crear_modelo(config, "estructurador")
-        resultado = pipeline.structure(
-            reunion,
-            config.dir_datos,
+        model = create_model(config, "structurer")
+        result = pipeline.structure(
+            meeting,
+            config.data_dir,
             model,
-            config.max_intentos_estructurador,
-            config.max_reintentos_llm,
+            config.structurer_max_attempts,
+            config.max_llm_retries,
         )
-    except ConfiguracionIncompleta as error:
+    except MissingSetting as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     except (
@@ -242,36 +242,36 @@ def structure(
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from error
 
-    typer.echo(resultado.model_dump_json(indent=2))
+    typer.echo(result.model_dump_json(indent=2))
 
     # Resumen legible por stderr, para no ensuciar el JSON de stdout.
-    validacion = resultado.validacion
-    for valido in validacion.valid:
-        r = valido.record
-        tramos = ", ".join(f"{s.start}-{s.end}" for s in r.segments)
-        marca = "  [revisión]" if valido.needs_review else ""
-        typer.echo(f"{r.story_id}: {r.title} ({tramos}){marca}", err=True)
-    for tramo in validacion.unassigned:
-        typer.echo(f"Sin asignar {tramo.start}-{tramo.end}: {tramo.reason}", err=True)
-    for rechazo in validacion.rejected:
+    validation = result.validation
+    for valid_item in validation.valid:
+        r = valid_item.record
+        spans = ", ".join(f"{s.start}-{s.end}" for s in r.segments)
+        mark = "  [revisión]" if valid_item.needs_review else ""
+        typer.echo(f"{r.story_id}: {r.title} ({spans}){mark}", err=True)
+    for span in validation.unassigned:
+        typer.echo(f"Sin asignar {span.start}-{span.end}: {span.reason}", err=True)
+    for rejection in validation.rejected:
         typer.echo(
-            f"RECHAZADO {rechazo.section}[{rechazo.index}] {rechazo.story_id or ''}: "
-            + "; ".join(rechazo.reasons),
+            f"RECHAZADO {rejection.section}[{rejection.index}] {rejection.story_id or ''}: "
+            + "; ".join(rejection.reasons),
             err=True,
         )
-    tokens = sum(c.input_tokens + c.output_tokens for c in resultado.usage)
-    typer.echo(f"Intentos: {resultado.attempts}. Tokens: {tokens}.", err=True)
+    tokens = sum(c.input_tokens + c.output_tokens for c in result.usage)
+    typer.echo(f"Intentos: {result.attempts}. Tokens: {tokens}.", err=True)
 
 
 # --- Base de datos (fase 4) --------------------------------------------------------------
 
 
 @contextmanager
-def _abrir_base(config: Configuracion) -> Iterator[DbConnection]:
+def _open_db(config: Settings) -> Iterator[DbConnection]:
     """Conecta, aplica migraciones pendientes y cierra al terminar."""
     try:
-        connection = connect(config.requerir("database_url"))
-    except (ConfiguracionIncompleta, DatabaseUnavailable) as error:
+        connection = connect(config.require("database_url"))
+    except (MissingSetting, DatabaseUnavailable) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     try:
@@ -281,32 +281,32 @@ def _abrir_base(config: Configuracion) -> Iterator[DbConnection]:
         connection.close()
 
 
-def crear_embeddings(config: Configuracion) -> EmbeddingGenerator:
+def create_embeddings(config: Settings) -> EmbeddingGenerator:
     """Único punto donde se construye el generador real. Las pruebas lo reemplazan."""
     return RemoteEmbeddings.from_config(config)
 
 
 @app.command("migrar")
-def migrar() -> None:
+def migrate() -> None:
     """Aplica las migraciones pendientes de la base."""
-    config = Configuracion()
-    with _abrir_base(config):
+    config = Settings()
+    with _open_db(config):
         pass  # _abrir_base ya aplicó las migraciones
     typer.echo("Base de datos al día.")
 
 
 @app.command("guardar")
-def guardar(
-    reunion: Annotated[str, typer.Option("--reunion", help="ID de la reunión estructurada.")],
+def save(
+    meeting: Annotated[str, typer.Option("--reunion", help="ID de la reunión estructurada.")],
 ) -> None:
     """Persiste registros, eventos y fragmentos con embeddings (RF-09)."""
-    config = Configuracion()
+    config = Settings()
     try:
         # Primero la base: sin ella no hay dónde guardar, y es el error más útil.
-        with _abrir_base(config) as connection:
-            embeddings = crear_embeddings(config)
-            summary = pipeline.guardar(reunion, config.dir_datos, connection, embeddings)
-    except ConfiguracionIncompleta as error:
+        with _open_db(config) as connection:
+            embeddings = create_embeddings(config)
+            summary = pipeline.save(meeting, config.data_dir, connection, embeddings)
+    except MissingSetting as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     except (MeetingNotFound, InvalidMeetingId, WrongDimension) as error:
@@ -322,9 +322,9 @@ def guardar(
 
 @app.command("run")
 def run(
-    reunion: Annotated[str, typer.Option("--reunion", help="ID de la llamada.")],
-    modo: Annotated[
-        ModoCli | None,
+    meeting: Annotated[str, typer.Option("--reunion", help="ID de la llamada.")],
+    mode: Annotated[
+        CliMode | None,
         typer.Option("--modo", help="De dónde sale la reunión. Por defecto, QA_MODO."),
     ] = None,
 ) -> None:
@@ -333,42 +333,42 @@ def run(
     El orden está fijo aquí (no hay agente orquestador). Se procesa cada
     grabación de la llamada como una reunión.
     """
-    config = Configuracion()
+    config = Settings()
     try:
-        fuente = create_source(modo.value if modo is not None else config.modo, config)
-        model = crear_modelo(config, "estructurador")
-        embeddings = crear_embeddings(config)
-        transcriptor = crear_transcriptor(config)
-        with _abrir_base(config) as connection:
-            llamada = pipeline.ingerir(fuente, reunion, config.dir_datos)
-            if not llamada.meetings:
-                typer.echo(f"La llamada {llamada.id_llamada} no tiene grabaciones listas.")
-            for part in llamada.meetings:
-                rid = part.meeting_id
-                timeline = pipeline.preprocesar(
-                    rid,
-                    config.dir_datos,
-                    config.zona,
-                    transcriptor=transcriptor,
-                    limites=limites_bloque(config),
+        source = create_source(mode.value if mode is not None else config.mode, config)
+        model = create_model(config, "structurer")
+        embeddings = create_embeddings(config)
+        transcriber = create_transcriber(config)
+        with _open_db(config) as connection:
+            call = pipeline.ingest(source, meeting, config.data_dir)
+            if not call.meetings:
+                typer.echo(f"La llamada {call.call_id} no tiene grabaciones listas.")
+            for part in call.meetings:
+                mid = part.meeting_id
+                preprocessed = pipeline.preprocess(
+                    mid,
+                    config.data_dir,
+                    config.tz,
+                    transcriber=transcriber,
+                    limits=block_limits(config),
                 )
-                pipeline.registrar_eventos(rid, config.dir_datos, connection)
-                estructura = pipeline.structure(
-                    rid,
-                    config.dir_datos,
+                pipeline.register_events(mid, config.data_dir, connection)
+                structuring = pipeline.structure(
+                    mid,
+                    config.data_dir,
                     model,
-                    config.max_intentos_estructurador,
-                    config.max_reintentos_llm,
+                    config.structurer_max_attempts,
+                    config.max_llm_retries,
                 )
-                summary = pipeline.guardar(rid, config.dir_datos, connection, embeddings)
+                summary = pipeline.save(mid, config.data_dir, connection, embeddings)
                 typer.echo(
-                    f"Reunión {rid}: {timeline.events} eventos, "
+                    f"Reunión {mid}: {preprocessed.events} eventos, "
                     f"{summary.records} historia(s) guardada(s) "
                     f"({summary.in_review} para revisión), "
-                    f"{len(estructura.validacion.rejected)} rechazada(s), "
+                    f"{len(structuring.validation.rejected)} rechazada(s), "
                     f"{summary.chunks} fragmentos."
                 )
-    except (ModeUnavailable, ConfiguracionIncompleta, WebVideosError) as error:
+    except (ModeUnavailable, MissingSetting, WebVideosError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     except (
@@ -380,7 +380,7 @@ def run(
         WrongDimension,
         TextTooLong,
         EmbeddingsError,
-        pipeline.PreprocesamientoNoDisponible,
+        pipeline.PreprocessingUnavailable,
         InvalidTimeline,
         AudioError,
     ) as error:
@@ -393,14 +393,16 @@ def run(
 
 @app.command("ask")
 def ask(
-    question: Annotated[str, typer.Argument(help="Pregunta para el agente de QA.")],
+    question: Annotated[
+        str, typer.Argument(help="Pregunta para el agente de QA.", metavar="PREGUNTA")
+    ],
 ) -> None:
     """Pregunta al agente de QA desde la terminal. No guarda la conversación."""
-    config = Configuracion()
+    config = Settings()
     try:
-        model = crear_modelo(config, "qa")
-        embeddings = crear_embeddings(config)
-        with _abrir_base(config) as connection:
+        model = create_model(config, "qa")
+        embeddings = create_embeddings(config)
+        with _open_db(config) as connection:
             factory = shared_connection(connection)
 
             agent = agente_qa.build_agent(
@@ -408,18 +410,18 @@ def ask(
                 create_tools(factory, embeddings),
                 factory,
                 embeddings.model,
-                config.max_rondas_qa,
-                config.max_reintentos_llm,
+                config.qa_max_rounds,
+                config.max_llm_retries,
             )
-            for evento in agente_qa.respond(question, [], agent):
-                if isinstance(evento, agente_qa.TextEvent):
-                    typer.echo(evento.text, nl=False)
-                elif isinstance(evento, agente_qa.ToolEvent):
-                    h = evento.tool_use
+            for event in agente_qa.respond(question, [], agent):
+                if isinstance(event, agente_qa.TextEvent):
+                    typer.echo(event.text, nl=False)
+                elif isinstance(event, agente_qa.ToolEvent):
+                    h = event.tool_use
                     detalle = f"error: {h.error}" if h.error else f"{h.results} resultado(s)"
                     typer.echo(f"\n[herramienta] {h.name} {h.arguments} -> {detalle}", err=True)
             typer.echo("")
-    except ConfiguracionIncompleta as error:
+    except MissingSetting as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     except (ModelError, EmbeddingsError) as error:
@@ -432,13 +434,13 @@ def serve() -> None:
     """Levanta la API y la web de QA (QA_HOST:QA_PUERTO)."""
     import uvicorn
 
-    from qa_stories.api import crear_app
+    from qa_stories.api import create_app
 
-    config = Configuracion()
+    config = Settings()
     try:
-        config.requerir("database_url")
-    except ConfiguracionIncompleta as error:
+        config.require("database_url")
+    except MissingSetting as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
-    typer.echo(f"Web de QA en http://{config.host}:{config.puerto}  (API en /docs)")
-    uvicorn.run(crear_app(), host=config.host, port=config.puerto, log_level="warning")
+    typer.echo(f"Web de QA en http://{config.host}:{config.port}  (API en /docs)")
+    uvicorn.run(create_app(), host=config.host, port=config.port, log_level="warning")

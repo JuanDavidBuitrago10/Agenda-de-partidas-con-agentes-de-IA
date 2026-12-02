@@ -16,19 +16,19 @@ from qa_stories.preprocessing.timeline import build_timeline
 
 @pytest.fixture
 def timeline(dir_sim_2611: Path) -> Timeline:
-    reunion = read_meeting_folder(dir_sim_2611)
-    assert reunion.frames is not None
-    return build_timeline("sim-2611", reunion, reunion.frames, ZoneInfo("UTC"))
+    meeting = read_meeting_folder(dir_sim_2611)
+    assert meeting.frames is not None
+    return build_timeline("sim-2611", meeting, meeting.frames, ZoneInfo("UTC"))
 
 
 @pytest.fixture
-def validacion(timeline: Timeline) -> ValidationResult:
+def validation(timeline: Timeline) -> ValidationResult:
     return validate_output(json.dumps(reference_output()), timeline)
 
 
 @pytest.fixture
-def chunks(timeline: Timeline, validacion: ValidationResult) -> list[Chunk]:
-    return build_chunks(timeline, validacion.valid, validacion.unassigned)
+def chunks(timeline: Timeline, validation: ValidationResult) -> list[Chunk]:
+    return build_chunks(timeline, validation.valid, validation.unassigned)
 
 
 def de_tipo(chunks: list[Chunk], fragment_type: str) -> list[Chunk]:
@@ -59,15 +59,15 @@ def test_voz_lleva_hablante_y_rango(chunks: list[Chunk]) -> None:
     ],
 )
 def test_voz_asignada_por_segmento(chunks: list[Chunk], minute: str, historia: str | None) -> None:
-    voz = next(f for f in de_tipo(chunks, "voice") if f.start_minute == minute)
-    assert voz.story_id == historia
+    voice = next(f for f in de_tipo(chunks, "voice") if f.start_minute == minute)
+    assert voice.story_id == historia
 
 
 def test_pantalla_de_hu21_en_tramo_sin_asignar_no_se_asigna(chunks: list[Chunk]) -> None:
     # A las 15:25 la pantalla sigue en HU-21, pero lo dicho manda.
-    pantalla = next(f for f in de_tipo(chunks, "screen") if f.start_minute == "00:15:25")
-    assert pantalla.story_id is None
-    assert pantalla.end_minute is None  # última pantalla
+    screen = next(f for f in de_tipo(chunks, "screen") if f.start_minute == "00:15:25")
+    assert screen.story_id is None
+    assert screen.end_minute is None  # última pantalla
 
 
 def test_registro_partido_en_piezas(chunks: list[Chunk]) -> None:
@@ -83,17 +83,17 @@ def test_registro_partido_en_piezas(chunks: list[Chunk]) -> None:
 
 
 def test_tramo_sin_asignar_es_fragmento_sin_historia(chunks: list[Chunk]) -> None:
-    tramo = next(f for f in chunks if "sin asignar" in f.text)
-    assert tramo.type == "record"
-    assert tramo.story_id is None
-    assert "pendiente de revisar" in tramo.text
-    assert (tramo.start_minute, tramo.end_minute) == ("00:15:20", "00:16:20")
+    span = next(f for f in chunks if "sin asignar" in f.text)
+    assert span.type == "record"
+    assert span.story_id is None
+    assert "pendiente de revisar" in span.text
+    assert (span.start_minute, span.end_minute) == ("00:15:20", "00:16:20")
 
 
 def test_segmentos_solapados_gana_el_mas_reciente(timeline: Timeline) -> None:
     output = reference_output()
     output["stories"][1]["segments"] = [{"start": "00:03:00", "end": "00:09:05"}]
-    validacion = validate_output(json.dumps(output), timeline)
-    chunks = build_chunks(timeline, validacion.valid, validacion.unassigned)
-    voz = next(f for f in chunks if f.type == "voice" and f.start_minute == "00:03:15")
-    assert voz.story_id == "HU-20"
+    validation = validate_output(json.dumps(output), timeline)
+    chunks = build_chunks(timeline, validation.valid, validation.unassigned)
+    voice = next(f for f in chunks if f.type == "voice" and f.start_minute == "00:03:15")
+    assert voice.story_id == "HU-20"

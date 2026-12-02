@@ -46,7 +46,7 @@ from qa_stories.agents.client import (
 )
 from qa_stories.domain.models import StructurerOutput, Timeline
 
-AGENT_NAME = "estructurador"
+AGENT_NAME = "structurer"
 PROMPT_PATH = Path(__file__).parent / "prompts" / "structurer.md"
 
 # Algunos modelos envuelven el JSON en ```json ... ``` aunque se les pida que no.
@@ -84,22 +84,22 @@ def extract_json(text: str) -> str:
     return candidate
 
 
-def _text(respuesta: BaseMessage) -> str:
+def _text(reply: BaseMessage) -> str:
     """Contenido de texto de la respuesta (algunos proveedores lo mandan en bloques)."""
-    if isinstance(respuesta.content, str):
-        return respuesta.content
+    if isinstance(reply.content, str):
+        return reply.content
     return "".join(
         bloque.get("text", "") if isinstance(bloque, dict) else str(bloque)
-        for bloque in respuesta.content
+        for bloque in reply.content
     )
 
 
-@traceable(name="estructurador", run_type="chain", tags=["agente:estructurador"])
+@traceable(name="structurer", run_type="chain", tags=["agent:structurer"])
 def structure(
     timeline: Timeline,
     model: BaseChatModel,
     max_attempts: int,
-    max_reintentos_llm: int = 0,
+    max_llm_retries: int = 0,
 ) -> RawStructurerOutput:
     messages: list[BaseMessage] = [
         SystemMessage(content=load_prompt()),
@@ -110,9 +110,9 @@ def structure(
     chain: Runnable[Any, BaseMessage] = (
         model.with_retry(
             retry_if_exception_type=PROVIDER_ERRORS,
-            stop_after_attempt=max_reintentos_llm + 1,
+            stop_after_attempt=max_llm_retries + 1,
         )
-        if max_reintentos_llm > 0
+        if max_llm_retries > 0
         else model
     )
     record = UsageRecorder(AGENT_NAME)
@@ -125,10 +125,10 @@ def structure(
             metadata={"intento": attempt, "reunion_id": timeline.meeting_id},
         )
         try:
-            respuesta = chain.invoke(messages, config=config)
+            reply = chain.invoke(messages, config=config)
         except PROVIDER_ERRORS as error:
             raise ModelError(f"Falló la llamada al modelo del estructurador: {error}") from error
-        text = _text(respuesta)
+        text = _text(reply)
         if not text.strip():
             raise ModelError("El modelo del estructurador devolvió una respuesta vacía")
         try:

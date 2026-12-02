@@ -37,12 +37,12 @@ def tools(connection: DbConnection, base_con_sim_2611: Path) -> dict[str, BaseTo
 
 def ejecutar(tools: dict[str, BaseTool], name: str, **args: Any) -> tuple[Any, ToolUse]:
     """Invoca como lo hace el nodo de herramientas: con una llamada (``tool_call``)."""
-    mensaje = tools[name].invoke(
+    message = tools[name].invoke(
         {"type": "tool_call", "name": name, "args": args, "id": "llamada-1"}
     )
-    assert isinstance(mensaje, ToolMessage)
-    assert isinstance(mensaje.artifact, ToolUse)
-    return json.loads(str(mensaje.content)), mensaje.artifact
+    assert isinstance(message, ToolMessage)
+    assert isinstance(message.artifact, ToolUse)
+    return json.loads(str(message.content)), message.artifact
 
 
 def test_esquemas_pydantic_para_el_modelo(tools: dict[str, BaseTool]) -> None:

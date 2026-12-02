@@ -1,167 +1,183 @@
-"""Configuración del proyecto con pydantic-settings (RNF-02, RNF-03).
+"""Project settings with pydantic-settings (RNF-02, RNF-03).
 
-Decisiones:
+Decisions:
 
-- Todo se lee de variables de entorno con prefijo ``QA_`` (o de un archivo
-  ``.env`` local, que nunca se versiona). El prefijo evita choques con
-  variables de otras herramientas.
-- RNF-03 prohíbe escribir nombres de modelos en el código. Por eso los campos
-  de modelos **no tienen valor por defecto real**: valen ``None`` y quien los
-  use llama a :meth:`Configuracion.requerir`, que falla con un mensaje claro si
-  falta la variable. Los valores sugeridos viven solo en ``.env.example``.
-- Las llaves de API son ``SecretStr``: no aparecen en logs, ``repr`` ni
-  tracebacks. Solo ``requerir`` las revela, en el punto donde se usan.
-- Proveedor de LLM: OpenRouter (API compatible con OpenAI). La URL no es un
-  secreto ni un nombre de modelo, así que sí tiene valor por defecto.
+- Everything is read from environment variables prefixed ``QA_`` (or from a
+  local ``.env`` file, never versioned). The prefix avoids clashes with other
+  tools' variables.
+- Field names are English (team rule: code in English) but the variables keep
+  their Spanish names, because people type them in their ``.env``: each field
+  declares its variable as ``validation_alias``. ``populate_by_name`` lets the
+  code and the tests pass fields by their Python name.
+- RNF-03 forbids model names in the code. Model fields therefore have **no
+  real default**: they are ``None`` and whoever uses them calls
+  :meth:`Settings.require`, which fails with a clear message naming the missing
+  variable. Suggested values live only in ``.env.example``.
+- API keys are ``SecretStr``: they never show up in logs, ``repr`` or
+  tracebacks. Only ``require`` reveals them, where they are used.
+- LLM provider: OpenRouter (OpenAI-compatible API). Its URL is neither a
+  secret nor a model name, so it has a default.
 """
 
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-Modo = Literal["simulado", "real", "web-videos"]
+# Values the person types (QA_MODO, qa ingest --modo): they stay in Spanish.
+Mode = Literal["simulado", "real", "web-videos"]
 
 
-class ConfiguracionIncompleta(RuntimeError):
-    """Falta una variable de entorno necesaria para el paso que se ejecuta."""
+class MissingSetting(RuntimeError):
+    """An environment variable needed by the running step is missing."""
 
 
-class Configuracion(BaseSettings):
+def _env(variable: str, default: Any = None, **constraints: Any) -> Any:
+    """A field read from ``QA_<variable>``."""
+    return Field(default=default, validation_alias=f"QA_{variable}", **constraints)
+
+
+class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="QA_",
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
     )
 
-    # --- Fuente de la reunión -------------------------------------------------
-    # El modo solo decide qué implementación de FuenteDeReunion usa el pipeline.
-    modo: Modo = "simulado"
+    # --- Meeting source -----------------------------------------------------------
+    # The mode only decides which MeetingSource implementation the pipeline gets.
+    mode: Mode = _env("MODO", "simulado")
 
-    # --- Logs (RNF-04) -------------------------------------------------------------
-    nivel_log: str = "INFO"
+    # --- Logs (RNF-04) ---------------------------------------------------------------
+    log_level: str = _env("NIVEL_LOG", "INFO")
 
-    # --- Zona horaria ---------------------------------------------------------------
-    # Solo decide la fecha de cada reunión (una grabación a las 20:00 en Bogotá ya
-    # es el día siguiente en UTC). Los minutos siempre son relativos al video.
-    zona_horaria: str = "UTC"
+    # --- Time zone -----------------------------------------------------------------
+    # Only decides each meeting's date (a recording at 20:00 in Bogotá is already
+    # the next day in UTC). Minutes are always relative to the video.
+    time_zone: str = _env("ZONA_HORARIA", "UTC")
 
-    # --- Rutas ----------------------------------------------------------------
-    dir_fixtures: Path = Path("fixtures/meetings")
-    dir_datos: Path = Path("data")
+    # --- Paths -----------------------------------------------------------------------
+    fixtures_dir: Path = _env("DIR_FIXTURES", Path("fixtures/meetings"))
+    data_dir: Path = _env("DIR_DATOS", Path("data"))
 
-    # --- Base de datos (fase 4) -------------------------------------------------
-    # Sin valor por defecto: la cadena incluye credenciales.
-    database_url: str | None = None
+    # --- Database (phase 4) ----------------------------------------------------------
+    # No default: the connection string includes credentials.
+    database_url: str | None = _env("DATABASE_URL")
 
-    # --- Modelos de IA (RNF-03) ---------------------------------------------------
-    modelo_estructurador: str | None = None
-    modelo_vision: str | None = None
-    modelo_qa: str | None = None
-    modelo_embeddings: str | None = None
+    # --- AI models (RNF-03) ----------------------------------------------------------
+    structurer_model: str | None = _env("MODELO_ESTRUCTURADOR")
+    vision_model: str | None = _env("MODELO_VISION")
+    qa_model: str | None = _env("MODELO_QA")
+    embeddings_model: str | None = _env("MODELO_EMBEDDINGS")
 
-    # --- Servicio web-videos (ingesta/web_videos.py) -------------------------------
-    # Grabaciones de Meet subidas al servicio de videos del equipo (QA_MODO=web-videos).
-    # Sin valores por defecto: la URL cambia según quién lo aloje y la llave es secreta.
-    web_videos_url: str | None = None
-    web_videos_api_key: SecretStr | None = None
+    # --- web-videos service (ingestion/web_videos.py) ---------------------------------
+    # Meet recordings uploaded to the team's video service (QA_MODO=web-videos).
+    # No defaults: the URL depends on who hosts it and the key is secret.
+    web_videos_url: str | None = _env("WEB_VIDEOS_URL")
+    web_videos_api_key: SecretStr | None = _env("WEB_VIDEOS_API_KEY")
 
-    # --- OpenRouter (fase 3) --------------------------------------------------------
-    openrouter_api_key: SecretStr | None = None
-    openrouter_url: str = "https://openrouter.ai/api/v1"
+    # --- OpenRouter (phase 3) --------------------------------------------------------
+    openrouter_api_key: SecretStr | None = _env("OPENROUTER_API_KEY")
+    openrouter_url: str = _env("OPENROUTER_URL", "https://openrouter.ai/api/v1")
 
-    # --- Reintentos ante fallos transitorios del proveedor ----------------------------
-    # Timeouts, 429, 5xx: los reintenta el código con espera exponencial
-    # (ModelRetryMiddleware / ToolRetryMiddleware). No confundir con las rondas del agente.
-    max_reintentos_llm: int = Field(default=2, ge=0)
+    # --- Retries on transient provider failures -----------------------------------------
+    # Timeouts, 429, 5xx: retried by the code with exponential backoff
+    # (ModelRetryMiddleware / ToolRetryMiddleware). Not to be confused with agent rounds.
+    max_llm_retries: int = _env("MAX_REINTENTOS_LLM", 2, ge=0)
 
-    # --- Estructurador --------------------------------------------------------------
-    # Temperatura 0: misma línea de tiempo, misma salida (en lo posible). El
-    # criterio de la fase 3 pide acertar 3 de 3 ejecuciones.
-    temperatura_estructurador: float = Field(default=0.0, ge=0, le=2)
-    max_tokens_estructurador: int = Field(default=8000, gt=0)
-    # Intentos para obtener JSON válido (RF-08): el primero + los reintentos con el error.
-    max_intentos_estructurador: int = Field(default=2, gt=0)
+    # --- Structurer --------------------------------------------------------------------
+    # Temperature 0: same timeline, same output (as far as possible). The phase 3
+    # criterion asks for 3 out of 3 runs.
+    structurer_temperature: float = _env("TEMPERATURA_ESTRUCTURADOR", 0.0, ge=0, le=2)
+    structurer_max_tokens: int = _env("MAX_TOKENS_ESTRUCTURADOR", 8000, gt=0)
+    # Attempts to get valid JSON (RF-08): the first one + retries showing the error.
+    structurer_max_attempts: int = _env("MAX_INTENTOS_ESTRUCTURADOR", 2, gt=0)
 
-    # --- Embeddings remotos (OpenRouter) ------------------------------------------------
-    # La dimensión debe coincidir con la columna vector(N) de la migración vigente.
-    dims_embeddings: int = Field(default=1024, gt=0)
-    # Tope de tokens por texto. Un texto más largo se rechaza: nunca se trunca en silencio.
-    max_tokens_embeddings: int = Field(default=8000, gt=0)
+    # --- Remote embeddings (OpenRouter) ---------------------------------------------------
+    # The dimension must match the vector(N) column of the current migration.
+    embeddings_dims: int = _env("DIMS_EMBEDDINGS", 1024, gt=0)
+    # Token cap per text. A longer text is rejected: never silently truncated.
+    embeddings_max_tokens: int = _env("MAX_TOKENS_EMBEDDINGS", 8000, gt=0)
 
-    # --- Audio para transcribir (preprocesamiento/audio.py) ----------------------------
-    # Si el audio extraído de un MP4 pasa de cualquiera de los dos máximos, se parte
-    # en bloques de igual duración, cada uno con este solape sobre el siguiente.
-    max_segundos_bloque: int = Field(default=600, gt=0)
-    max_mb_bloque: int = Field(default=20, gt=0)
-    # La unión corta en la mitad del solape: cada palabra cerca del corte conserva
-    # al menos la mitad del solape de contexto a cada lado.
-    solape_segundos_bloque: int = Field(default=10, ge=0)
+    # --- Audio to transcribe (preprocessing/audio.py) -------------------------------------
+    # If the audio extracted from an MP4 exceeds either maximum, it is split into
+    # equal-length blocks, each overlapping the next one by this many seconds.
+    block_max_seconds: int = _env("MAX_SEGUNDOS_BLOQUE", 600, gt=0)
+    block_max_mb: int = _env("MAX_MB_BLOQUE", 20, gt=0)
+    # The merge cuts in the middle of the overlap: each word near the cut keeps at
+    # least half the overlap of context on each side.
+    block_overlap_seconds: int = _env("SOLAPE_SEGUNDOS_BLOQUE", 10, ge=0)
 
-    # --- Transcripción del audio (preprocesamiento/transcripcion*.py) ---------------
-    # Motor: hoy solo "local" (faster-whisper). Una API remota se agregaría aquí.
-    transcriptor: Literal["local"] = "local"
-    # Sin valor por defecto (RNF-03): por ejemplo small, medium o large-v3.
-    modelo_transcripcion: str | None = None
-    idioma_transcripcion: str = "es"
-    dispositivo_transcripcion: Literal["cpu", "cuda", "auto"] = "cpu"
+    # --- Audio transcription (preprocessing/transcription*.py) ------------------------------
+    # Engine: only "local" (faster-whisper) today. A remote API would be added here.
+    transcriber: Literal["local"] = _env("TRANSCRIPTOR", "local")
+    # No default (RNF-03): for example small, medium or large-v3.
+    transcription_model: str | None = _env("MODELO_TRANSCRIPCION")
+    transcription_language: str = _env("IDIOMA_TRANSCRIPCION", "es")
+    transcription_device: Literal["cpu", "cuda", "auto"] = _env("DISPOSITIVO_TRANSCRIPCION", "cpu")
 
-    # --- Agente de QA (fase 5) --------------------------------------------------------
-    temperatura_qa: float = Field(default=0.0, ge=0, le=2)
-    max_tokens_qa: int = Field(default=2000, gt=0)
-    # Tope de rondas modelo → herramientas → modelo, para que un agente confundido
-    # no llame herramientas sin fin. Lo decide el código, no el modelo.
-    max_rondas_qa: int = Field(default=6, gt=0)
+    # --- QA agent (phase 5) ------------------------------------------------------------------
+    qa_temperature: float = _env("TEMPERATURA_QA", 0.0, ge=0, le=2)
+    qa_max_tokens: int = _env("MAX_TOKENS_QA", 2000, gt=0)
+    # Cap on model → tools → model rounds, so a confused agent does not call tools
+    # forever. The code decides it, not the model.
+    qa_max_rounds: int = _env("MAX_RONDAS_QA", 6, gt=0)
 
-    # --- API y web (fase 5) -------------------------------------------------------------
-    host: str = "127.0.0.1"
-    puerto: int = 8000
-    dir_web: Path = Path("web")
+    # --- API and web (phase 5) ------------------------------------------------------------
+    host: str = _env("HOST", "127.0.0.1")
+    port: int = _env("PUERTO", 8000)
+    web_dir: Path = _env("DIR_WEB", Path("web"))
 
-    @field_validator("zona_horaria")
+    @field_validator("time_zone")
     @classmethod
-    def _zona_existe(cls, valor: str) -> str:
+    def _zone_exists(cls, value: str) -> str:
         try:
-            ZoneInfo(valor)
+            ZoneInfo(value)
         except (ZoneInfoNotFoundError, ValueError) as error:
-            raise ValueError(f"Zona horaria desconocida: {valor!r}") from error
-        return valor
+            raise ValueError(f"Zona horaria desconocida: {value!r}") from error
+        return value
 
     @property
-    def zona(self) -> ZoneInfo:
-        return ZoneInfo(self.zona_horaria)
+    def tz(self) -> ZoneInfo:
+        return ZoneInfo(self.time_zone)
 
-    def requerir(self, campo: str) -> str:
-        """Devuelve el valor de un campo opcional o falla explicando qué falta.
+    @classmethod
+    def variable_of(cls, field: str) -> str:
+        """The environment variable of a field, e.g. ``qa_model`` → ``QA_MODELO_QA``."""
+        alias = cls.model_fields[field].validation_alias
+        return alias if isinstance(alias, str) else f"QA_{field.upper()}"
 
-        Se usa en el punto exacto donde el valor hace falta, así un paso que no
-        usa modelos (por ejemplo, la ingesta) no exige configurarlos.
+    def require(self, field: str) -> str:
+        """Returns an optional field's value or fails explaining what is missing.
+
+        It is called right where the value is needed, so a step that does not
+        use models (for example, ingestion) does not demand configuring them.
         """
-        valor = getattr(self, campo)
-        if isinstance(valor, SecretStr):
-            valor = valor.get_secret_value()
-        if valor is None or valor == "":
-            variable = f"{self.model_config.get('env_prefix', '')}{campo}".upper()
-            raise ConfiguracionIncompleta(
-                f"Falta la variable de entorno {variable}. Revisa .env.example."
+        value = getattr(self, field)
+        if isinstance(value, SecretStr):
+            value = value.get_secret_value()
+        if value is None or value == "":
+            raise MissingSetting(
+                f"Falta la variable de entorno {self.variable_of(field)}. Revisa .env.example."
             )
-        return str(valor)
+        return str(value)
 
 
 @lru_cache
-def obtener_configuracion() -> Configuracion:
-    """Instancia única por proceso. En pruebas se crea ``Configuracion()`` directo."""
-    return Configuracion()
+def get_settings() -> Settings:
+    """One instance per process. Tests create ``Settings()`` directly."""
+    return Settings()
 
 
-class ConfiguracionTrazas(BaseSettings):
-    """Variables de LangSmith. Llevan su prefijo propio (``LANGSMITH_``) porque las
-    lee directamente el SDK de LangSmith, no el proyecto."""
+class TracingSettings(BaseSettings):
+    """LangSmith variables. They keep their own prefix (``LANGSMITH_``) because the
+    LangSmith SDK reads them directly, not the project."""
 
     model_config = SettingsConfigDict(
         env_prefix="LANGSMITH_",
@@ -180,18 +196,19 @@ class ConfiguracionTrazas(BaseSettings):
     agent_environment: str | None = None
 
 
-def activar_trazas() -> bool:
-    """Copia ``LANGSMITH_*`` del ``.env`` al entorno del proceso.
+def enable_tracing() -> bool:
+    """Copies ``LANGSMITH_*`` from ``.env`` into the process environment.
 
-    pydantic-settings lee el ``.env`` pero no exporta nada a ``os.environ``, y el
-    SDK de LangSmith solo mira ``os.environ``. Lo que ya está en el entorno gana
-    (así ``tests/conftest.py`` puede apagar las trazas). Devuelve si quedan activas.
+    pydantic-settings reads ``.env`` but exports nothing to ``os.environ``, and
+    the LangSmith SDK only looks at ``os.environ``. What is already in the
+    environment wins (so ``tests/conftest.py`` can turn tracing off). Returns
+    whether tracing ends up enabled.
     """
-    trazas = ConfiguracionTrazas()
-    for campo in ConfiguracionTrazas.model_fields:
-        valor = getattr(trazas, campo)
-        if isinstance(valor, SecretStr):
-            valor = valor.get_secret_value()
-        if valor:
-            os.environ.setdefault(f"LANGSMITH_{campo.upper()}", str(valor))
+    tracing = TracingSettings()
+    for field in TracingSettings.model_fields:
+        value = getattr(tracing, field)
+        if isinstance(value, SecretStr):
+            value = value.get_secret_value()
+        if value:
+            os.environ.setdefault(f"LANGSMITH_{field.upper()}", str(value))
     return os.environ.get("LANGSMITH_TRACING", "").lower() == "true"

@@ -21,10 +21,10 @@ from qa_stories.ingestion.meet_models import ListTranscriptEntriesResponse
 from qa_stories.ingestion.simulated import SimulatedSource
 
 
-def recording(name: str, start: str, end: str | None, estado: str = "FILE_GENERATED") -> Any:
+def recording(name: str, start: str, end: str | None, state: str = "FILE_GENERATED") -> Any:
     data: dict[str, Any] = {
         "name": f"conferenceRecords/sim-2611/recordings/{name}",
-        "state": estado,
+        "state": state,
         "startTime": f"2026-11-26T15:{start}.000Z",
     }
     if end is not None:
@@ -51,12 +51,12 @@ def test_ids_de_grabacion_estables() -> None:
 
 
 def test_una_grabacion_conserva_todo(dir_sim_2611: Path) -> None:
-    division = split_by_recording("sim-2611", read_meeting_folder(dir_sim_2611))
-    assert [r.meeting_id for r in division.meetings] == ["sim-2611"]
-    unica = division.meetings[0].data
+    split = split_by_recording("sim-2611", read_meeting_folder(dir_sim_2611))
+    assert [r.meeting_id for r in split.meetings] == ["sim-2611"]
+    unica = split.meetings[0].data
     assert len(unica.transcript_entries.transcript_entries) == 30
     assert unica.frames is not None and len(unica.frames) == 10
-    assert division.entries_outside_recordings == 0
+    assert split.entries_outside_recordings == 0
 
 
 def test_dos_grabaciones_reparten_el_transcript(fixtures: Path) -> None:
@@ -66,9 +66,9 @@ def test_dos_grabaciones_reparten_el_transcript(fixtures: Path) -> None:
         recording("rec-b", "10:10", "18:40"),
         recording("rec-a", "00:00", "10:00"),
     )
-    division = split_by_recording("sim-2611", read_meeting_folder(fixtures / "sim-2611"))
+    split = split_by_recording("sim-2611", read_meeting_folder(fixtures / "sim-2611"))
 
-    primera, segunda = division.meetings
+    primera, segunda = split.meetings
     assert (primera.meeting_id, segunda.meeting_id) == ("sim-2611", "sim-2611-rec-2")
     assert primera.recording.name.endswith("rec-a")
     entradas_1 = primera.data.transcript_entries.transcript_entries
@@ -88,20 +88,20 @@ def test_entradas_en_la_pausa_se_informan(fixtures: Path) -> None:
         recording("rec-a", "00:00", "09:00"),
         recording("rec-b", "10:00", "18:40"),
     )
-    division = split_by_recording("sim-2611", read_meeting_folder(fixtures / "sim-2611"))
-    assert division.entries_outside_recordings == 2
+    split = split_by_recording("sim-2611", read_meeting_folder(fixtures / "sim-2611"))
+    assert split.entries_outside_recordings == 2
 
 
 def test_grabacion_no_lista_se_omite_sin_cambiar_la_numeracion(fixtures: Path) -> None:
     con_grabaciones(
         fixtures,
-        recording("rec-a", "00:00", "10:00", estado="STARTED"),
+        recording("rec-a", "00:00", "10:00", state="STARTED"),
         recording("rec-b", "10:10", "18:40"),
     )
-    division = split_by_recording("sim-2611", read_meeting_folder(fixtures / "sim-2611"))
-    assert [r.meeting_id for r in division.meetings] == ["sim-2611-rec-2"]
-    assert [o.meeting_id for o in division.skipped] == ["sim-2611"]
-    assert "STARTED" in division.skipped[0].reason
+    split = split_by_recording("sim-2611", read_meeting_folder(fixtures / "sim-2611"))
+    assert [r.meeting_id for r in split.meetings] == ["sim-2611-rec-2"]
+    assert [o.meeting_id for o in split.skipped] == ["sim-2611"]
+    assert "STARTED" in split.skipped[0].reason
 
 
 def test_ingesta_crea_una_carpeta_por_grabacion(fixtures: Path, tmp_path: Path) -> None:
@@ -111,13 +111,13 @@ def test_ingesta_crea_una_carpeta_por_grabacion(fixtures: Path, tmp_path: Path) 
         recording("rec-b", "10:10", "18:40"),
     )
     (fixtures / "sim-2611" / VIDEO_FILE).write_bytes(b"video de la primera")
-    dir_datos = tmp_path / "datos"
+    data_dir = tmp_path / "datos"
 
-    result = pipeline.ingerir(SimulatedSource(fixtures), "sim-2611", dir_datos)
+    result = pipeline.ingest(SimulatedSource(fixtures), "sim-2611", data_dir)
 
     assert [r.meeting_id for r in result.meetings] == ["sim-2611", "sim-2611-rec-2"]
-    primera = dir_datos / "meetings" / "sim-2611"
-    segunda = dir_datos / "meetings" / "sim-2611-rec-2"
+    primera = data_dir / "meetings" / "sim-2611"
+    segunda = data_dir / "meetings" / "sim-2611-rec-2"
     assert (primera / VIDEO_FILE).is_file()
     assert (primera / FRAMES_FILE).is_file()
     assert not (segunda / VIDEO_FILE).exists()
@@ -132,12 +132,12 @@ def test_ingesta_crea_una_carpeta_por_grabacion(fixtures: Path, tmp_path: Path) 
     )
     assert entradas_2.transcript_entries[0].text.startswith("Ahora la HU-21")
 
-    assert pipeline.ingerir(SimulatedSource(fixtures), "sim-2611", dir_datos).sin_cambios
+    assert pipeline.ingest(SimulatedSource(fixtures), "sim-2611", data_dir).unchanged
 
 
 def test_llamada_sin_grabaciones_listas(fixtures: Path, tmp_path: Path) -> None:
-    con_grabaciones(fixtures, recording("rec-a", "00:00", None, estado="STARTED"))
-    result = pipeline.ingerir(SimulatedSource(fixtures), "sim-2611", tmp_path / "datos")
+    con_grabaciones(fixtures, recording("rec-a", "00:00", None, state="STARTED"))
+    result = pipeline.ingest(SimulatedSource(fixtures), "sim-2611", tmp_path / "datos")
     assert result.meetings == []
     assert len(result.skipped) == 1
 
@@ -148,5 +148,5 @@ def test_grabaciones_solapadas_no_cuentan_doble(fixtures: Path) -> None:
         recording("rec-a", "00:00", "18:40"),
         recording("rec-b", "00:00", "18:40"),
     )
-    division = split_by_recording("sim-2611", read_meeting_folder(fixtures / "sim-2611"))
-    assert division.entries_outside_recordings == 0
+    split = split_by_recording("sim-2611", read_meeting_folder(fixtures / "sim-2611"))
+    assert split.entries_outside_recordings == 0

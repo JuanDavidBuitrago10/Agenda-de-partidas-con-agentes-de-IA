@@ -78,10 +78,10 @@ def id_mentioned(story_id: str, timeline: Timeline) -> bool:
     patron = re.compile(
         rf"(?:\bHU[-\s]?{numero}\b)|(?<![\w.,]){numero}(?![\w]|[.,]\d)", re.IGNORECASE
     )
-    for evento in timeline.events:
-        if isinstance(evento, ScreenEvent) and story_id in evento.visible_ids:
+    for event in timeline.events:
+        if isinstance(event, ScreenEvent) and story_id in event.visible_ids:
             return True
-        if isinstance(evento, VoiceEvent) and patron.search(evento.text):
+        if isinstance(event, VoiceEvent) and patron.search(event.text):
             return True
     return False
 
@@ -134,7 +134,7 @@ def _read_root(json_text: str) -> tuple[list[Any], list[Any]]:
 
 
 def validate_output(json_text: str, timeline: Timeline) -> ValidationResult:
-    stories, tramos = _read_root(json_text)
+    stories, spans = _read_root(json_text)
     valid: list[ValidatedRecord] = []
     rejected: list[Rejection] = []
     vistos: set[str] = set()
@@ -174,9 +174,9 @@ def validate_output(json_text: str, timeline: Timeline) -> ValidationResult:
         )
 
     unassigned: list[UnassignedSpan] = []
-    for index, elemento in enumerate(tramos):
+    for index, elemento in enumerate(spans):
         try:
-            tramo = UnassignedSpan.model_validate(elemento)
+            span = UnassignedSpan.model_validate(elemento)
         except ValidationError as error:
             rejected.append(
                 Rejection(
@@ -187,16 +187,16 @@ def validate_output(json_text: str, timeline: Timeline) -> ValidationResult:
                 )
             )
             continue
-        if time_to_seconds(tramo.start) > time_to_seconds(tramo.end):
+        if time_to_seconds(span.start) > time_to_seconds(span.end):
             rejected.append(
                 Rejection(
                     section="unassigned",
                     index=index,
                     story_id=None,
-                    reasons=[f"el tramo {tramo.start}–{tramo.end} termina antes de empezar"],
+                    reasons=[f"el tramo {span.start}–{span.end} termina antes de empezar"],
                 )
             )
             continue
-        unassigned.append(tramo)
+        unassigned.append(span)
 
     return ValidationResult(valid=valid, unassigned=unassigned, rejected=rejected)

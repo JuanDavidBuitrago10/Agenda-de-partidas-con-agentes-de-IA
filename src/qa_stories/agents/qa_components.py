@@ -124,10 +124,10 @@ class QaState(AgentState[Any]):
 # --- Ayudas --------------------------------------------------------------------------------
 
 
-def text_of(mensaje: BaseMessage) -> str:
-    if isinstance(mensaje.content, str):
-        return mensaje.content
-    return "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in mensaje.content)
+def text_of(message: BaseMessage) -> str:
+    if isinstance(message.content, str):
+        return message.content
+    return "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in message.content)
 
 
 def _turn_start(messages: list[AnyMessage]) -> int:
@@ -248,12 +248,10 @@ class Coordinate(AgentMiddleware[QaState, Any]):
 
     state_schema = QaState
 
-    def __init__(
-        self, marks_reader: Callable[[], EnvironmentMarks], modelo_embeddings: str
-    ) -> None:
+    def __init__(self, marks_reader: Callable[[], EnvironmentMarks], embeddings_model: str) -> None:
         super().__init__()
         self._marks_reader = marks_reader
-        self._embedding_model_name = modelo_embeddings
+        self._embedding_model_name = embeddings_model
 
     def before_agent(self, state: QaState, runtime: Runtime[Any]) -> dict[str, Any] | None:
         return self._coordinate(self._marks_reader())
@@ -332,9 +330,7 @@ class Plan(AgentMiddleware[QaState, Any]):
 
     state_schema = QaState
 
-    def __init__(
-        self, model: BaseChatModel, tools: list[BaseTool], max_reintentos_llm: int
-    ) -> None:
+    def __init__(self, model: BaseChatModel, tools: list[BaseTool], max_llm_retries: int) -> None:
         super().__init__()
         # ``json_schema`` (``response_format``) y no ``function_calling``: este último
         # fuerza la herramienta con ``tool_choice``, y modelos como Claude Sonnet 5.5
@@ -343,8 +339,8 @@ class Plan(AgentMiddleware[QaState, Any]):
             QaPlan, method="json_schema"
         )
         self._planner = (
-            structured.with_retry(stop_after_attempt=max_reintentos_llm + 1)
-            if max_reintentos_llm > 0
+            structured.with_retry(stop_after_attempt=max_llm_retries + 1)
+            if max_llm_retries > 0
             else structured
         )
         catalog = "\n".join(f"- `{h.name}`: {h.description}" for h in tools)
@@ -413,21 +409,21 @@ class Reason(AgentMiddleware[QaState, Any]):
     def before_model(self, state: QaState, runtime: Runtime[Any]) -> dict[str, Any] | None:
         return {"rounds": _turn_rounds(state["messages"]) + 1}
 
-    def system_prompt(self, estado: QaState, last: bool) -> str:
+    def system_prompt(self, state: QaState, last: bool) -> str:
         sections = [self._instructions]
-        if goal := estado.get("goal"):
+        if goal := state.get("goal"):
             sections.append(f"## Objetivo\n\n{goal.done_criterion}")
-        if (plan := estado.get("plan")) and plan.steps:
+        if (plan := state.get("plan")) and plan.steps:
             steps = "\n".join(
                 f"{i}. `{p.tool_use}`: {p.purpose}" for i, p in enumerate(plan.steps, 1)
             )
             sections.append(f"## Plan sugerido (puedes desviarte)\n\n{steps}")
-        if (perception := estado.get("perception")) and perception.observations:
+        if (perception := state.get("perception")) and perception.observations:
             sections.append(
                 "## Lo observado hasta ahora\n\n"
                 + "\n".join(f"- {o}" for o in perception.observations)
             )
-        if alerts := estado.get("alerts"):
+        if alerts := state.get("alerts"):
             sections.append("## Alertas\n\n" + "\n".join(f"- {a}" for a in alerts))
         if last:
             sections.append(
@@ -437,11 +433,11 @@ class Reason(AgentMiddleware[QaState, Any]):
         return "\n\n".join(sections)
 
     def _prepare(self, request: ModelRequest[Any]) -> ModelRequest[Any]:
-        estado: QaState = request.state  # type: ignore[assignment]
-        round_number = estado.get("rounds") or _turn_rounds(request.messages) + 1
+        state: QaState = request.state  # type: ignore[assignment]
+        round_number = state.get("rounds") or _turn_rounds(request.messages) + 1
         last = round_number >= self._max_rounds
         updates: dict[str, Any] = {
-            "system_message": SystemMessage(content=self.system_prompt(estado, last))
+            "system_message": SystemMessage(content=self.system_prompt(state, last))
         }
         if last:
             updates["tools"] = []
@@ -491,17 +487,17 @@ class Act(AgentMiddleware[QaState, Any]):
 
     @staticmethod
     def _record(
-        request: ToolCallRequest, respuesta: ToolMessage | Command[Any]
+        request: ToolCallRequest, reply: ToolMessage | Command[Any]
     ) -> ToolMessage | Command[Any]:
-        if not isinstance(respuesta, ToolMessage):
-            return respuesta
-        llamada = request.tool_call
-        if isinstance(respuesta.artifact, ToolUse):
-            record = respuesta.artifact
+        if not isinstance(reply, ToolMessage):
+            return reply
+        call = request.tool_call
+        if isinstance(reply.artifact, ToolUse):
+            record = reply.artifact
         else:
             record = ToolUse(
-                name=llamada["name"],
-                arguments=dict(llamada["args"]),
-                error=text_of(respuesta) if respuesta.status == "error" else None,
+                name=call["name"],
+                arguments=dict(call["args"]),
+                error=text_of(reply) if reply.status == "error" else None,
             )
-        return Command(update={"messages": [respuesta], "tools_used": [record]})
+        return Command(update={"messages": [reply], "tools_used": [record]})

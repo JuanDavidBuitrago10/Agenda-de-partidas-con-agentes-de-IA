@@ -71,18 +71,18 @@ class ScriptedModel(BaseChatModel):
             )
         self.llamadas.append(list(messages))
         self.herramientas_ofrecidas.append(tools)
-        respuesta = self.respuestas.pop(0)
-        if isinstance(respuesta, BaseException):
-            raise respuesta
-        if isinstance(respuesta, list):
+        reply = self.respuestas.pop(0)
+        if isinstance(reply, BaseException):
+            raise reply
+        if isinstance(reply, list):
             return AIMessage(
                 content="",
-                tool_calls=respuesta,
+                tool_calls=reply,
                 usage_metadata=_USO,  # type: ignore[arg-type]
                 response_metadata={"model_name": FAKE_MODEL},
             )
         return AIMessage(
-            content=respuesta,
+            content=reply,
             usage_metadata=_USO,  # type: ignore[arg-type]
             response_metadata={"model_name": FAKE_MODEL},
         )
@@ -94,9 +94,9 @@ class ScriptedModel(BaseChatModel):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
-        mensaje = self._next_message(messages, kwargs.get("tools", []))
+        message = self._next_message(messages, kwargs.get("tools", []))
         return ChatResult(
-            generations=[ChatGeneration(message=mensaje)],
+            generations=[ChatGeneration(message=message)],
             llm_output={"model_name": FAKE_MODEL},
         )
 
@@ -107,8 +107,8 @@ class ScriptedModel(BaseChatModel):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
-        mensaje = self._next_message(messages, kwargs.get("tools", []))
-        text = mensaje.text
+        message = self._next_message(messages, kwargs.get("tools", []))
+        text = message.text
         for i in range(0, len(text), 10):
             piece = ChatGenerationChunk(message=AIMessageChunk(content=text[i : i + 10]))
             if run_manager:
@@ -120,15 +120,15 @@ class ScriptedModel(BaseChatModel):
                 content="",
                 tool_call_chunks=[
                     {
-                        "id": llamada["id"],
-                        "name": llamada["name"],
-                        "args": json.dumps(llamada["args"]),
+                        "id": call["id"],
+                        "name": call["name"],
+                        "args": json.dumps(call["args"]),
                         "index": i,
                         "type": "tool_call_chunk",
                     }
-                    for i, llamada in enumerate(mensaje.tool_calls)
+                    for i, call in enumerate(message.tool_calls)
                 ],
-                usage_metadata=mensaje.usage_metadata,
+                usage_metadata=message.usage_metadata,
                 response_metadata={"model_name": FAKE_MODEL},
             )
         )

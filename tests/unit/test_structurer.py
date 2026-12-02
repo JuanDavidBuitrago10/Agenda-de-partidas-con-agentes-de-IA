@@ -26,9 +26,9 @@ JSON_VALIDO = json.dumps(reference_output(), ensure_ascii=False)
 
 @pytest.fixture
 def timeline(dir_sim_2611: Path) -> Timeline:
-    reunion = read_meeting_folder(dir_sim_2611)
-    assert reunion.frames is not None
-    return build_timeline("sim-2611", reunion, reunion.frames, ZoneInfo("UTC"))
+    meeting = read_meeting_folder(dir_sim_2611)
+    assert meeting.frames is not None
+    return build_timeline("sim-2611", meeting, meeting.frames, ZoneInfo("UTC"))
 
 
 def correr(
@@ -47,8 +47,8 @@ def test_prompt_vive_en_su_archivo() -> None:
 
 def test_prompt_incluye_el_esquema_del_contrato() -> None:
     prompt = load_prompt()
-    for campo in ("story_id", "segments", "test_cases", "unassigned", "id_confidence"):
-        assert campo in prompt
+    for field in ("story_id", "segments", "test_cases", "unassigned", "id_confidence"):
+        assert field in prompt
     assert '"additionalProperties": false' in prompt  # extra="forbid" llega al modelo
 
 
@@ -76,7 +76,7 @@ def test_devuelve_el_json_sin_validar(timeline: Timeline) -> None:
     assert json.loads(output.json_text) == reference_output()
     assert output.attempts == 1
     assert len(output.usage) == 1
-    assert output.usage[0].agent == "estructurador"
+    assert output.usage[0].agent == "structurer"
     assert output.usage[0].model == "modelo-falso"
     assert (output.usage[0].input_tokens, output.usage[0].output_tokens) == (100, 50)
 
@@ -113,7 +113,7 @@ def test_los_intentos_son_configurables(timeline: Timeline) -> None:
 
 def test_reintenta_fallos_transitorios_del_proveedor(timeline: Timeline) -> None:
     model = ScriptedModel(_caida(), JSON_VALIDO)
-    output = structurer.structure(timeline, model, 2, max_reintentos_llm=1)
+    output = structurer.structure(timeline, model, 2, max_llm_retries=1)
     assert output.attempts == 1  # el reintento transitorio no cuenta como intento de JSON
 
 

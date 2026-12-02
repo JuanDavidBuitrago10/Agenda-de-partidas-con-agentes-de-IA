@@ -166,7 +166,7 @@ primera conserva el ID de la llamada y las demás se llaman `<id>-rec-2`,
 `<id>-rec-3`, … Todos los minutos se miden desde el inicio de cada grabación,
 así que coinciden con el minuto del video.
 
-Los logs salen en JSON por stderr (una línea por evento, con `reunion_id`); el
+Los logs salen en JSON por stderr (una línea por evento, con `meeting_id`); el
 resumen para la persona sale por stdout. Para ver solo el resumen:
 `uv run qa ingest ... 2>/dev/null`.
 
@@ -233,12 +233,12 @@ API (documentación interactiva en `/docs`):
 
 | Método | Ruta | Qué devuelve |
 |---|---|---|
-| GET | `/historias` | Historias con sus reuniones y si alguna está en revisión |
-| GET | `/historias/{id}` | Registros por reunión y capturas clave |
-| GET | `/reuniones` | Reuniones procesadas |
-| POST | `/chat` | Respuesta del agente en streaming (SSE): `conversacion`, `texto`, `herramienta`, `fin`, `error` |
-| GET | `/conversaciones` | Conversaciones guardadas, la más reciente primero (`?limite=`, por defecto 50) |
-| GET | `/conversaciones/{id}` | Conversación guardada, con las herramientas usadas en cada respuesta |
+| GET | `/stories` | Historias con sus reuniones y si alguna está en revisión |
+| GET | `/stories/{id}` | Registros por reunión y capturas clave |
+| GET | `/meetings` | Reuniones procesadas |
+| POST | `/chat` | Respuesta del agente en streaming (SSE): `conversation`, `text`, `tool`, `end`, `error` |
+| GET | `/conversations` | Conversaciones guardadas, la más reciente primero (`?limit=`, por defecto 50) |
+| GET | `/conversations/{id}` | Conversación guardada, con las herramientas usadas en cada respuesta |
 
 El agente de QA solo tiene herramientas de lectura (`listar_historias`,
 `obtener_historia`, `buscar`, `ver_capturas`, cada una un `@tool` de LangChain con

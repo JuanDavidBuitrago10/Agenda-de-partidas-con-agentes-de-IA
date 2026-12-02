@@ -87,6 +87,6 @@ def apply_migrations(connection: psycopg.Connection[tuple[object, ...]]) -> list
             connection.execute(
                 "INSERT INTO applied_migrations (name) VALUES (%s)", (sql_file.name,)
             )
-        log.info("migración aplicada", extra={"migracion": sql_file.name})
+        log.info("migración aplicada", extra={"migration": sql_file.name})
         new_names.append(sql_file.name)
     return new_names

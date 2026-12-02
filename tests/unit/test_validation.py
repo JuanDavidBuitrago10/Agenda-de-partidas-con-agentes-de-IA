@@ -20,9 +20,9 @@ from qa_stories.preprocessing.timeline import build_timeline
 
 @pytest.fixture
 def timeline(dir_sim_2611: Path) -> Timeline:
-    reunion = read_meeting_folder(dir_sim_2611)
-    assert reunion.frames is not None
-    return build_timeline("sim-2611", reunion, reunion.frames, ZoneInfo("UTC"))
+    meeting = read_meeting_folder(dir_sim_2611)
+    assert meeting.frames is not None
+    return build_timeline("sim-2611", meeting, meeting.frames, ZoneInfo("UTC"))
 
 
 def validar(output: dict[str, Any], timeline: Timeline) -> Any:
@@ -39,11 +39,11 @@ def con_historia(index: int, **updates: Any) -> dict[str, Any]:
 
 
 def test_salida_de_referencia_es_valida(timeline: Timeline) -> None:
-    resultado = validar(reference_output(), timeline)
-    assert resultado.rejected == []
-    assert [v.record.story_id for v in resultado.valid] == ["HU-18", "HU-20", "HU-21"]
-    assert len(resultado.unassigned) == 1
-    assert resultado.in_review == []
+    result = validar(reference_output(), timeline)
+    assert result.rejected == []
+    assert [v.record.story_id for v in result.valid] == ["HU-18", "HU-20", "HU-21"]
+    assert len(result.unassigned) == 1
+    assert result.in_review == []
 
 
 # --- Regla 1: contrato ------------------------------------------------------------------
@@ -51,30 +51,30 @@ def test_salida_de_referencia_es_valida(timeline: Timeline) -> None:
 
 @pytest.mark.parametrize("story_id", ["HU18", "US-18", "hu-18"])
 def test_rechaza_id_mal_formado(timeline: Timeline, story_id: str) -> None:
-    resultado = validar(con_historia(0, story_id=story_id), timeline)
-    assert [r.story_id for r in resultado.rejected] == [story_id]
-    assert len(resultado.valid) == 2  # las otras historias siguen entrando
+    result = validar(con_historia(0, story_id=story_id), timeline)
+    assert [r.story_id for r in result.rejected] == [story_id]
+    assert len(result.valid) == 2  # las otras historias siguen entrando
 
 
 def test_rechaza_campos_fuera_del_contrato(timeline: Timeline) -> None:
-    resultado = validar(con_historia(1, prioridad="alta"), timeline)
-    assert resultado.rejected[0].story_id == "HU-20"
-    assert any("prioridad" in m for m in resultado.rejected[0].reasons)
+    result = validar(con_historia(1, prioridad="alta"), timeline)
+    assert result.rejected[0].story_id == "HU-20"
+    assert any("prioridad" in m for m in result.rejected[0].reasons)
 
 
 def test_rechaza_elemento_que_no_es_objeto(timeline: Timeline) -> None:
     output = reference_output()
     output["stories"].append("HU-22")
-    resultado = validar(output, timeline)
-    assert resultado.rejected[0].story_id is None
+    result = validar(output, timeline)
+    assert result.rejected[0].story_id is None
 
 
 # --- Regla 2: ID dicho o visible ---------------------------------------------------------
 
 
 def test_rechaza_id_que_no_aparece(timeline: Timeline) -> None:
-    resultado = validar(con_historia(2, story_id="HU-99"), timeline)
-    assert "HU-99 no se dice ni se ve" in resultado.rejected[0].reasons[0]
+    result = validar(con_historia(2, story_id="HU-99"), timeline)
+    assert "HU-99 no se dice ni se ve" in result.rejected[0].reasons[0]
 
 
 def test_id_visible_en_pantalla(timeline: Timeline) -> None:
@@ -108,46 +108,42 @@ def test_id_dicho_en_voz(text: str, esperado: bool) -> None:
 def test_rechaza_minuto_que_no_es_de_ningun_evento(timeline: Timeline) -> None:
     output = reference_output()
     output["stories"][0]["test_cases"][0]["minute"] = "00:02:41"
-    resultado = validar(output, timeline)
-    assert "00:02:41" in resultado.rejected[0].reasons[0]
+    result = validar(output, timeline)
+    assert "00:02:41" in result.rejected[0].reasons[0]
 
 
 def test_rechaza_captura_inexistente(timeline: Timeline) -> None:
-    resultado = validar(con_historia(0, key_screenshots=["frames/sim-2611/9999.png"]), timeline)
-    assert "9999.png" in resultado.rejected[0].reasons[0]
+    result = validar(con_historia(0, key_screenshots=["frames/sim-2611/9999.png"]), timeline)
+    assert "9999.png" in result.rejected[0].reasons[0]
 
 
 def test_reporta_todos_los_motivos_juntos(timeline: Timeline) -> None:
-    resultado = validar(
-        con_historia(0, story_id="HU-99", key_screenshots=["no-existe.png"]), timeline
-    )
-    assert len(resultado.rejected[0].reasons) == 2
+    result = validar(con_historia(0, story_id="HU-99", key_screenshots=["no-existe.png"]), timeline)
+    assert len(result.rejected[0].reasons) == 2
 
 
 # --- Regla 5: tramos coherentes ------------------------------------------------------------
 
 
 def test_rechaza_segmento_invertido(timeline: Timeline) -> None:
-    resultado = validar(
-        con_historia(1, segments=[{"start": "00:09:05", "end": "00:04:30"}]), timeline
-    )
-    assert "termina antes de empezar" in resultado.rejected[0].reasons[0]
+    result = validar(con_historia(1, segments=[{"start": "00:09:05", "end": "00:04:30"}]), timeline)
+    assert "termina antes de empezar" in result.rejected[0].reasons[0]
 
 
 def test_rechaza_tramo_sin_asignar_invertido(timeline: Timeline) -> None:
     output = reference_output()
     output["unassigned"][0].update(start="00:16:20", end="00:15:20")
-    resultado = validar(output, timeline)
-    assert resultado.unassigned == []
-    assert resultado.rejected[0].section == "unassigned"
+    result = validar(output, timeline)
+    assert result.unassigned == []
+    assert result.rejected[0].section == "unassigned"
 
 
 def test_rechaza_tramo_sin_asignar_mal_formado(timeline: Timeline) -> None:
     output = reference_output()
     output["unassigned"].append({"start": "15:20", "end": "00:16:20", "reason": "x"})
-    resultado = validar(output, timeline)
-    assert len(resultado.unassigned) == 1
-    assert resultado.rejected[0].section == "unassigned"
+    result = validar(output, timeline)
+    assert len(result.unassigned) == 1
+    assert result.rejected[0].section == "unassigned"
 
 
 # --- Regla 6: sin duplicados -------------------------------------------------------------
@@ -156,9 +152,9 @@ def test_rechaza_tramo_sin_asignar_mal_formado(timeline: Timeline) -> None:
 def test_rechaza_historia_duplicada(timeline: Timeline) -> None:
     output = reference_output()
     output["stories"].append(reference_output()["stories"][0])
-    resultado = validar(output, timeline)
-    assert len(resultado.valid) == 3
-    assert "repetida" in resultado.rejected[0].reasons[0]
+    result = validar(output, timeline)
+    assert len(result.valid) == 3
+    assert "repetida" in result.rejected[0].reasons[0]
 
 
 # --- Regla 7: revisión -------------------------------------------------------------------
@@ -168,10 +164,10 @@ def test_rechaza_historia_duplicada(timeline: Timeline) -> None:
 def test_confianza_baja_marca_para_revision(
     timeline: Timeline, confianza: float, needs_review: bool
 ) -> None:
-    resultado = validar(con_historia(0, id_confidence=confianza), timeline)
-    assert resultado.rejected == []
-    assert resultado.valid[0].needs_review is needs_review
-    assert (resultado.in_review == ["HU-18"]) is needs_review
+    result = validar(con_historia(0, id_confidence=confianza), timeline)
+    assert result.rejected == []
+    assert result.valid[0].needs_review is needs_review
+    assert (result.in_review == ["HU-18"]) is needs_review
 
 
 # --- Forma general -----------------------------------------------------------------------

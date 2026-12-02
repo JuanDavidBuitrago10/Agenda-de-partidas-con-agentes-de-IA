@@ -24,7 +24,7 @@ Proyecto de aprendizaje de agentes de IA. La especificación es
   conversación es la API (`api/app.py`).
 - Memoria de corto plazo = los `messages` de la conversación (`qa_conversations`): la API los carga
   y se los pasa al agente en cada pregunta; la web permite retomar una anterior
-  (`GET /conversaciones`). `Memory` solo reenvía preguntas y respuestas de turnos pasados, no
+  (`GET /conversations`). `Memory` solo reenvía preguntas y respuestas de turnos pasados, no
   resultados de herramientas. No hay memoria de largo plazo entre conversaciones.
 - Las herramientas reciben una fábrica de conexiones (`ConnectionFactory`): la API y la CLI prestan la
   suya con `nullcontext(conexion)`; `langgraph dev` abre una por llamada.
@@ -78,7 +78,7 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
   `preprocessing/local_transcription.py` e `ingestion/web_videos.py`.
 - Los nombres de archivo de una reunión (`ARCHIVO_*`) viven en `ingestion/base.py`; el pipeline
   nunca importa de `ingestion/simulated.py` ni de `ingestion/meet.py`.
-- El estado por reunión (`data/meetings/<id>/state.json`, `EstadoReunion` en `pipeline.py`)
+- El estado por reunión (`data/meetings/<id>/state.json`, `MeetingState` en `pipeline.py`)
   registra huellas de archivos y pasos terminados; cada paso nuevo lo actualiza.
 
 ## Reuniones y grabaciones
@@ -91,7 +91,7 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
 - La voz sale del transcript de Meet si trae entradas; si no, y hay `video.mp4`, se transcribe el
   audio (`pipeline._eventos_voz`, hablante `Desconocido`) y queda en `transcription.json`, que se
   reutiliza mientras no cambien el video ni el modelo. El transcriptor real se construye solo en
-  `cli.py: crear_transcriptor`; en pruebas se reemplaza `pipeline.prepare_audio` y se usa un
+  `cli.py: create_transcriber`; en pruebas se reemplaza `pipeline.prepare_audio` y se usa un
   `Transcriber` falso.
 - Video sin `frames.json` ni extractor ya no es error: la línea de tiempo queda sin pantalla.
 
@@ -99,9 +99,9 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
 
 - Todo sale de variables de entorno con prefijo `QA_` vía `config.py` (pydantic-settings).
 - **Ningún nombre de modelo de IA ni llave en el código**, tampoco como valor por defecto.
-  Usar `Configuracion.requerir("campo")` en el punto donde se necesita.
+  Usar `Settings.require("field")` en el punto donde se necesita.
 - Cada variable nueva se agrega a `.env.example` (hay una prueba que lo verifica).
-- Excepción al prefijo: `LANGSMITH_*` las lee el SDK de LangSmith. `config.py: activar_trazas()` las
+- Excepción al prefijo: `LANGSMITH_*` las lee el SDK de LangSmith. `config.py: enable_tracing()` las
   copia del `.env` al entorno; las pruebas las apagan (`LANGSMITH_TRACING=false`).
 - Embeddings remotos (OpenRouter, `persistence/embeddings.py: RemoteEmbeddings`, misma llave que
   el chat). `QA_DIMS_EMBEDDINGS` debe coincidir con la columna `vector(N)` de la migración vigente.
@@ -125,15 +125,17 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
   campos de los contratos y del JSON que intercambian las capas; tablas y columnas de Postgres;
   nombres de ramas de git (`feat/mp4-processing`, no `feat/procesamiento-mp4`).
 - **En español solo lo que ve o usa la persona**: mensajes de la CLI y de errores, textos de la
-  web, logs, los comandos y opciones de la CLI (`qa preprocesar --reunion`) y las variables
-  `QA_*`. Los campos de `config.py` van en inglés y se mapean a su `QA_*` con alias.
+  web y su ruta en la barra (`#/historias/<id>`), el texto de los logs, los comandos y opciones de
+  la CLI (`qa preprocesar --reunion`), los valores de `QA_MODO`/`--modo` y las variables
+  `QA_*`. La API (rutas, eventos del chat, JSON) va en inglés. Los campos de `config.py` van en inglés y se mapean a su `QA_*` con alias.
 - `web-videos/` es otro servicio y no se rige por esta regla.
 - Mientras dura la migración (rama `refactor/code-in-english`) conviven los dos idiomas; el
   código nuevo se escribe ya en inglés.
 - Comentar el *porqué* de las decisiones de arquitectura, no el *qué* evidente.
 - Tipos completos; mypy en modo estricto debe pasar.
 - Logs: `log = logging.getLogger(__name__)` y el procesamiento de una reunión dentro de
-  `with contexto_reunion(id):` (de `logs.py`), así cada línea JSON lleva el `reunion_id` (RNF-04).
+  `with meeting_context(id):` (de `logs.py`), así cada línea JSON lleva el `meeting_id` (RNF-04).
+  Las claves del JSON de log van en inglés (`at`, `level`, `message`…); el texto del mensaje, en español.
   Logs a stderr; la salida para la persona, a stdout.
 - Registrar los tokens de cada llamada a modelos por reunión (RNF-09): `UsageRecorder` se pasa
   como *callback* **por invocación**, nunca fijo en el modelo (que se comparte entre peticiones).

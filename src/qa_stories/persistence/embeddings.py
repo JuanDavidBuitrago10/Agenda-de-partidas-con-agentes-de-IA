@@ -29,7 +29,7 @@ from typing import Any, Literal
 from langchain_openai import OpenAIEmbeddings
 from pydantic import SecretStr
 
-from qa_stories.config import Configuracion
+from qa_stories.config import Settings
 
 # Estimación conservadora: en español un token ronda los 4 caracteres; con 3 se
 # sobreestima, así un texto aceptado nunca supera el límite real.
@@ -115,14 +115,14 @@ class RemoteEmbeddings(EmbeddingGenerator):
         self._clients: dict[InputType, Any] = {t: create(t) for t in ("document", "query")}
 
     @classmethod
-    def from_config(cls, config: Configuracion) -> "RemoteEmbeddings":
+    def from_config(cls, config: Settings) -> "RemoteEmbeddings":
         """Único punto donde se construye el generador real desde ``.env``."""
         return cls(
-            model=config.requerir("modelo_embeddings"),
-            api_key=config.requerir("openrouter_api_key"),
+            model=config.require("embeddings_model"),
+            api_key=config.require("openrouter_api_key"),
             url=config.openrouter_url,
-            dimension=config.dims_embeddings,
-            max_tokens=config.max_tokens_embeddings,
+            dimension=config.embeddings_dims,
+            max_tokens=config.embeddings_max_tokens,
         )
 
     @property

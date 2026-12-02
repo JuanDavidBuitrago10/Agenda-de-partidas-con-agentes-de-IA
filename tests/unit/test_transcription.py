@@ -163,7 +163,7 @@ def test_segmentos_vacios_se_descartan_y_el_resto_queda_en_orden() -> None:
 
 
 def test_transcribir_bloques_transcribe_cada_bloque_una_vez_y_une() -> None:
-    transcriptor = TranscriptorGuionado(
+    transcriber = TranscriptorGuionado(
         {
             "b0.ogg": [seg(10, 12, "hola"), seg(101, 103, "repetida")],
             "b1.ogg": [seg(1, 3, "repetida"), seg(50, 52, "chao")],
@@ -171,9 +171,9 @@ def test_transcribir_bloques_transcribe_cada_bloque_una_vez_y_une() -> None:
     )
     blocks = [block("b0.ogg", 0, 110), block("b1.ogg", 100, 200)]
 
-    events = transcribe_blocks(blocks, transcriptor)
+    events = transcribe_blocks(blocks, transcriber)
 
-    assert transcriptor.pedidos == [Path("b0.ogg"), Path("b1.ogg")]
+    assert transcriber.pedidos == [Path("b0.ogg"), Path("b1.ogg")]
     assert [(e.t, e.text) for e in events] == [
         ("00:00:10", "hola"),
         ("00:01:41", "repetida"),
@@ -222,7 +222,7 @@ def test_a_segmentos_acota_tiempos_negativos_o_invertidos() -> None:
 
 
 def test_transcriptor_local_no_carga_el_modelo_al_crearse() -> None:
-    transcriptor = LocalTranscriber("small", "es")
+    transcriber = LocalTranscriber("small", "es")
 
-    assert transcriptor.model == "small"
-    assert transcriptor._whisper is None
+    assert transcriber.model == "small"
+    assert transcriber._whisper is None

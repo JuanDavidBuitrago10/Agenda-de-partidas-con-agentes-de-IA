@@ -17,7 +17,7 @@ from tests.unit.fake_clients import ScriptedModel
 from tests.unit.reference_output import reference_output
 
 from qa_stories import pipeline
-from qa_stories.config import Configuracion
+from qa_stories.config import Settings
 from qa_stories.ingestion.simulated import SimulatedSource
 from qa_stories.persistence import repositories
 from qa_stories.persistence.embeddings import RemoteEmbeddings
@@ -30,7 +30,7 @@ def embeddings() -> RemoteEmbeddings:
     # La fixture global anula la llave en el entorno: se pasa la del .env explícitamente.
     if not LLAVE_CONFIGURADA:
         pytest.skip("QA_OPENROUTER_API_KEY no está en .env")
-    config = Configuracion(openrouter_api_key=LLAVE_CONFIGURADA)  # type: ignore[arg-type]
+    config = Settings(openrouter_api_key=LLAVE_CONFIGURADA)  # type: ignore[arg-type]
     return RemoteEmbeddings.from_config(config)
 
 
@@ -53,11 +53,11 @@ def test_buscar_devuelve_fragmentos_relevantes(
     debe_contener: str,
 ) -> None:
     data = tmp_path / "datos"
-    pipeline.ingerir(SimulatedSource(dir_sim_2611.parent), "sim-2611", data)
-    pipeline.preprocesar("sim-2611", data, ZoneInfo("UTC"))
-    respuesta = json.dumps(reference_output(), ensure_ascii=False)
-    pipeline.structure("sim-2611", data, ScriptedModel(respuesta), 2)
-    pipeline.guardar("sim-2611", data, connection, embeddings)  # type: ignore[arg-type]
+    pipeline.ingest(SimulatedSource(dir_sim_2611.parent), "sim-2611", data)
+    pipeline.preprocess("sim-2611", data, ZoneInfo("UTC"))
+    reply = json.dumps(reference_output(), ensure_ascii=False)
+    pipeline.structure("sim-2611", data, ScriptedModel(reply), 2)
+    pipeline.save("sim-2611", data, connection, embeddings)  # type: ignore[arg-type]
 
     vector = embeddings.generate_query(question)
     results = repositories.search(connection, vector, embeddings.model, limit=5)  # type: ignore[arg-type]

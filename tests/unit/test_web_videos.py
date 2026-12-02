@@ -33,8 +33,8 @@ SUBIDO = datetime(2026, 11, 28, 9, 30, 0, tzinfo=UTC)
 _EPOCA = datetime(1904, 1, 1, tzinfo=UTC)
 
 
-def _caja(box_type: bytes, contenido: bytes) -> bytes:
-    return struct.pack(">I", 8 + len(contenido)) + box_type + contenido
+def _caja(box_type: bytes, content: bytes) -> bytes:
+    return struct.pack(">I", 8 + len(content)) + box_type + content
 
 
 def mp4(created: datetime | None, seconds: int, version: int = 0) -> bytes:
@@ -149,7 +149,7 @@ class ServicioFalso:
         return httpx.Response(404)
 
 
-def fuente(tmp_path: Path, servicio: ServicioFalso, api_key: str = LLAVE) -> WebVideosSource:
+def source(tmp_path: Path, servicio: ServicioFalso, api_key: str = LLAVE) -> WebVideosSource:
     return WebVideosSource(URL, api_key, tmp_path / "cache", httpx.MockTransport(servicio))
 
 
@@ -158,7 +158,7 @@ ID = "reunion-qa-1"
 
 
 def test_obtener_arma_una_reunion_con_una_grabacion_y_sin_transcript(tmp_path: Path) -> None:
-    meeting = fuente(tmp_path, ServicioFalso({NOMBRE: mp4(GRABADO, 1800)})).fetch(ID)
+    meeting = source(tmp_path, ServicioFalso({NOMBRE: mp4(GRABADO, 1800)})).fetch(ID)
 
     assert meeting.record.name == f"conferenceRecords/{ID}"
     assert meeting.record.space == f"web-videos/{NOMBRE}"
@@ -171,20 +171,20 @@ def test_obtener_arma_una_reunion_con_una_grabacion_y_sin_transcript(tmp_path: P
 
 
 def test_sin_fecha_de_grabacion_usa_la_fecha_de_subida(tmp_path: Path) -> None:
-    meeting = fuente(tmp_path, ServicioFalso({NOMBRE: mp4(None, 60)})).fetch(ID)
+    meeting = source(tmp_path, ServicioFalso({NOMBRE: mp4(None, 60)})).fetch(ID)
     assert meeting.recordings.recordings[0].start_time == SUBIDO
 
 
 def test_manda_la_llave_y_salta_el_aviso_de_ngrok(tmp_path: Path) -> None:
     servicio = ServicioFalso({NOMBRE: mp4(GRABADO, 60)})
-    fuente(tmp_path, servicio).list_videos()
+    source(tmp_path, servicio).list_videos()
     assert servicio.cabeceras[0]["X-API-Key"] == LLAVE
     assert servicio.cabeceras[0]["ngrok-skip-browser-warning"] == "1"
 
 
 def test_descarga_una_sola_vez(tmp_path: Path) -> None:
     servicio = ServicioFalso({NOMBRE: mp4(GRABADO, 60)})
-    f = fuente(tmp_path, servicio)
+    f = source(tmp_path, servicio)
 
     meeting = f.fetch(ID)
     f.fetch(ID)
@@ -196,18 +196,18 @@ def test_descarga_una_sola_vez(tmp_path: Path) -> None:
 
 def test_si_el_video_cambia_se_vuelve_a_descargar(tmp_path: Path) -> None:
     servicio = ServicioFalso({NOMBRE: mp4(GRABADO, 60)})
-    fuente(tmp_path, servicio).fetch(ID)
+    source(tmp_path, servicio).fetch(ID)
     # Borrado y subido de nuevo: otro tamaño.
     servicio.videos[NOMBRE] = mp4(GRABADO, 90) + _caja(b"free", bytes(16))
 
-    meeting = fuente(tmp_path, servicio).fetch(ID)
+    meeting = source(tmp_path, servicio).fetch(ID)
 
     assert len(servicio.descargas) == 2
     assert meeting.recordings.recordings[0].end_time == GRABADO + timedelta(seconds=90)
 
 
 def test_id_inexistente_lista_los_disponibles(tmp_path: Path) -> None:
-    f = fuente(tmp_path, ServicioFalso({NOMBRE: mp4(GRABADO, 60)}))
+    f = source(tmp_path, ServicioFalso({NOMBRE: mp4(GRABADO, 60)}))
     with pytest.raises(MeetingNotFound, match="Disponibles: reunion-qa-1"):
         f.fetch("otra")
 
@@ -215,11 +215,11 @@ def test_id_inexistente_lista_los_disponibles(tmp_path: Path) -> None:
 def test_dos_videos_con_el_mismo_id_se_rechazan(tmp_path: Path) -> None:
     servicio = ServicioFalso({"Reunión QA 1.mp4": mp4(GRABADO, 60), "reunion qa 1.mp4": b""})
     with pytest.raises(MeetingNotFound, match="Varios videos"):
-        fuente(tmp_path, servicio).fetch(ID)
+        source(tmp_path, servicio).fetch(ID)
 
 
 def test_llave_incorrecta(tmp_path: Path) -> None:
-    f = fuente(tmp_path, ServicioFalso({}), api_key="otra")
+    f = source(tmp_path, ServicioFalso({}), api_key="otra")
     with pytest.raises(WebVideosError, match="QA_WEB_VIDEOS_API_KEY"):
         f.list_videos()
 
@@ -258,14 +258,14 @@ def test_ingerir_deja_el_video_y_un_transcript_vacio(tmp_path: Path) -> None:
     servicio = ServicioFalso({NOMBRE: mp4(GRABADO, 60)})
     data = tmp_path / "datos"
 
-    primera = pipeline.ingerir(fuente(tmp_path, servicio), ID, data)
-    segunda = pipeline.ingerir(fuente(tmp_path, servicio), ID, data)
+    primera = pipeline.ingest(source(tmp_path, servicio), ID, data)
+    segunda = pipeline.ingest(source(tmp_path, servicio), ID, data)
 
     folder = data / "meetings" / ID
     assert (folder / VIDEO_FILE).read_bytes() == mp4(GRABADO, 60)
     assert '"transcriptEntries": []' in (folder / TRANSCRIPT_FILE).read_text(encoding="utf-8")
-    assert not primera.meetings[0].sin_cambios
-    assert segunda.meetings[0].sin_cambios
+    assert not primera.meetings[0].unchanged
+    assert segunda.meetings[0].unchanged
     assert servicio.descargas == [NOMBRE]
 
 
@@ -274,7 +274,7 @@ runner = CliRunner()
 
 def test_cli_videos_muestra_id_y_nombre(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     servicio = ServicioFalso({NOMBRE: mp4(GRABADO, 60)})
-    monkeypatch.setattr(cli, "create_source", lambda modo, config: fuente(tmp_path, servicio))
+    monkeypatch.setattr(cli, "create_source", lambda mode, config: source(tmp_path, servicio))
 
     result = runner.invoke(app, ["videos"])
 
@@ -285,7 +285,7 @@ def test_cli_videos_muestra_id_y_nombre(tmp_path: Path, monkeypatch: pytest.Monk
 def test_cli_ingest_web_videos(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     servicio = ServicioFalso({NOMBRE: mp4(GRABADO, 60)})
     monkeypatch.setenv("QA_DIR_DATOS", str(tmp_path / "datos"))
-    monkeypatch.setattr(cli, "create_source", lambda modo, config: fuente(tmp_path, servicio))
+    monkeypatch.setattr(cli, "create_source", lambda mode, config: source(tmp_path, servicio))
 
     result = runner.invoke(app, ["ingest", "--modo", "web-videos", "--reunion", ID])
 

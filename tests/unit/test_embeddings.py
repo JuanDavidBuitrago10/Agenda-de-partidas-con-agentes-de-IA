@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from qa_stories.config import Configuracion
+from qa_stories.config import Settings
 from qa_stories.persistence.embeddings import (
     EmbeddingsError,
     RemoteEmbeddings,
@@ -34,8 +34,8 @@ def remotos(proveedor: Any, dimension: int = 4, max_tokens: int = 100) -> Remote
 
 def test_genera_un_vector_por_texto_en_orden() -> None:
     proveedor = FakeProvider()
-    vectores = remotos(proveedor).generate(["uno", "dos"])
-    assert vectores == [[0.0] * 4, [1.0] * 4]
+    vectors = remotos(proveedor).generate(["uno", "dos"])
+    assert vectors == [[0.0] * 4, [1.0] * 4]
     assert proveedor.pedidos == [["uno", "dos"]]
 
 
@@ -66,12 +66,12 @@ def test_desde_configuracion(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("QA_OPENROUTER_API_KEY", "llave")
     monkeypatch.setenv("QA_MODELO_EMBEDDINGS", "prov/emb")
     monkeypatch.setenv("QA_DIMS_EMBEDDINGS", "1024")
-    embeddings = RemoteEmbeddings.from_config(Configuracion())
+    embeddings = RemoteEmbeddings.from_config(Settings())
     assert (embeddings.model, embeddings.dimension) == ("prov/emb", 1024)
     for input_type in ("document", "query"):
         client = embeddings._clients[input_type]  # input_type: ignore[index]
         assert client.model == "prov/emb"
-        assert client.openai_api_base == Configuracion().openrouter_url
+        assert client.openai_api_base == Settings().openrouter_url
         assert client.check_embedding_ctx_length is False
         # Perplexity (y otros) exigen input_type; LangChain no lo manda solo.
         assert client.model_kwargs == {"extra_body": {"input_type": input_type}}

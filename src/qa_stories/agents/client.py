@@ -34,11 +34,11 @@ from langchain_core.outputs import ChatGeneration, LLMResult
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, SecretStr
 
-from qa_stories.config import Configuracion
+from qa_stories.config import Settings
 
 log = logging.getLogger(__name__)
 
-AgentName = Literal["estructurador", "qa"]
+AgentName = Literal["structurer", "qa"]
 
 # Errores del proveedor que se traducen a ``ErrorDelModelo``. Un error de
 # programación (TypeError, KeyError…) no entra aquí: debe verse como tal.
@@ -60,7 +60,7 @@ class ModelError(RuntimeError):
 
 
 def record_usage(usage: LlmUsage) -> None:
-    log.info("llamada a modelo", extra={"consumo": usage.model_dump()})
+    log.info("llamada a modelo", extra={"usage": usage.model_dump()})
 
 
 class UsageRecorder(BaseCallbackHandler):
@@ -86,14 +86,14 @@ class UsageRecorder(BaseCallbackHandler):
             for generation in items:
                 if not isinstance(generation, ChatGeneration):
                     continue
-                mensaje = generation.message
+                message = generation.message
                 info = generation.generation_info or {}
                 model = model or str(
-                    info.get("model_name") or mensaje.response_metadata.get("model_name") or ""
+                    info.get("model_name") or message.response_metadata.get("model_name") or ""
                 )
-                if isinstance(mensaje, AIMessage) and mensaje.usage_metadata:
-                    input_tokens += mensaje.usage_metadata["input_tokens"]
-                    output_tokens += mensaje.usage_metadata["output_tokens"]
+                if isinstance(message, AIMessage) and message.usage_metadata:
+                    input_tokens += message.usage_metadata["input_tokens"]
+                    output_tokens += message.usage_metadata["output_tokens"]
         if not input_tokens and not output_tokens:
             input_tokens = int(raw_usage.get("prompt_tokens") or 0)
             output_tokens = int(raw_usage.get("completion_tokens") or 0)
@@ -109,18 +109,18 @@ class UsageRecorder(BaseCallbackHandler):
         record_usage(usage)
 
 
-def create_chat_model(config: Configuracion, agent: AgentName) -> BaseChatModel:
+def create_chat_model(config: Settings, agent: AgentName) -> BaseChatModel:
     """Único punto donde se construye el modelo real de un agente.
 
     Lee ``QA_MODELO_<AGENTE>``, ``QA_TEMPERATURA_<AGENTE>`` y ``QA_MAX_TOKENS_<AGENTE>``.
     """
-    model = config.requerir(f"modelo_{agent}")
-    temperature: float = getattr(config, f"temperatura_{agent}")
-    max_tokens: int = getattr(config, f"max_tokens_{agent}")
+    model = config.require(f"{agent}_model")
+    temperature: float = getattr(config, f"{agent}_temperature")
+    max_tokens: int = getattr(config, f"{agent}_max_tokens")
     return ChatOpenAI(
         # Nombres de campo (no los alias ``model``/``api_key``/``base_url``) para mypy.
         model_name=model,
-        openai_api_key=SecretStr(config.requerir("openrouter_api_key")),
+        openai_api_key=SecretStr(config.require("openrouter_api_key")),
         openai_api_base=config.openrouter_url,
         temperature=temperature,
         max_retries=0,
@@ -128,6 +128,6 @@ def create_chat_model(config: Configuracion, agent: AgentName) -> BaseChatModel:
         stream_usage=True,
         # OpenRouter agrega el costo en USD al bloque ``usage``.
         extra_body={"usage": {"include": True}, "max_tokens": max_tokens},
-        tags=[f"agente:{agent}"],
+        tags=[f"agent:{agent}"],
         metadata={"agente": agent},
     )

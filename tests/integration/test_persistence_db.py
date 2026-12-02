@@ -23,20 +23,20 @@ DbConnection = psycopg.Connection[tuple[Any, ...]]
 UTC = ZoneInfo("UTC")
 
 
-def preparar(fixtures: Path, dir_datos: Path, output: dict[str, Any] | None = None) -> list[str]:
+def preparar(fixtures: Path, data_dir: Path, output: dict[str, Any] | None = None) -> list[str]:
     """Ingiere, preprocesa y estructura (con cliente falso) cada grabación."""
-    llamada = pipeline.ingerir(SimulatedSource(fixtures), "sim-2611", dir_datos)
+    call = pipeline.ingest(SimulatedSource(fixtures), "sim-2611", data_dir)
     ids = []
-    for part in llamada.meetings:
-        pipeline.preprocesar(part.meeting_id, dir_datos, UTC)
-        respuesta = json.dumps(output or reference_output(), ensure_ascii=False)
-        pipeline.structure(part.meeting_id, dir_datos, ScriptedModel(respuesta), 2)
+    for part in call.meetings:
+        pipeline.preprocess(part.meeting_id, data_dir, UTC)
+        reply = json.dumps(output or reference_output(), ensure_ascii=False)
+        pipeline.structure(part.meeting_id, data_dir, ScriptedModel(reply), 2)
         ids.append(part.meeting_id)
     return ids
 
 
 @pytest.fixture
-def dir_datos(tmp_path: Path, dir_sim_2611: Path) -> Path:
+def data_dir(tmp_path: Path, dir_sim_2611: Path) -> Path:
     data = tmp_path / "datos"
     preparar(dir_sim_2611.parent, data)
     return data
@@ -80,8 +80,8 @@ def test_migraciones_son_idempotentes(connection: DbConnection) -> None:
 # --- RF-06: eventos antes del agente ---------------------------------------------------------
 
 
-def test_registrar_eventos(connection: DbConnection, dir_datos: Path) -> None:
-    assert pipeline.registrar_eventos("sim-2611", dir_datos, connection) == 40
+def test_registrar_eventos(connection: DbConnection, data_dir: Path) -> None:
+    assert pipeline.register_events("sim-2611", data_dir, connection) == 40
     assert contar(connection, "events", "sim-2611") == 40
     fila = connection.execute(
         "SELECT t, type, data FROM events WHERE meeting_id = %s ORDER BY t LIMIT 1",
@@ -91,38 +91,38 @@ def test_registrar_eventos(connection: DbConnection, dir_datos: Path) -> None:
     assert fila[1] == "voice"
     assert fila[2]["speaker"] == "Laura"
     # Repetir no duplica.
-    pipeline.registrar_eventos("sim-2611", dir_datos, connection)
+    pipeline.register_events("sim-2611", data_dir, connection)
     assert contar(connection, "events", "sim-2611") == 40
 
 
 # --- RF-09 ------------------------------------------------------------------------------------
 
 
-def test_guardar_reunion(connection: DbConnection, dir_datos: Path) -> None:
-    summary = pipeline.guardar("sim-2611", dir_datos, connection, FakeEmbeddings())
+def test_guardar_reunion(connection: DbConnection, data_dir: Path) -> None:
+    summary = pipeline.save("sim-2611", data_dir, connection, FakeEmbeddings())
     assert (summary.records, summary.events) == (3, 40)
     assert contar(connection, "story_records", "sim-2611") == 3
     assert contar(connection, "chunks", "sim-2611") == summary.chunks
 
-    reunion = connection.execute(
+    meeting = connection.execute(
         "SELECT meeting_date, participants, transcript_path, processed_at"
         " FROM meetings WHERE id = %s",
         ("sim-2611",),
     ).fetchone()
-    assert reunion is not None
-    assert str(reunion[0]) == "2026-11-26"
-    assert reunion[1] == ["Andrés", "Camila", "Laura"]
-    assert reunion[2] == "meetings/sim-2611/transcript_entries.json"
-    assert reunion[3] is not None
+    assert meeting is not None
+    assert str(meeting[0]) == "2026-11-26"
+    assert meeting[1] == ["Andrés", "Camila", "Laura"]
+    assert meeting[2] == "meetings/sim-2611/transcript_entries.json"
+    assert meeting[3] is not None
 
     data = connection.execute("SELECT data FROM story_records WHERE story_id = 'HU-18'").fetchone()
     assert data is not None
     assert len(data[0]["segments"]) == 2
 
 
-def test_reprocesar_no_duplica(connection: DbConnection, dir_datos: Path) -> None:
-    primero = pipeline.guardar("sim-2611", dir_datos, connection, FakeEmbeddings())
-    segundo = pipeline.guardar("sim-2611", dir_datos, connection, FakeEmbeddings())
+def test_reprocesar_no_duplica(connection: DbConnection, data_dir: Path) -> None:
+    primero = pipeline.save("sim-2611", data_dir, connection, FakeEmbeddings())
+    segundo = pipeline.save("sim-2611", data_dir, connection, FakeEmbeddings())
     assert primero == segundo
     assert contar(connection, "story_records") == 3
     assert contar(connection, "events") == 40
@@ -135,35 +135,35 @@ def test_reprocesar_reemplaza_lo_anterior(
 ) -> None:
     data = tmp_path / "datos"
     preparar(dir_sim_2611.parent, data)
-    pipeline.guardar("sim-2611", data, connection, FakeEmbeddings())
+    pipeline.save("sim-2611", data, connection, FakeEmbeddings())
 
     # El estructurador cambia de opinión: ahora solo encuentra HU-18.
     output = reference_output()
     output["stories"] = output["stories"][:1]
     preparar(dir_sim_2611.parent, data, output)
-    pipeline.guardar("sim-2611", data, connection, FakeEmbeddings())
+    pipeline.save("sim-2611", data, connection, FakeEmbeddings())
 
     ids = [f[0] for f in connection.execute("SELECT story_id FROM story_records")]
     assert ids == ["HU-18"]
 
 
-def test_reemplazo_es_atomico(connection: DbConnection, dir_datos: Path) -> None:
-    pipeline.guardar("sim-2611", dir_datos, connection, FakeEmbeddings())
+def test_reemplazo_es_atomico(connection: DbConnection, data_dir: Path) -> None:
+    pipeline.save("sim-2611", data_dir, connection, FakeEmbeddings())
     antes = contar(connection, "chunks")
 
     # Un fragmento que apunta a una historia inexistente viola la FK a mitad del guardado.
-    timeline = pipeline.leer_linea_de_tiempo(dir_datos, "sim-2611")
-    estructura = pipeline.leer_estructura(dir_datos, "sim-2611")
+    timeline = pipeline.read_timeline(data_dir, "sim-2611")
+    structuring = pipeline.read_structure(data_dir, "sim-2611")
     chunks = repositories.build_chunks(
-        timeline, estructura.validacion.valid, estructura.validacion.unassigned
+        timeline, structuring.validation.valid, structuring.validation.unassigned
     )
     chunks[-1] = chunks[-1].model_copy(update={"story_id": "HU-404"})
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
         repositories.save_meeting(
             connection,
-            pipeline.datos_reunion(dir_datos, "sim-2611", timeline),
+            pipeline.meeting_row(data_dir, "sim-2611", timeline),
             timeline,
-            estructura.validacion.valid,
+            structuring.validation.valid,
             chunks,
             FakeEmbeddings().generate([f.text for f in chunks]),
             "falso-v1",
@@ -181,12 +181,12 @@ def test_historia_en_dos_reuniones_tiene_dos_registros(
     shutil.copytree(dir_sim_2611, fixtures / "sim-2611")
     shutil.copytree(dir_sim_2611, fixtures / "sim-2612")
     data = tmp_path / "datos"
-    for llamada in ("sim-2611", "sim-2612"):
-        pipeline.ingerir(SimulatedSource(fixtures), llamada, data)
-        pipeline.preprocesar(llamada, data, UTC)
-        respuesta = json.dumps(reference_output(), ensure_ascii=False)
-        pipeline.structure(llamada, data, ScriptedModel(respuesta), 2)
-        pipeline.guardar(llamada, data, connection, FakeEmbeddings())
+    for call in ("sim-2611", "sim-2612"):
+        pipeline.ingest(SimulatedSource(fixtures), call, data)
+        pipeline.preprocess(call, data, UTC)
+        reply = json.dumps(reference_output(), ensure_ascii=False)
+        pipeline.structure(call, data, ScriptedModel(reply), 2)
+        pipeline.save(call, data, connection, FakeEmbeddings())
 
     filas = connection.execute(
         "SELECT meeting_id FROM story_records WHERE story_id = 'HU-18' ORDER BY meeting_id"
@@ -196,9 +196,9 @@ def test_historia_en_dos_reuniones_tiene_dos_registros(
 
 
 def test_fragmentos_guardan_el_modelo_de_embeddings(
-    connection: DbConnection, dir_datos: Path
+    connection: DbConnection, data_dir: Path
 ) -> None:
-    pipeline.guardar("sim-2611", dir_datos, connection, FakeEmbeddings("modelo-x"))
+    pipeline.save("sim-2611", data_dir, connection, FakeEmbeddings("modelo-x"))
     modelos = {f[0] for f in connection.execute("SELECT DISTINCT embedding_model FROM chunks")}
     assert modelos == {"modelo-x"}
 
@@ -208,7 +208,7 @@ def test_revision_se_guarda(connection: DbConnection, tmp_path: Path, dir_sim_26
     output["stories"][1]["id_confidence"] = 0.5
     data = tmp_path / "datos"
     preparar(dir_sim_2611.parent, data, output)
-    summary = pipeline.guardar("sim-2611", data, connection, FakeEmbeddings())
+    summary = pipeline.save("sim-2611", data, connection, FakeEmbeddings())
     assert summary.in_review == 1
     fila = connection.execute(
         "SELECT needs_review FROM story_records WHERE story_id = 'HU-20'"
@@ -219,9 +219,9 @@ def test_revision_se_guarda(connection: DbConnection, tmp_path: Path, dir_sim_26
 # --- Búsqueda -----------------------------------------------------------------------------
 
 
-def test_buscar_con_filtros(connection: DbConnection, dir_datos: Path) -> None:
+def test_buscar_con_filtros(connection: DbConnection, data_dir: Path) -> None:
     embeddings = FakeEmbeddings()
-    pipeline.guardar("sim-2611", dir_datos, connection, embeddings)
+    pipeline.save("sim-2611", data_dir, connection, embeddings)
     [vector] = embeddings.generate(["límite de filas del CSV"])
 
     results = repositories.search(connection, vector, embeddings.model, limit=5)
@@ -238,27 +238,27 @@ def test_buscar_con_filtros(connection: DbConnection, dir_datos: Path) -> None:
     assert all(r.meeting_id == "sim-2611" and str(r.meeting_date) == "2026-11-26" for r in solo_voz)
 
 
-def test_buscar_no_mezcla_modelos(connection: DbConnection, dir_datos: Path) -> None:
-    pipeline.guardar("sim-2611", dir_datos, connection, FakeEmbeddings("modelo-a"))
+def test_buscar_no_mezcla_modelos(connection: DbConnection, data_dir: Path) -> None:
+    pipeline.save("sim-2611", data_dir, connection, FakeEmbeddings("modelo-a"))
     [vector] = FakeEmbeddings().generate(["contraseña"])
     assert repositories.search(connection, vector, "modelo-b") == []
 
 
-def test_buscar_devuelve_tiempos(connection: DbConnection, dir_datos: Path) -> None:
+def test_buscar_devuelve_tiempos(connection: DbConnection, data_dir: Path) -> None:
     embeddings = FakeEmbeddings()
-    pipeline.guardar("sim-2611", dir_datos, connection, embeddings)
+    pipeline.save("sim-2611", data_dir, connection, embeddings)
     [vector] = embeddings.generate(["cancela en la ventana de Google"])
-    voz = repositories.search(connection, vector, embeddings.model, fragment_type="voice", limit=1)[
-        0
-    ]
-    assert voz.start_minute == "00:06:45"
-    assert voz.end_minute == "00:07:10"
+    voice = repositories.search(
+        connection, vector, embeddings.model, fragment_type="voice", limit=1
+    )[0]
+    assert voice.start_minute == "00:06:45"
+    assert voice.end_minute == "00:07:10"
 
 
 # --- Durabilidad: lo guardado se ve desde otra conexión ----------------------------------------
 
 
-def test_lo_guardado_sobrevive_al_cerrar_la_conexion(url_pruebas: str, dir_datos: Path) -> None:
+def test_lo_guardado_sobrevive_al_cerrar_la_conexion(url_pruebas: str, data_dir: Path) -> None:
     # Regresión: sin autocommit, todo quedaba en una transacción implícita que se
     # deshacía al cerrar. Las otras pruebas no lo veían porque leían por la misma
     # conexión que escribió.
@@ -270,8 +270,8 @@ def test_lo_guardado_sobrevive_al_cerrar_la_conexion(url_pruebas: str, dir_datos
 
     escritura = connect(url_pruebas)
     apply_migrations(escritura)
-    pipeline.registrar_eventos("sim-2611", dir_datos, escritura)
-    summary = pipeline.guardar("sim-2611", dir_datos, escritura, FakeEmbeddings())
+    pipeline.register_events("sim-2611", data_dir, escritura)
+    summary = pipeline.save("sim-2611", data_dir, escritura, FakeEmbeddings())
     escritura.close()
 
     with psycopg.connect(url_pruebas) as lectura:

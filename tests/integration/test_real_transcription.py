@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from qa_stories.config import Configuracion
+from qa_stories.config import Settings
 from qa_stories.domain.models import time_to_seconds
 from qa_stories.preprocessing.audio import BlockLimits, prepare_audio
 from qa_stories.preprocessing.local_transcription import LocalTranscriber
@@ -59,12 +59,12 @@ def _mp4_con_dos_frases(folder: Path) -> Path:
 
 
 @pytest.fixture(scope="module")
-def transcriptor() -> LocalTranscriber:
-    config = Configuracion()
+def transcriber() -> LocalTranscriber:
+    config = Settings()
     return LocalTranscriber(
-        config.requerir("modelo_transcripcion"),
-        config.idioma_transcripcion,
-        config.dispositivo_transcripcion,
+        config.require("transcription_model"),
+        config.transcription_language,
+        config.transcription_device,
     )
 
 
@@ -90,11 +90,11 @@ CLAVES_2 = {"botón", "carrito", "está", "vacío"}
     ids=["un-bloque", "en-bloques"],
 )
 def test_transcribe_las_dos_frases_en_su_minuto(
-    tmp_path: Path, transcriptor: LocalTranscriber, limits: BlockLimits
+    tmp_path: Path, transcriber: LocalTranscriber, limits: BlockLimits
 ) -> None:
     blocks = prepare_audio(_mp4_con_dos_frases(tmp_path), tmp_path, limits)
 
-    events = transcribe_blocks(blocks, transcriptor)
+    events = transcribe_blocks(blocks, transcriber)
 
     for event in events:
         print(event.t, event.text)

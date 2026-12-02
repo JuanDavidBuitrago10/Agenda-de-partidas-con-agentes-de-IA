@@ -56,11 +56,11 @@ def test_tiempo_rechaza_formatos_invalidos(t: str) -> None:
 
 
 def test_eventos_tienen_tipo_por_defecto() -> None:
-    voz = VoiceEvent(t="00:00:15", speaker="Laura", text="Hola")
-    pantalla = ScreenEvent(t="00:00:50", frame="frames/x.png", description="Jira")
-    assert voz.type == "voice"
-    assert pantalla.type == "screen"
-    assert pantalla.visible_ids == []
+    voice = VoiceEvent(t="00:00:15", speaker="Laura", text="Hola")
+    screen = ScreenEvent(t="00:00:50", frame="frames/x.png", description="Jira")
+    assert voice.type == "voice"
+    assert screen.type == "screen"
+    assert screen.visible_ids == []
 
 
 def test_ids_visibles_no_se_comparte_entre_instancias() -> None:

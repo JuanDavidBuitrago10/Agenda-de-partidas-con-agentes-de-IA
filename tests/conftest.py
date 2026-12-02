@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from qa_stories.config import Configuracion
+from qa_stories.config import Settings
 
 RAIZ = Path(__file__).resolve().parents[1]
 DIR_SIM_2611 = RAIZ / "fixtures" / "meetings" / "sim-2611"
@@ -12,7 +12,7 @@ DIR_SIM_2611 = RAIZ / "fixtures" / "meetings" / "sim-2611"
 # URL de la base configurada en .env, leída antes de que las fixtures la anulen.
 # Las pruebas de base de datos la usan para derivar una base aparte (ver
 # tests/integration/conftest.py); nunca escriben en la base de desarrollo.
-_CONFIGURADA = Configuracion()
+_CONFIGURADA = Settings()
 URL_BASE_CONFIGURADA = _CONFIGURADA.database_url
 # Igual para la llave: solo la usan las pruebas de integración con modelos reales.
 LLAVE_CONFIGURADA = (

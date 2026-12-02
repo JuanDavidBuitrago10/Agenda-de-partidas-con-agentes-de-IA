@@ -7,7 +7,7 @@ Meet (API real, fase 6), más ``web-videos``
 ellas; el resto del pipeline recibe la fuente ya construida.
 """
 
-from qa_stories.config import Configuracion, Modo
+from qa_stories.config import Settings, Mode
 from qa_stories.ingestion.base import MeetingSource
 
 
@@ -15,19 +15,19 @@ class ModeUnavailable(RuntimeError):
     """El modo pedido todavía no está implementado."""
 
 
-def create_source(modo: Modo, config: Configuracion) -> MeetingSource:
-    if modo == "simulado":
+def create_source(mode: Mode, config: Settings) -> MeetingSource:
+    if mode == "simulado":
         # Import local: cada modo solo carga sus dependencias (el real traerá
         # las librerías de Google, que el modo simulado no necesita).
         from qa_stories.ingestion.simulated import SimulatedSource
 
-        return SimulatedSource(config.dir_fixtures)
-    if modo == "web-videos":
+        return SimulatedSource(config.fixtures_dir)
+    if mode == "web-videos":
         from qa_stories.ingestion.web_videos import WebVideosSource
 
         return WebVideosSource(
-            config.requerir("web_videos_url"),
-            config.requerir("web_videos_api_key"),
-            config.dir_datos / "web-videos",
+            config.require("web_videos_url"),
+            config.require("web_videos_api_key"),
+            config.data_dir / "web-videos",
         )
     raise ModeUnavailable("El modo real (Meet REST API) se implementa en la fase 6.")

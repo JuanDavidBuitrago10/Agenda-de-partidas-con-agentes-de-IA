@@ -94,9 +94,9 @@ def build_agent(
     model: BaseChatModel,
     tools: list[BaseTool],
     factory: ConnectionFactory,
-    modelo_embeddings: str,
+    embeddings_model: str,
     max_rounds: int,
-    max_reintentos_llm: int = 0,
+    max_llm_retries: int = 0,
     marks_reader: Callable[[], EnvironmentMarks] | None = None,
 ) -> QaAgent:
     """El grafo del agente: ``create_agent`` + los 7 componentes + reintentos.
@@ -109,16 +109,16 @@ def build_agent(
     middlewares: list[AgentMiddleware[Any, Any]] = [
         Memory(),
         Goal(),
-        Coordinate(marks_reader or (lambda: read_marks(factory)), modelo_embeddings),
+        Coordinate(marks_reader or (lambda: read_marks(factory)), embeddings_model),
         Sense(),
-        Plan(model, tools, max_reintentos_llm),
+        Plan(model, tools, max_llm_retries),
         Reason(max_rounds),
         Act(),
     ]
-    if max_reintentos_llm > 0:
+    if max_llm_retries > 0:
         middlewares.append(
             ModelRetryMiddleware(
-                max_retries=max_reintentos_llm,
+                max_retries=max_llm_retries,
                 retry_on=PROVIDER_ERRORS,  # type: ignore[arg-type]
                 on_failure="error",
             )
@@ -128,7 +128,7 @@ def build_agent(
     # herramienta en lugar de romper la conversación.
     middlewares.append(
         ToolRetryMiddleware(
-            max_retries=max_reintentos_llm,
+            max_retries=max_llm_retries,
             retry_on=(psycopg.OperationalError, EmbeddingsError),
             on_failure="continue",
         )
@@ -160,7 +160,7 @@ def respond(
     config = RunnableConfig(
         callbacks=[record],
         run_name="agente_qa",
-        tags=[f"agente:{AGENT_NAME}"],
+        tags=[f"agent:{AGENT_NAME}"],
         metadata=run_metadata or {},
     )
     agent_input = {"messages": [*_history(previous), HumanMessage(content=question)]}
@@ -171,8 +171,8 @@ def respond(
     try:
         for part in agent.stream(agent_input, config, stream_mode=["messages", "updates"]):
             # Con varios modos, cada parte es (modo, dato).
-            modo, item = cast(tuple[str, Any], part)
-            if modo == "messages":
+            mode, item = cast(tuple[str, Any], part)
+            if mode == "messages":
                 piece, meta = item
                 # Solo el texto del nodo del modelo: el planificador también llama al
                 # modelo, pero su salida no es parte de la respuesta.
@@ -220,13 +220,13 @@ def create_dev_graph(config: RunnableConfig) -> QaAgent:
     # Importes locales: solo este punto de entrada construye servicios reales.
     from qa_stories.agents.client import create_chat_model
     from qa_stories.agents.qa_tools import create_tools
-    from qa_stories.config import Configuracion, activar_trazas
+    from qa_stories.config import Settings, enable_tracing
     from qa_stories.persistence.db import connect
     from qa_stories.persistence.embeddings import RemoteEmbeddings
 
-    activar_trazas()
-    configuracion = Configuracion()
-    url = configuracion.requerir("database_url")
+    enable_tracing()
+    configuracion = Settings()
+    url = configuracion.require("database_url")
 
     def factory() -> psycopg.Connection[tuple[Any, ...]]:
         return connect(url)
@@ -237,6 +237,6 @@ def create_dev_graph(config: RunnableConfig) -> QaAgent:
         create_tools(factory, embeddings),
         factory,
         embeddings.model,
-        configuracion.max_rondas_qa,
-        configuracion.max_reintentos_llm,
+        configuracion.qa_max_rounds,
+        configuracion.max_llm_retries,
     )

@@ -22,46 +22,46 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
-_reunion_actual: ContextVar[str | None] = ContextVar("reunion_actual", default=None)
+_current_meeting: ContextVar[str | None] = ContextVar("reunion_actual", default=None)
 
 # Atributos que trae todo LogRecord; el resto son campos extra del llamador.
-_ATRIBUTOS_ESTANDAR = set(vars(logging.makeLogRecord({}))) | {"message", "asctime"}
+_STANDARD_ATTRIBUTES = set(vars(logging.makeLogRecord({}))) | {"message", "asctime"}
 
 
 @contextmanager
-def contexto_reunion(meeting_id: str) -> Iterator[None]:
+def meeting_context(meeting_id: str) -> Iterator[None]:
     """Marca con ``reunion_id`` todas las líneas de log emitidas dentro del bloque."""
-    token = _reunion_actual.set(meeting_id)
+    token = _current_meeting.set(meeting_id)
     try:
         yield
     finally:
-        _reunion_actual.reset(token)
+        _current_meeting.reset(token)
 
 
-class FormateadorJson(logging.Formatter):
+class JsonFormatter(logging.Formatter):
     """Una línea JSON por evento. Los ``extra={...}`` del llamador se agregan como campos."""
 
     def format(self, record: logging.LogRecord) -> str:
-        timeline: dict[str, Any] = {
-            "en": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
-            "nivel": record.levelname,
+        entry: dict[str, Any] = {
+            "at": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
+            "level": record.levelname,
             "logger": record.name,
-            "reunion_id": _reunion_actual.get(),
-            "mensaje": record.getMessage(),
+            "meeting_id": _current_meeting.get(),
+            "message": record.getMessage(),
         }
-        for clave, valor in vars(record).items():
-            if clave not in _ATRIBUTOS_ESTANDAR and clave not in timeline:
-                timeline[clave] = valor
+        for key, value in vars(record).items():
+            if key not in _STANDARD_ATTRIBUTES and key not in entry:
+                entry[key] = value
         if record.exc_info:
-            timeline["excepcion"] = self.formatException(record.exc_info)
-        return json.dumps(timeline, ensure_ascii=False, default=str)
+            entry["exception"] = self.formatException(record.exc_info)
+        return json.dumps(entry, ensure_ascii=False, default=str)
 
 
-def configurar_logs(nivel: str = "INFO") -> None:
+def configure_logging(level: str = "INFO") -> None:
     """Instala el formateador JSON en el logger del paquete. Llamar una vez al arrancar."""
-    manejador = logging.StreamHandler(sys.stderr)
-    manejador.setFormatter(FormateadorJson())
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(JsonFormatter())
     logger = logging.getLogger("qa_stories")
-    logger.handlers = [manejador]
-    logger.setLevel(nivel.upper())
+    logger.handlers = [handler]
+    logger.setLevel(level.upper())
     logger.propagate = False

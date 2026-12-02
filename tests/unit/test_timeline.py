@@ -32,9 +32,9 @@ def meeting(dir_sim_2611: Path) -> RawMeeting:
     return read_meeting_folder(dir_sim_2611)
 
 
-def linea_sim(meeting: RawMeeting, zona: ZoneInfo = UTC_ZONA) -> Any:
+def linea_sim(meeting: RawMeeting, tz: ZoneInfo = UTC_ZONA) -> Any:
     assert meeting.frames is not None
-    return build_timeline("sim-2611", meeting, meeting.frames, zona)
+    return build_timeline("sim-2611", meeting, meeting.frames, tz)
 
 
 def con_grabacion(meeting: RawMeeting, **updates: Any) -> RawMeeting:
@@ -143,8 +143,8 @@ def test_tiempos_relativos_con_transcript_filtrado(meeting: RawMeeting) -> None:
 
 
 def test_pantalla_antes_que_voz_en_el_mismo_segundo(meeting: RawMeeting) -> None:
-    pantalla = ScreenEvent(t="00:00:15", frame="f.png", description="Pantalla inicial")
-    timeline = build_timeline("x", meeting, [pantalla], UTC_ZONA)
+    screen = ScreenEvent(t="00:00:15", frame="f.png", description="Pantalla inicial")
+    timeline = build_timeline("x", meeting, [screen], UTC_ZONA)
     assert [e.type for e in timeline.events[:2]] == ["screen", "voice"]
 
 
@@ -182,11 +182,11 @@ def test_exige_exactamente_una_grabacion(meeting: RawMeeting) -> None:
 
 def test_voz_transcrita_reemplaza_al_transcript_de_meet(meeting: RawMeeting) -> None:
     assert meeting.frames is not None
-    voz = [VoiceEvent(t="00:00:07", speaker=UNKNOWN_SPEAKER, text="Hola")]
+    voice = [VoiceEvent(t="00:00:07", speaker=UNKNOWN_SPEAKER, text="Hola")]
 
-    timeline = build_timeline("x", meeting, meeting.frames, UTC_ZONA, voz)
+    timeline = build_timeline("x", meeting, meeting.frames, UTC_ZONA, voice)
 
     voices = [e for e in timeline.events if e.type == "voice"]
-    assert voices == voz
+    assert voices == voice
     assert len(timeline.events) == 1 + len(meeting.frames)
     assert [e.t for e in timeline.events] == sorted(e.t for e in timeline.events)

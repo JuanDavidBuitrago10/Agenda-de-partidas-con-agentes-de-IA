@@ -53,7 +53,7 @@ def build_timeline(
     meeting_id: str,
     meeting: RawMeeting,
     screen_events: list[ScreenEvent],
-    zona_horaria: ZoneInfo,
+    time_zone: ZoneInfo,
     voice_events: list[VoiceEvent] | None = None,
 ) -> Timeline:
     """Arma la ``LineaDeTiempo`` de una reunión (una grabación).
@@ -97,6 +97,6 @@ def build_timeline(
 
     return Timeline(
         meeting_id=meeting_id,
-        meeting_date=start.astimezone(zona_horaria).date(),
+        meeting_date=start.astimezone(time_zone).date(),
         events=events,
     )
