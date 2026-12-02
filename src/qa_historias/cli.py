@@ -36,7 +36,10 @@ from qa_historias.persistencia.embeddings import (
     TextoDemasiadoLargo,
 )
 from qa_historias.persistencia.repositorios import Conexion
+from qa_historias.preprocesamiento.audio import ErrorDeAudio, LimitesBloque
 from qa_historias.preprocesamiento.linea_tiempo import LineaDeTiempoInvalida
+from qa_historias.preprocesamiento.transcripcion import Transcriptor
+from qa_historias.preprocesamiento.transcripcion_local import TranscriptorLocal
 
 app = typer.Typer(
     help="QA de historias de usuario desde Google Meet.",
@@ -106,18 +109,56 @@ def ingest(
         typer.echo(f"La llamada {resultado.id_llamada} no tiene grabaciones listas.")
 
 
+def crear_transcriptor(config: Configuracion) -> Transcriptor | None:
+    """Único punto donde se construye el transcriptor real. Las pruebas lo reemplazan.
+
+    Devuelve ``None`` si no hay modelo configurado: la mayoría de reuniones
+    traen transcript de Meet y no lo necesitan. El pipeline avisa solo si una
+    reunión sí hace falta transcribirla. Construirlo es barato: el modelo se
+    carga la primera vez que se transcribe.
+    """
+    if config.modelo_transcripcion is None:
+        return None
+    # Hoy QA_TRANSCRIPTOR solo admite "local"; el día que exista la API, aquí
+    # se elige la clase según su valor.
+    return TranscriptorLocal(
+        config.modelo_transcripcion,
+        config.idioma_transcripcion,
+        config.dispositivo_transcripcion,
+    )
+
+
+def limites_bloque(config: Configuracion) -> LimitesBloque:
+    return LimitesBloque(
+        max_segundos=config.max_segundos_bloque,
+        max_bytes=config.max_mb_bloque * 1024 * 1024,
+        solape_segundos=config.solape_segundos_bloque,
+    )
+
+
 @app.command("preprocesar")
 def preprocesar(
     reunion: Annotated[str, typer.Option("--reunion", help="ID de la reunión ya ingerida.")],
 ) -> None:
-    """Frames, visión y línea de tiempo (RF-04 a RF-06)."""
+    """Línea de tiempo: voz (transcript de Meet o audio del video) y pantalla (RF-04 a RF-06)."""
     config = Configuracion()
     try:
-        resultado = pipeline.preprocesar(reunion, config.dir_datos, config.zona)
+        resultado = pipeline.preprocesar(
+            reunion,
+            config.dir_datos,
+            config.zona,
+            transcriptor=crear_transcriptor(config),
+            limites=limites_bloque(config),
+        )
     except pipeline.PreprocesamientoNoDisponible as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
-    except (ReunionNoEncontrada, IdDeReunionInvalido, LineaDeTiempoInvalida) as error:
+    except (
+        ReunionNoEncontrada,
+        IdDeReunionInvalido,
+        LineaDeTiempoInvalida,
+        ErrorDeAudio,
+    ) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from error
     except ValidationError as error:
@@ -271,13 +312,20 @@ def run(
         fuente = crear_fuente(modo.value if modo is not None else config.modo, config)
         modelo = crear_modelo(config, "estructurador")
         embeddings = crear_embeddings(config)
+        transcriptor = crear_transcriptor(config)
         with _abrir_base(config) as conexion:
             llamada = pipeline.ingerir(fuente, reunion, config.dir_datos)
             if not llamada.reuniones:
                 typer.echo(f"La llamada {llamada.id_llamada} no tiene grabaciones listas.")
             for parte in llamada.reuniones:
                 rid = parte.reunion_id
-                linea = pipeline.preprocesar(rid, config.dir_datos, config.zona)
+                linea = pipeline.preprocesar(
+                    rid,
+                    config.dir_datos,
+                    config.zona,
+                    transcriptor=transcriptor,
+                    limites=limites_bloque(config),
+                )
                 pipeline.registrar_eventos(rid, config.dir_datos, conexion)
                 estructura = pipeline.estructurar(
                     rid,
@@ -311,6 +359,7 @@ def run(
         ErrorDeEmbeddings,
         pipeline.PreprocesamientoNoDisponible,
         LineaDeTiempoInvalida,
+        ErrorDeAudio,
     ) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from error

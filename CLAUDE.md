@@ -85,6 +85,12 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
   (`ingesta/base.py: dividir_por_grabacion`).
 - Todos los tiempos `hh:mm:ss` se miden **desde el inicio de la grabación**, para que el
   minuto citado coincida con el minuto del video.
+- La voz sale del transcript de Meet si trae entradas; si no, y hay `video.mp4`, se transcribe el
+  audio (`pipeline._eventos_voz`, hablante `Desconocido`) y queda en `transcripcion.json`, que se
+  reutiliza mientras no cambien el video ni el modelo. El transcriptor real se construye solo en
+  `cli.py: crear_transcriptor`; en pruebas se reemplaza `pipeline.preparar_audio` y se usa un
+  `Transcriptor` falso.
+- Video sin `frames.json` ni extractor ya no es error: la línea de tiempo queda sin pantalla.
 
 ## Configuración (RNF-02, RNF-03)
 

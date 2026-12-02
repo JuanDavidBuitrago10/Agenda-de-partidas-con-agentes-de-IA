@@ -54,6 +54,7 @@ def construir_linea_de_tiempo(
     reunion: ReunionCruda,
     eventos_pantalla: list[EventoPantalla],
     zona_horaria: ZoneInfo,
+    eventos_voz: list[EventoVoz] | None = None,
 ) -> LineaDeTiempo:
     """Arma la ``LineaDeTiempo`` de una reunión (una grabación).
 
@@ -63,6 +64,11 @@ def construir_linea_de_tiempo(
 
     ``zona_horaria`` solo decide la ``fecha`` de la reunión: una grabación que
     empieza a las 20:00 en Bogotá ya es el día siguiente en UTC.
+
+    ``eventos_voz``, si llega, reemplaza al transcript de Meet: es la voz ya
+    transcrita del audio del video, con ``t`` relativo al video igual que la
+    pantalla. Así esta función sigue siendo la única que arma la línea de
+    tiempo, venga la voz de donde venga.
     """
     grabaciones = reunion.grabaciones.recordings
     if len(grabaciones) != 1:
@@ -74,14 +80,18 @@ def construir_linea_de_tiempo(
 
     nombres = {p.name: p.nombre_visible for p in reunion.participantes.participants}
 
-    voces = [
-        EventoVoz(
-            t=desplazamiento(entrada.start_time, inicio),
-            hablante=nombres.get(entrada.participant, HABLANTE_DESCONOCIDO),
-            texto=entrada.text,
-        )
-        for entrada in reunion.entradas_transcript.transcript_entries
-    ]
+    voces = (
+        eventos_voz
+        if eventos_voz is not None
+        else [
+            EventoVoz(
+                t=desplazamiento(entrada.start_time, inicio),
+                hablante=nombres.get(entrada.participant, HABLANTE_DESCONOCIDO),
+                texto=entrada.text,
+            )
+            for entrada in reunion.entradas_transcript.transcript_entries
+        ]
+    )
     eventos: list[EventoVoz | EventoPantalla] = [*voces, *eventos_pantalla]
     eventos.sort(key=_orden)
 
