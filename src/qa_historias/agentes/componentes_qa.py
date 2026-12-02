@@ -338,8 +338,11 @@ class Planificacion(AgentMiddleware[EstadoQA, Any]):
         self, modelo: BaseChatModel, herramientas: list[BaseTool], max_reintentos_llm: int
     ) -> None:
         super().__init__()
+        # ``json_schema`` (``response_format``) y no ``function_calling``: este último
+        # fuerza la herramienta con ``tool_choice``, y modelos como Claude Sonnet 5.5
+        # responden 400 ("tool_choice ... not supported") en todos los proveedores.
         estructurado: Runnable[Any, Any] = modelo.with_structured_output(
-            PlanQA, method="function_calling"
+            PlanQA, method="json_schema"
         )
         self._planificador = (
             estructurado.with_retry(stop_after_attempt=max_reintentos_llm + 1)
