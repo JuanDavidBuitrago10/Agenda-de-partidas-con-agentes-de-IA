@@ -24,6 +24,7 @@ dependencies = [
     "faster-whisper>=1.2.1",
     "numpy>=2.5.5",
     "httpx>=0.27",
+    "rapidocr-onnxruntime>=1.4.4",
 ]
 
 [project.scripts]
@@ -81,10 +82,10 @@ mypy_path = "src"
 strict = true
 files = ["src"]
 
-# faster-whisper no publica tipos. local_transcription.py describe con Protocols
+# faster-whisper y rapidocr no publican tipos. local_transcription.py describe con Protocols
 # lo que usa de sus resultados, así el resto del código sigue tipado.
 [[tool.mypy.overrides]]
-module = ["faster_whisper", "faster_whisper.*"]
+module = ["faster_whisper", "faster_whisper.*", "rapidocr_onnxruntime", "rapidocr_onnxruntime.*"]
 ignore_missing_imports = true
 
 [tool.pydantic-mypy]

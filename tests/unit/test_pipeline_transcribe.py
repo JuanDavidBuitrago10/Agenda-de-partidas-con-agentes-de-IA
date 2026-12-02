@@ -20,6 +20,7 @@ from qa_stories.ingestion.base import FRAMES_FILE, TRANSCRIPT_FILE, VIDEO_FILE
 from qa_stories.ingestion.simulated import SimulatedSource
 from qa_stories.preprocessing.audio import AudioBlock, BlockLimits
 from qa_stories.preprocessing.local_transcription import LocalTranscriber
+from qa_stories.preprocessing.speakers import Gray, NameReader, SpeakerSpan
 from qa_stories.preprocessing.timeline import UNKNOWN_SPEAKER
 from qa_stories.preprocessing.transcription import TranscribedSegment, Transcriber
 
@@ -181,3 +182,57 @@ def test_cli_preprocesar_sin_modelo_de_transcripcion(
 
     assert result.exit_code == 2
     assert "QA_MODELO_TRANSCRIPCION" in result.stderr
+
+
+# --- Speakers from the Meet panel ---------------------------------------------------
+
+
+class FixedReader(NameReader):
+    def read(self, image: Gray) -> str | None:  # never called: detect_speakers is replaced
+        raise AssertionError
+
+
+def test_transcribed_phrases_get_the_speaker_from_the_panel(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[Path] = []
+
+    def fake_detect(video: Path, reader: NameReader) -> list[SpeakerSpan]:
+        calls.append(video)
+        return [
+            SpeakerSpan(start_s=0, end_s=60, name="Laura"),
+            SpeakerSpan(start_s=60, end_s=200, name="Andrés"),
+        ]
+
+    monkeypatch.setattr(pipeline, "detect_speakers", fake_detect)
+
+    def run() -> Timeline:
+        result = pipeline.preprocess(
+            "sim-2611", data_dir, UTC, transcriber=TranscriptorFalso(), limits=LIMITES,
+            speaker_reader=FixedReader(),
+        )  # fmt: skip
+        return Timeline.model_validate_json(result.path.read_text(encoding="utf-8"))
+
+    first = run()
+    second = run()
+
+    assert [e.speaker for e in first.events] == ["Laura", "Andrés"]  # type: ignore[union-attr]
+    assert second == first
+    assert len(calls) == 1  # speakers.json reused for the same video
+    assert (folder(data_dir) / pipeline.SPEAKERS_FILE).is_file()
+
+
+def test_panel_that_cannot_be_read_does_not_stop_the_timeline(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(video: Path, reader: NameReader) -> list[SpeakerSpan]:
+        raise RuntimeError("layout desconocido")
+
+    monkeypatch.setattr(pipeline, "detect_speakers", broken)
+
+    result = pipeline.preprocess(
+        "sim-2611", data_dir, UTC, transcriber=TranscriptorFalso(), limits=LIMITES,
+        speaker_reader=FixedReader(),
+    )  # fmt: skip
+
+    assert result.voice_events == 2

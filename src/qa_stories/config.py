@@ -121,6 +121,8 @@ class Settings(BaseSettings):
     transcription_model: str | None = _env("MODELO_TRANSCRIPCION")
     transcription_language: str = _env("IDIOMA_TRANSCRIPCION", "es")
     transcription_device: Literal["cpu", "cuda", "auto"] = _env("DISPOSITIVO_TRANSCRIPCION", "cpu")
+    # Read who is speaking from the Meet speaker panel with local OCR (preprocessing/speakers.py).
+    detect_speakers: bool = _env("DETECTAR_HABLANTES", True)
 
     # --- QA agent (phase 5) ------------------------------------------------------------------
     qa_temperature: float = _env("TEMPERATURA_QA", 0.0, ge=0, le=2)

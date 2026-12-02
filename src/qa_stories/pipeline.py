@@ -55,6 +55,12 @@ from qa_stories.persistence.embeddings import EmbeddingGenerator
 from qa_stories.persistence.repositories import DbConnection, MeetingRow, SaveSummary
 from qa_stories.preprocessing.audio import BlockLimits, prepare_audio
 from qa_stories.preprocessing.frames import FrameExtractor
+from qa_stories.preprocessing.speakers import (
+    NameReader,
+    SpeakerSpan,
+    assign_speakers,
+    detect_speakers,
+)
 from qa_stories.preprocessing.timeline import build_timeline
 from qa_stories.preprocessing.transcription import Transcriber, transcribe_blocks
 from qa_stories.preprocessing.vision import FrameDescriber
@@ -307,6 +313,7 @@ def _voice_events(
     folder: Path,
     transcriber: Transcriber | None,
     limits: BlockLimits | None,
+    speaker_reader: NameReader | None = None,
 ) -> list[VoiceEvent] | None:
     """Decide de dónde sale la voz. ``None`` significa "del transcript de Meet".
 
@@ -317,6 +324,9 @@ def _voice_events(
        ``transcription.json`` y se reutiliza mientras el video y el modelo
        sean los mismos.
     3. Si no hay ni lo uno ni lo otro, la línea de tiempo no tendrá voz.
+
+    With ``speaker_reader``, transcribed phrases get the name shown in the Meet
+    speaker panel (``_speakers``).
     """
     if meeting.transcript_entries.transcript_entries:
         return None
@@ -337,7 +347,7 @@ def _voice_events(
         saved = Transcription.model_validate_json(path.read_bytes())
         if saved.video_fingerprint == fingerprint and saved.model == transcriber.model:
             log.info("transcripción reutilizada", extra={"events": len(saved.events)})
-            return saved.events
+            return _with_speakers(saved.events, meeting_id, folder, fingerprint, speaker_reader)
 
     blocks = prepare_audio(video, folder, limits)
     events = transcribe_blocks(blocks, transcriber)
@@ -349,7 +359,54 @@ def _voice_events(
     state.files[TRANSCRIPTION_FILE] = _sha256(content.encode())
     state.steps["transcripcion"] = datetime.now(UTC)
     _save_state(folder, state)
-    return events
+    return _with_speakers(events, meeting_id, folder, fingerprint, speaker_reader)
+
+
+# Who spoke, read from the video, saved so it is not read again for the same video.
+SPEAKERS_FILE = "speakers.json"
+
+
+class SpeakerDetection(BaseModel):
+    """Contents of ``speakers.json``."""
+
+    video_fingerprint: str
+    spans: list[SpeakerSpan]
+
+
+def _with_speakers(
+    events: list[VoiceEvent],
+    meeting_id: str,
+    folder: Path,
+    fingerprint: str,
+    reader: NameReader | None,
+) -> list[VoiceEvent]:
+    """Assigns speakers from the Meet panel, reusing ``speakers.json`` when valid."""
+    if reader is None:
+        return events
+    path = folder / SPEAKERS_FILE
+    spans: list[SpeakerSpan] | None = None
+    if path.is_file():
+        saved = SpeakerDetection.model_validate_json(path.read_bytes())
+        if saved.video_fingerprint == fingerprint:
+            spans = saved.spans
+    if spans is None:
+        try:
+            spans = detect_speakers(folder / VIDEO_FILE, reader)
+        except Exception as error:  # an enhancement: never blocks the timeline
+            log.warning(
+                "no se pudo leer quién habla; las frases quedan con hablante desconocido",
+                extra={"error": str(error)},
+            )
+            return events
+        content = SpeakerDetection(video_fingerprint=fingerprint, spans=spans).model_dump_json(
+            indent=2
+        )
+        _write_atomic(path, content.encode())
+        state = read_state(folder, meeting_id)
+        state.files[SPEAKERS_FILE] = _sha256(content.encode())
+        state.steps["hablantes"] = datetime.now(UTC)
+        _save_state(folder, state)
+    return assign_speakers(events, spans)
 
 
 def preprocess(
@@ -360,6 +417,7 @@ def preprocess(
     describer: FrameDescriber | None = None,
     transcriber: Transcriber | None = None,
     limits: BlockLimits | None = None,
+    speaker_reader: NameReader | None = None,
 ) -> PreprocessingResult:
     """Construye la línea de tiempo de una reunión ya ingerida y la guarda en disco.
 
@@ -377,7 +435,7 @@ def preprocess(
                 f"La reunión {short!r} no está ingerida en {data_dir}. Corre primero qa ingest."
             ) from error
 
-        voice = _voice_events(short, meeting, folder, transcriber, limits)
+        voice = _voice_events(short, meeting, folder, transcriber, limits, speaker_reader)
         screen = _screen_events(meeting, folder, extractor, describer)
         timeline = build_timeline(short, meeting, screen, time_zone, voice)
 
