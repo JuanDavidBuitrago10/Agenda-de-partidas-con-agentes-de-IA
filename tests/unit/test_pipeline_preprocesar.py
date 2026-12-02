@@ -89,11 +89,13 @@ def test_sin_frames_json_usa_extractor_y_vision(dir_datos: Path) -> None:
     assert resultado.eventos_pantalla == 1
 
 
-def test_video_sin_extractor_avisa_que_es_de_la_fase_6(dir_datos: Path) -> None:
+def test_video_sin_extractor_queda_sin_pantalla(dir_datos: Path) -> None:
+    # Antes era un error; ahora una reunión con solo el video arma la línea de
+    # tiempo con la voz y espera al extractor de frames para la pantalla.
     (carpeta(dir_datos) / ARCHIVO_FRAMES).unlink()
     (carpeta(dir_datos) / ARCHIVO_VIDEO).write_bytes(b"video")
-    with pytest.raises(pipeline.PreprocesamientoNoDisponible, match="fase 6"):
-        pipeline.preprocesar("sim-2611", dir_datos, UTC)
+    resultado = pipeline.preprocesar("sim-2611", dir_datos, UTC)
+    assert (resultado.eventos_voz, resultado.eventos_pantalla) == (30, 0)
 
 
 def test_sin_video_ni_frames_queda_solo_voz(dir_datos: Path) -> None:
@@ -133,7 +135,8 @@ def test_cli_preprocesar_video_sin_extractor(
     (carpeta(dir_datos) / ARCHIVO_VIDEO).write_bytes(b"video")
     monkeypatch.setenv("QA_DIR_DATOS", str(dir_datos))
     resultado = runner.invoke(app, ["preprocesar", "--reunion", "sim-2611"])
-    assert resultado.exit_code == 2
+    assert resultado.exit_code == 0, resultado.output
+    assert "30 eventos (30 de voz, 0 de pantalla)" in resultado.stdout
 
 
 def test_cli_preprocesar_datos_corruptos(dir_datos: Path, monkeypatch: pytest.MonkeyPatch) -> None:

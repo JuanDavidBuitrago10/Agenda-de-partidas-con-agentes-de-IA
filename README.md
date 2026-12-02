@@ -24,7 +24,7 @@ ningún agente escribe en disco ni en la base.
 
 - [uv](https://docs.astral.sh/uv/) (instala Python 3.12 por su cuenta)
 - Docker con Compose (para Postgres + pgvector, desde la fase 4)
-- ffmpeg (solo para el modo real, fase 6)
+- ffmpeg (para transcribir MP4 y para el modo real)
 
 ## Puesta en marcha
 
@@ -34,6 +34,90 @@ cp .env.example .env         # luego ajusta los valores
 uv run pytest                # unitarias + Postgres si está arriba (las de modelos reales no corren por defecto)
 docker compose up -d         # Postgres + pgvector
 ```
+
+## Configuración inicial
+
+El repositorio se explora con un grafo de conocimiento de
+[Graphify](https://github.com/safishamsi/graphify) (paquete `graphifyy`). Cada
+desarrollador genera su propio grafo en `graphify-out/` (no se versiona, está en
+`.gitignore`) y unos ganchos de Git lo mantienen al día. Los ganchos viven en
+`.git/hooks/`, que Git no comparte, así que hay que instalarlos una vez en cada
+copia del repositorio.
+
+### 1. Instalar Graphify
+
+```bash
+uv tool install --python 3.12 graphifyy
+graphify --help              # comprobar que quedó en el PATH
+```
+
+Se fija Python 3.12 porque con versiones más nuevas `tree-sitter` no trae paquete
+compilado y la instalación falla pidiendo `gcc`.
+
+### 2. Correr el script de configuración
+
+```bash
+scripts/setup_hooks.sh
+```
+
+El script:
+
+1. Verifica que `graphify` esté instalado (si no, dice cómo instalarlo y se detiene).
+2. Corre `graphify hook install`.
+3. Agrega el bloque del proyecto (`scripts/hooks/post-merge`) a `.git/hooks/post-merge`.
+4. Si todavía no hay grafo, crea el primero con `graphify update .`.
+5. Muestra el estado con `graphify hook status`.
+
+Se puede correr las veces que haga falta: cada gancho usa bloques con marcadores,
+así que nada se duplica y lo que ya hubiera en un gancho se conserva. Vuelve a
+correrlo si cambia `scripts/hooks/post-merge` o si actualizas Graphify.
+
+### 3. Qué hace cada gancho
+
+| Gancho | Cuándo corre | Qué hace |
+|---|---|---|
+| `post-commit` (Graphify) | Después de cada commit | Reconstruye el grafo en segundo plano |
+| `post-checkout` (Graphify) | Al cambiar de rama | Reconstruye el grafo en segundo plano |
+| `post-merge` (Graphify) | Después de `git pull` o `git merge` | Reconstruye el grafo en segundo plano |
+| `post-rewrite` (Graphify) | Después de `git pull --rebase` | Reconstruye el grafo en segundo plano |
+| `post-merge` (proyecto) | Después de `git pull` o `git merge` | Avisa si falta `graphify` o `graphify-out/`; si el bloque de Graphify no está, corre `graphify update .` |
+
+- Ninguno bloquea Git: si Graphify falta o falla, se muestra un aviso y la
+  operación sigue normal.
+- Las reconstrucciones en segundo plano escriben su log en
+  `~/.cache/graphify-rebuild.log`.
+- Para saltarse los ganchos una vez: `GRAPHIFY_SKIP_HOOK=1 git pull`.
+- Los ganchos **solo reextraen código** (análisis estructural, sin modelo de IA).
+  Los cambios en documentos (`README.md`, `CLAUDE.md`, prompts, el PDF) no se
+  reflejan solos; ver el paso siguiente.
+
+### 4. Actualizar el grafo a mano (solo si hace falta)
+
+En el uso normal no hay que correr nada: los ganchos actualizan el grafo en cada
+commit, cambio de rama y pull. Estos comandos son para los casos que no cubren.
+
+| Situación | Comando |
+|---|---|
+| Editaste código y quieres consultar el grafo **antes de hacer commit** | `graphify update .` |
+| Un gancho mostró un aviso (por ejemplo, "no existe graphify-out/" o "falló") | `graphify update .` |
+| Hiciste pull con `GRAPHIFY_SKIP_HOOK=1` o sospechas que el grafo está viejo | `graphify update .` |
+| Borraste o moviste mucho código y `graphify update .` se niega a escribir ("refused to shrink") | `graphify update . --force` |
+| El grafo no se actualiza solo y quieres saber si los ganchos están instalados | `graphify hook status` |
+| Cambiaron documentos de forma importante (`README.md`, `CLAUDE.md`, prompts, el PDF) | `/graphify . --update` en Claude Code |
+
+- `graphify update .` solo reextrae código: es rápido y no usa modelo.
+- `--force` existe porque Graphify se niega a reemplazar el grafo por uno más
+  pequeño, para no perder nodos por error. Úsalo solo cuando la reducción es
+  intencional.
+- Lo normal en `graphify hook status` es ver los cuatro ganchos como `installed` y
+  `merge driver: not registered` (el script lo quita a propósito).
+- `/graphify . --update` usa un modelo y consume tokens, porque los ganchos no
+  leen documentos. Conviene correrlo de vez en cuando (por ejemplo, al cerrar una
+  fase), no en cada cambio.
+
+**Regla práctica:** si cambiaste código, no hagas nada. Si cambiaste documentos,
+corre `/graphify . --update` cuando el cambio importe. Si aparece un aviso,
+revisa `graphify hook status` y corre `graphify update .`.
 
 ## Uso
 
@@ -89,6 +173,48 @@ resumen para la persona sale por stdout. Para ver solo el resumen:
 Cada reunión ingerida tiene `datos/reuniones/<id>/estado.json` con la huella
 (SHA-256) de cada archivo y la fecha de cada paso terminado. Es lo que permite
 que una segunda ingesta no cambie nada (RF-03).
+
+### Grabaciones MP4 del servicio web-videos
+
+Las grabaciones de Meet que el equipo sube a [web-videos](web-videos/README.md) se
+procesan igual que una reunión de Meet, pero sin transcript: la voz sale del audio
+del video, transcrito con Whisper en local (sin costo por minuto y sin que el audio
+salga de la máquina).
+
+En `.env`:
+
+```bash
+QA_WEB_VIDEOS_URL=https://dig-matriarch-body.ngrok-free.dev
+QA_WEB_VIDEOS_API_KEY=...          # pídesela al responsable del servicio
+QA_MODELO_TRANSCRIPCION=small      # small, medium, large-v3...
+```
+
+```bash
+uv run qa videos
+# refinamiento-sprint-12-po   Refinamiento Sprint 12 (PO).mp4   412.3 MB   subido 2026-11-28 09:30
+
+uv run qa ingest --modo web-videos --reunion refinamiento-sprint-12-po
+uv run qa preprocesar --reunion refinamiento-sprint-12-po
+# Línea de tiempo de refinamiento-sprint-12-po guardada: 318 eventos (318 de voz, 0 de pantalla) ...
+# Eventos de refinamiento-sprint-12-po guardados en la base.
+
+uv run qa run --modo web-videos --reunion refinamiento-sprint-12-po   # todo de punta a punta
+```
+
+- **ID de la reunión:** el nombre del video sin tildes, en minúsculas y con guiones
+  (`qa videos` muestra la correspondencia).
+- **Fecha:** la de grabación que trae el MP4; si no la trae, la de subida.
+- **Bloques:** si el audio pasa de `QA_MAX_SEGUNDOS_BLOQUE` (10 min) o de
+  `QA_MAX_MB_BLOQUE` (20 MB), se transcribe en bloques que se solapan
+  `QA_SOLAPE_SEGUNDOS_BLOQUE` (10 s); las frases del solape no se repiten.
+- **Cada frase** queda con su `hh:mm:ss` desde el inicio del video y hablante
+  `Desconocido` (Whisper no sabe quién habla).
+- **Caché:** el video se descarga una vez a `datos/web-videos/` y la transcripción queda
+  en `datos/reuniones/<id>/transcripcion.json`. Repetir los comandos no vuelve a
+  descargar ni a transcribir mientras no cambien el video ni el modelo.
+- La primera transcripción descarga el modelo de Whisper (`small` ≈ 480 MB) a la caché
+  de Hugging Face, fuera del repositorio.
+- Todavía no hay eventos de pantalla: la descripción de frames llega en la fase 6.
 
 ## Web y agente de QA
 

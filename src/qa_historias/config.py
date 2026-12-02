@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-Modo = Literal["simulado", "real"]
+Modo = Literal["simulado", "real", "web-videos"]
 
 
 class ConfiguracionIncompleta(RuntimeError):
@@ -65,6 +65,12 @@ class Configuracion(BaseSettings):
     modelo_qa: str | None = None
     modelo_embeddings: str | None = None
 
+    # --- Servicio web-videos (ingesta/web_videos.py) -------------------------------
+    # Grabaciones de Meet subidas al servicio de videos del equipo (QA_MODO=web-videos).
+    # Sin valores por defecto: la URL cambia según quién lo aloje y la llave es secreta.
+    web_videos_url: str | None = None
+    web_videos_api_key: SecretStr | None = None
+
     # --- OpenRouter (fase 3) --------------------------------------------------------
     openrouter_api_key: SecretStr | None = None
     openrouter_url: str = "https://openrouter.ai/api/v1"
@@ -87,6 +93,23 @@ class Configuracion(BaseSettings):
     dims_embeddings: int = Field(default=1024, gt=0)
     # Tope de tokens por texto. Un texto más largo se rechaza: nunca se trunca en silencio.
     max_tokens_embeddings: int = Field(default=8000, gt=0)
+
+    # --- Audio para transcribir (preprocesamiento/audio.py) ----------------------------
+    # Si el audio extraído de un MP4 pasa de cualquiera de los dos máximos, se parte
+    # en bloques de igual duración, cada uno con este solape sobre el siguiente.
+    max_segundos_bloque: int = Field(default=600, gt=0)
+    max_mb_bloque: int = Field(default=20, gt=0)
+    # La unión corta en la mitad del solape: cada palabra cerca del corte conserva
+    # al menos la mitad del solape de contexto a cada lado.
+    solape_segundos_bloque: int = Field(default=10, ge=0)
+
+    # --- Transcripción del audio (preprocesamiento/transcripcion*.py) ---------------
+    # Motor: hoy solo "local" (faster-whisper). Una API remota se agregaría aquí.
+    transcriptor: Literal["local"] = "local"
+    # Sin valor por defecto (RNF-03): por ejemplo small, medium o large-v3.
+    modelo_transcripcion: str | None = None
+    idioma_transcripcion: str = "es"
+    dispositivo_transcripcion: Literal["cpu", "cuda", "auto"] = "cpu"
 
     # --- Agente de QA (fase 5) --------------------------------------------------------
     temperatura_qa: float = Field(default=0.0, ge=0, le=2)

@@ -47,7 +47,8 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 ```
 
 - `dominio/` no importa nada del resto del proyecto ni de servicios externos.
-- Solo `ingesta/` habla con Google. Los modelos de la Meet API viven en `ingesta/modelos_meet.py`,
+- Solo `ingesta/` habla con servicios externos de reuniones (Google y `web-videos`, en
+  `ingesta/web_videos.py`). Solo `ingesta/` habla con Google. Los modelos de la Meet API viven en `ingesta/modelos_meet.py`,
   y `preprocesamiento/linea_tiempo.py` es el único que los traduce al dominio.
 - Las funciones de tiempo (`segundos_a_tiempo`, `tiempo_a_segundos`) viven en `dominio/modelos.py`.
 - El pipeline recibe una `FuenteDeReunion` (simulada o Meet) y no sabe cuál es.
@@ -69,7 +70,10 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 - Los contratos del dominio heredan de `Contrato` (`extra="forbid"`): un campo fuera del contrato es un error.
 - La estructura de carpetas sigue la sección 8. Archivos nuevos fuera de ella se justifican antes.
   Aprobado hasta ahora: `ingesta/modelos_meet.py`, `fixtures/.../participants.json`, `logs.py`,
-  `langgraph.json`, `agentes/componentes_qa.py` y `agentes/prompts/planificador.md`.
+  `langgraph.json`, `agentes/componentes_qa.py`, `agentes/prompts/planificador.md` y
+  `scripts/` (ganchos de Graphify: `setup_hooks.sh` y `hooks/post-merge`) y, para transcribir
+  los MP4: `preprocesamiento/audio.py`, `preprocesamiento/transcripcion.py`,
+  `preprocesamiento/transcripcion_local.py` e `ingesta/web_videos.py`.
 - Los nombres de archivo de una reunión (`ARCHIVO_*`) viven en `ingesta/base.py`; el pipeline
   nunca importa de `ingesta/simulada.py` ni de `ingesta/meet.py`.
 - El estado por reunión (`datos/reuniones/<id>/estado.json`, `EstadoReunion` en `pipeline.py`)
@@ -82,6 +86,12 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
   (`ingesta/base.py: dividir_por_grabacion`).
 - Todos los tiempos `hh:mm:ss` se miden **desde el inicio de la grabación**, para que el
   minuto citado coincida con el minuto del video.
+- La voz sale del transcript de Meet si trae entradas; si no, y hay `video.mp4`, se transcribe el
+  audio (`pipeline._eventos_voz`, hablante `Desconocido`) y queda en `transcripcion.json`, que se
+  reutiliza mientras no cambien el video ni el modelo. El transcriptor real se construye solo en
+  `cli.py: crear_transcriptor`; en pruebas se reemplaza `pipeline.preparar_audio` y se usa un
+  `Transcriptor` falso.
+- Video sin `frames.json` ni extractor ya no es error: la línea de tiempo queda sin pantalla.
 
 ## Configuración (RNF-02, RNF-03)
 
@@ -145,6 +155,8 @@ dominio/  ←  ingesta/, preprocesamiento/, agentes/, persistencia/  ←  pipeli
 ```bash
 uv sync
 uv run qa ingest --modo simulado --reunion sim-2611
+uv run qa videos                           # videos de web-videos y su ID de reunión
+uv run qa ingest --modo web-videos --reunion <id>
 uv run qa preprocesar --reunion sim-2611
 uv run qa estructurar --reunion sim-2611   # llama al modelo; deja estructura.json en disco
 uv run qa guardar --reunion sim-2611       # a Postgres

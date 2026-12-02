@@ -182,3 +182,15 @@ def test_exige_exactamente_una_grabacion(reunion: ReunionCruda) -> None:
     )
     with pytest.raises(LineaDeTiempoInvalida, match="una grabación"):
         construir_linea_de_tiempo("x", dos, [], UTC_ZONA)
+
+
+def test_voz_transcrita_reemplaza_al_transcript_de_meet(reunion: ReunionCruda) -> None:
+    assert reunion.frames is not None
+    voz = [EventoVoz(t="00:00:07", hablante=HABLANTE_DESCONOCIDO, texto="Hola")]
+
+    linea = construir_linea_de_tiempo("x", reunion, reunion.frames, UTC_ZONA, voz)
+
+    voces = [e for e in linea.eventos if e.tipo == "voz"]
+    assert voces == voz
+    assert len(linea.eventos) == 1 + len(reunion.frames)
+    assert [e.t for e in linea.eventos] == sorted(e.t for e in linea.eventos)

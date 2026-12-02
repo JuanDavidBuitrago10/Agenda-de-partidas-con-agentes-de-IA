@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from qa_historias.agentes import estructurador as agente_estructurador
 from qa_historias.agentes.cliente import ConsumoLLM
-from qa_historias.dominio.modelos import EventoPantalla, LineaDeTiempo
+from qa_historias.dominio.modelos import EventoPantalla, EventoVoz, LineaDeTiempo
 from qa_historias.dominio.validacion import ResultadoValidacion, validar_salida
 from qa_historias.ingesta.base import (
     ARCHIVO_FRAMES,
@@ -53,8 +53,10 @@ from qa_historias.logs import contexto_reunion
 from qa_historias.persistencia import repositorios
 from qa_historias.persistencia.embeddings import GeneradorEmbeddings
 from qa_historias.persistencia.repositorios import Conexion, DatosReunion, ResumenGuardado
+from qa_historias.preprocesamiento.audio import LimitesBloque, preparar_audio
 from qa_historias.preprocesamiento.frames import ExtractorDeFrames
 from qa_historias.preprocesamiento.linea_tiempo import construir_linea_de_tiempo
+from qa_historias.preprocesamiento.transcripcion import Transcriptor, transcribir_bloques
 from qa_historias.preprocesamiento.vision import DescriptorDeFrames
 
 log = logging.getLogger(__name__)
@@ -233,7 +235,7 @@ ARCHIVO_LINEA_TIEMPO = "linea_tiempo.json"
 
 
 class PreprocesamientoNoDisponible(RuntimeError):
-    """Hace falta extraer y describir frames, pero no hay extractor o descriptor."""
+    """Hace falta transcribir el video, pero no hay transcriptor configurado."""
 
 
 class ResultadoPreprocesamiento(BaseModel):
@@ -270,11 +272,88 @@ def _eventos_pantalla(
         log.warning("reunión sin video ni frames: la línea de tiempo solo tendrá voz")
         return []
     if extractor is None or descriptor is None:
-        raise PreprocesamientoNoDisponible(
-            "La reunión tiene video pero no frames.json; la extracción con ffmpeg y la "
-            "descripción con visión se implementan en la fase 6."
+        # Antes esto era un error. Desde que la voz puede salir del audio del
+        # video, una reunión con solo el MP4 ya tiene una línea de tiempo útil:
+        # se arma con la voz y la pantalla llega cuando exista el extractor.
+        log.warning(
+            "la reunión tiene video pero no frames.json ni extractor de frames: "
+            "la línea de tiempo no tendrá eventos de pantalla"
         )
+        return []
     return [descriptor.describir(f, carpeta) for f in extractor.extraer(video, carpeta)]
+
+
+# Voz transcrita del video, guardada para no volver a transcribir (lo caro del
+# preprocesamiento) si el video y el modelo no cambiaron.
+ARCHIVO_TRANSCRIPCION = "transcripcion.json"
+
+
+class Transcripcion(BaseModel):
+    """Contenido de ``transcripcion.json``."""
+
+    huella_video: str
+    modelo: str
+    eventos: list[EventoVoz]
+
+
+def _huella_archivo(ruta: Path) -> str:
+    """SHA-256 por partes: un video de una hora no se carga entero en memoria."""
+    huella = hashlib.sha256()
+    with ruta.open("rb") as archivo:
+        while parte := archivo.read(1024 * 1024):
+            huella.update(parte)
+    return huella.hexdigest()
+
+
+def _eventos_voz(
+    reunion_id: str,
+    reunion: ReunionCruda,
+    carpeta: Path,
+    transcriptor: Transcriptor | None,
+    limites: LimitesBloque | None,
+) -> list[EventoVoz] | None:
+    """Decide de dónde sale la voz. ``None`` significa "del transcript de Meet".
+
+    1. Si la reunión trae transcript de Meet con entradas, se usa ese: tiene
+       los nombres de quien habla, que Whisper no conoce.
+    2. Si no lo trae pero hay video, se transcribe el audio del video, en
+       bloques si es largo o pesado. El resultado queda en
+       ``transcripcion.json`` y se reutiliza mientras el video y el modelo
+       sean los mismos.
+    3. Si no hay ni lo uno ni lo otro, la línea de tiempo no tendrá voz.
+    """
+    if reunion.entradas_transcript.transcript_entries:
+        return None
+    video = carpeta / ARCHIVO_VIDEO
+    if not video.is_file():
+        log.warning("reunión sin transcript ni video: la línea de tiempo no tendrá voz")
+        return None
+    if transcriptor is None or limites is None:
+        raise PreprocesamientoNoDisponible(
+            "La reunión no trae transcript de Meet y hay que transcribir el video, pero no "
+            "hay transcriptor configurado. Define QA_MODELO_TRANSCRIPCION en el .env "
+            "(por ejemplo, small)."
+        )
+
+    huella = _huella_archivo(video)
+    ruta = carpeta / ARCHIVO_TRANSCRIPCION
+    if ruta.is_file():
+        guardada = Transcripcion.model_validate_json(ruta.read_bytes())
+        if guardada.huella_video == huella and guardada.modelo == transcriptor.modelo:
+            log.info("transcripción reutilizada", extra={"eventos": len(guardada.eventos)})
+            return guardada.eventos
+
+    bloques = preparar_audio(video, carpeta, limites)
+    eventos = transcribir_bloques(bloques, transcriptor)
+    contenido = Transcripcion(
+        huella_video=huella, modelo=transcriptor.modelo, eventos=eventos
+    ).model_dump_json(indent=2)
+    _escribir_atomico(ruta, contenido.encode())
+    estado = leer_estado(carpeta, reunion_id)
+    estado.archivos[ARCHIVO_TRANSCRIPCION] = _sha256(contenido.encode())
+    estado.pasos["transcripcion"] = datetime.now(UTC)
+    _guardar_estado(carpeta, estado)
+    return eventos
 
 
 def preprocesar(
@@ -283,11 +362,14 @@ def preprocesar(
     zona_horaria: ZoneInfo,
     extractor: ExtractorDeFrames | None = None,
     descriptor: DescriptorDeFrames | None = None,
+    transcriptor: Transcriptor | None = None,
+    limites: LimitesBloque | None = None,
 ) -> ResultadoPreprocesamiento:
     """Construye la línea de tiempo de una reunión ya ingerida y la guarda en disco.
 
-    RF-06 pide guardarla también en la tabla ``eventos`` antes de llamar al
-    agente; eso se agrega en la fase 4, cuando exista la base.
+    ``transcriptor`` y ``limites`` solo se usan si la reunión no trae
+    transcript de Meet y hay que sacar la voz del video (ver ``_eventos_voz``).
+    Guardarla en la tabla ``eventos`` (RF-06) le toca a ``registrar_eventos``.
     """
     corto = id_corto(reunion_id)
     with contexto_reunion(corto):
@@ -299,8 +381,9 @@ def preprocesar(
                 f"La reunión {corto!r} no está ingerida en {dir_datos}. Corre primero qa ingest."
             ) from error
 
+        voz = _eventos_voz(corto, reunion, carpeta, transcriptor, limites)
         pantalla = _eventos_pantalla(reunion, carpeta, extractor, descriptor)
-        linea = construir_linea_de_tiempo(corto, reunion, pantalla, zona_horaria)
+        linea = construir_linea_de_tiempo(corto, reunion, pantalla, zona_horaria, voz)
 
         contenido = linea.model_dump_json(indent=2).encode()
         ruta = carpeta / ARCHIVO_LINEA_TIEMPO
@@ -312,12 +395,12 @@ def preprocesar(
             estado.pasos["preprocesamiento"] = datetime.now(UTC)
             _guardar_estado(carpeta, estado)
 
-        voz = sum(1 for e in linea.eventos if e.tipo == "voz")
+        n_voz = sum(1 for e in linea.eventos if e.tipo == "voz")
         resultado = ResultadoPreprocesamiento(
             reunion_id=corto,
             ruta=ruta,
-            eventos_voz=voz,
-            eventos_pantalla=len(linea.eventos) - voz,
+            eventos_voz=n_voz,
+            eventos_pantalla=len(linea.eventos) - n_voz,
             sin_cambios=sin_cambios,
         )
         log.info(
