@@ -51,7 +51,7 @@ class ValidatedRecord(BaseModel):
 class Rejection(BaseModel):
     """Un elemento de la salida que no entra al sistema, y por qué."""
 
-    section: str  # "historias" | "sin_asignar"
+    section: str  # "stories" | "unassigned"
     index: int
     story_id: str | None
     reasons: list[str]

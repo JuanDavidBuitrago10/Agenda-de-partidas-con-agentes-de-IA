@@ -119,6 +119,20 @@ commit, cambio de rama y pull. Estos comandos son para los casos que no cubren.
 corre `/graphify . --update` cuando el cambio importe. Si aparece un aviso,
 revisa `graphify hook status` y corre `graphify update .`.
 
+### 5. Si ya tenías reuniones procesadas (cambio a código en inglés)
+
+La carpeta de datos pasó de `datos/reuniones/<id>/` a `data/meetings/<id>/`, con nombres y
+claves en inglés (`timeline.json`, `structure.json`...). Para no volver a llamar al modelo,
+convierte tu carpeta vieja:
+
+```bash
+uv run python scripts/migrate_data_folder.py     # lee datos/ y escribe data/
+```
+
+No modifica `datos/`: bórrala a mano cuando hayas revisado `data/`. Los videos no ocupan el
+doble de espacio (se enlazan). La base de datos se migra sola con el primer comando que la
+abra (migración 003). En tu `.env`, `QA_DIR_FIXTURES=fixtures/meetings` y `QA_DIR_DATOS=data`.
+
 ## Uso
 
 ```bash

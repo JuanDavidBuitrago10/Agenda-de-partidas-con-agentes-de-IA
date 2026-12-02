@@ -73,7 +73,8 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
 - La estructura de carpetas sigue la sección 8. Archivos nuevos fuera de ella se justifican antes.
   Aprobado hasta ahora: `ingestion/meet_models.py`, `fixtures/.../participants.json`, `logs.py`,
   `langgraph.json`, `agents/qa_components.py`, `agents/prompts/planner.md` y
-  `scripts/` (ganchos de Graphify: `setup_hooks.sh` y `hooks/post-merge`) y, para transcribir
+  `scripts/` (ganchos de Graphify: `setup_hooks.sh` y `hooks/post-merge`; `migrate_data_folder.py`, que
+  convierte una carpeta `datos/` del formato en español al de `data/`) y, para transcribir
   los MP4: `preprocessing/audio.py`, `preprocessing/transcription.py`,
   `preprocessing/local_transcription.py` e `ingestion/web_videos.py`.
 - Los nombres de archivo de una reunión (`ARCHIVO_*`) viven en `ingestion/base.py`; el pipeline
