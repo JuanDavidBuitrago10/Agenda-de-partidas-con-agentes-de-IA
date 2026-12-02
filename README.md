@@ -205,30 +205,39 @@ QA_MODELO_TRANSCRIPCION=small      # small, medium, large-v3...
 
 ```bash
 uv run qa videos
-# refinamiento-sprint-12-po   Refinamiento Sprint 12 (PO).mp4   412.3 MB   subido 2026-11-28 09:30
+# (sin ingerir)   Refinamiento Sprint 12 (PO).mp4   412.3 MB   subido 2026-11-28 09:30
 
-uv run qa ingest --modo web-videos --reunion refinamiento-sprint-12-po
-uv run qa preprocesar --reunion refinamiento-sprint-12-po
-# Línea de tiempo de refinamiento-sprint-12-po guardada: 318 eventos (318 de voz, 0 de pantalla) ...
-# Eventos de refinamiento-sprint-12-po guardados en la base.
-
-uv run qa run --modo web-videos --reunion refinamiento-sprint-12-po   # todo de punta a punta
+uv run qa ingest --modo web-videos --reunion "Refinamiento Sprint 12 (PO).mp4"
+# Video 'Refinamiento Sprint 12 (PO).mp4' → reunión vid-3f9a2c7d1e4b
+uv run qa preprocesar --reunion vid-3f9a2c7d1e4b
+uv run qa run --modo web-videos --reunion "Refinamiento Sprint 12 (PO).mp4"   # todo de punta a punta
 ```
 
-- **ID de la reunión:** el nombre del video sin tildes, en minúsculas y con guiones
-  (`qa videos` muestra la correspondencia).
+- **ID de la reunión:** `vid-` + los primeros 12 caracteres del SHA-256 del video. La
+  primera vez se usa el nombre del video; después, el nombre o el ID. El mismo video
+  subido dos veces es una sola reunión y renombrarlo no le cambia el ID. El nombre se
+  conserva como **título** de la reunión.
 - **Fecha:** la de grabación que trae el MP4; si no la trae, la de subida.
-- **Bloques:** si el audio pasa de `QA_MAX_SEGUNDOS_BLOQUE` (10 min) o de
-  `QA_MAX_MB_BLOQUE` (20 MB), se transcribe en bloques que se solapan
-  `QA_SOLAPE_SEGUNDOS_BLOQUE` (10 s); las frases del solape no se repiten.
-- **Cada frase** queda con su `hh:mm:ss` desde el inicio del video y hablante
-  `Desconocido` (Whisper no sabe quién habla).
-- **Caché:** el video se descarga una vez a `data/web-videos/` y la transcripción queda
-  en `data/meetings/<id>/transcription.json`. Repetir los comandos no vuelve a
-  descargar ni a transcribir mientras no cambien el video ni el modelo.
-- La primera transcripción descarga el modelo de Whisper (`small` ≈ 480 MB) a la caché
-  de Hugging Face, fuera del repositorio.
-- Todavía no hay eventos de pantalla: la descripción de frames llega en la fase 6.
+- **Quién habla:** se lee con OCR local el nombre que Meet muestra bajo la imagen de
+  quien habla (`QA_DETECTAR_HABLANTES`). Si no se puede leer, queda `Desconocido`.
+- **Pantalla:** un cuadro por cada cambio de pantalla, en `data/meetings/<id>/frames/`, con
+  el texto leído por OCR y los IDs de historia visibles (`QA_LEER_PANTALLA`). Solo se
+  guardan títulos y líneas con IDs, y se ocultan secretos (`pwd=`, `token`...) y correos,
+  porque la línea de tiempo se envía al proveedor del modelo.
+- **Bloques:** si el audio pasa de `QA_MAX_SEGUNDOS_BLOQUE` o de `QA_MAX_MB_BLOQUE`, se
+  transcribe en bloques que se solapan `QA_SOLAPE_SEGUNDOS_BLOQUE`; las frases del solape
+  no se repiten.
+- **Caché:** el video se descarga una vez a `data/web-videos/`; transcripción, hablantes y
+  pantallas quedan en `transcription.json`, `speakers.json` y `screens.json` y no se
+  repiten mientras no cambie el video.
+- Todo corre en la máquina (Whisper, OCR): sin costo por minuto. La primera vez se
+  descargan los modelos a la caché del usuario, fuera del repositorio.
+
+**Historias de usuario.** Se aceptan IDs de Azure DevOps (`172301`) y `HU-20`. El
+estructurador acepta una historia si su ID se dice, se ve en pantalla o está en el título
+de la grabación ("Entrega User Story 172301..."). Si se habla de una historia ya
+registrada sin nombrarla, puede relacionarla por el tema, pero esa historia **siempre
+queda para revisión**.
 
 ## Web y agente de QA
 

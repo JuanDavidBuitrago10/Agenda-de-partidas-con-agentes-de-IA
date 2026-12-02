@@ -76,7 +76,8 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
   `scripts/` (ganchos de Graphify: `setup_hooks.sh` y `hooks/post-merge`; `migrate_data_folder.py`, que
   convierte una carpeta `datos/` del formato en español al de `data/`) y, para transcribir
   los MP4: `preprocessing/audio.py`, `preprocessing/transcription.py`,
-  `preprocessing/local_transcription.py` e `ingestion/web_videos.py`.
+  `preprocessing/local_transcription.py` e `ingestion/web_videos.py`; para hablantes y pantalla:
+  `preprocessing/speakers.py` y `preprocessing/screen_ocr.py`.
 - Los nombres de archivo de una reunión (`ARCHIVO_*`) viven en `ingestion/base.py`; el pipeline
   nunca importa de `ingestion/simulated.py` ni de `ingestion/meet.py`.
 - El estado por reunión (`data/meetings/<id>/state.json`, `MeetingState` en `pipeline.py`)
@@ -95,6 +96,14 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
   `cli.py: create_transcriber`; en pruebas se reemplaza `pipeline.prepare_audio` y se usa un
   `Transcriber` falso.
 - Video sin `frames.json` ni extractor ya no es error: la línea de tiempo queda sin pantalla.
+- Reuniones de web-videos: ID `vid-<sha256[:12]>` del contenido (`ingestion/web_videos.py`), título
+  = nombre del archivo (`Timeline.meeting_title`). Hablantes por OCR del panel de Meet
+  (`preprocessing/speakers.py`) y pantalla por OCR (`preprocessing/screen_ocr.py`), en local;
+  la descripción de pantalla oculta secretos y correos porque la línea de tiempo sale al proveedor.
+- IDs de historia: Azure DevOps (`172301`) o `HU-n` (`STORY_ID_PATTERN`). Para buscarlos en texto
+  libre usar `domain/models.py: find_story_ids` (exige contexto: "historia 172301"). Regla 2
+  (`validation.id_evidence`): voz, pantalla o título; sin evidencia, solo un ID del catálogo de
+  historias conocidas, y siempre en revisión.
 
 ## Configuración (RNF-02, RNF-03)
 
