@@ -62,7 +62,7 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
   crear bases ni entrar a la base `postgres` (pg_hba.conf), pero sí crear esquemas en la suya.
 - Conexiones **siempre** con `persistence/db.py: conectar()` (autocommit) y escrituras dentro de
   `with conexion.transaction():`. Sin autocommit todo se deshace al cerrar (bug ya visto).
-- `qa estructurar` deja `estructura.json` en disco; `qa guardar` lo lee. El agente no escribe:
+- `qa estructurar` deja `structure.json` en disco; `qa guardar` lo lee. El agente no escribe:
   lo hace el pipeline.
 - Entre capas se pasan modelos Pydantic, **nunca diccionarios sueltos**.
 - Los contratos de `domain/models.py` siguen la estructura de la sección 6, con los nombres
@@ -76,7 +76,7 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
   `preprocessing/local_transcription.py` e `ingestion/web_videos.py`.
 - Los nombres de archivo de una reunión (`ARCHIVO_*`) viven en `ingestion/base.py`; el pipeline
   nunca importa de `ingestion/simulated.py` ni de `ingestion/meet.py`.
-- El estado por reunión (`datos/reuniones/<id>/estado.json`, `EstadoReunion` en `pipeline.py`)
+- El estado por reunión (`data/meetings/<id>/state.json`, `EstadoReunion` en `pipeline.py`)
   registra huellas de archivos y pasos terminados; cada paso nuevo lo actualiza.
 
 ## Reuniones y grabaciones
@@ -87,7 +87,7 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
 - Todos los tiempos `hh:mm:ss` se miden **desde el inicio de la grabación**, para que el
   minuto citado coincida con el minuto del video.
 - La voz sale del transcript de Meet si trae entradas; si no, y hay `video.mp4`, se transcribe el
-  audio (`pipeline._eventos_voz`, hablante `Desconocido`) y queda en `transcripcion.json`, que se
+  audio (`pipeline._eventos_voz`, hablante `Desconocido`) y queda en `transcription.json`, que se
   reutiliza mientras no cambien el video ni el modelo. El transcriptor real se construye solo en
   `cli.py: crear_transcriptor`; en pruebas se reemplaza `pipeline.preparar_audio` y se usa un
   `Transcriptor` falso.
@@ -113,7 +113,7 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
 
 - Los fixtures tienen exactamente la forma de las respuestas reales de la API.
 - No tocar la API de Google hasta la fase 6.
-- Datos reales (videos, frames, transcripts) nunca entran a git (RNF-08): van en `datos/`.
+- Datos reales (videos, frames, transcripts) nunca entran a git (RNF-08): van en `data/`.
 
 ## Estilo de código
 
@@ -166,7 +166,7 @@ uv run qa ingest --modo simulado --reunion sim-2611
 uv run qa videos                           # videos de web-videos y su ID de reunión
 uv run qa ingest --modo web-videos --reunion <id>
 uv run qa preprocesar --reunion sim-2611
-uv run qa estructurar --reunion sim-2611   # llama al modelo; deja estructura.json en disco
+uv run qa estructurar --reunion sim-2611   # llama al modelo; deja structure.json en disco
 uv run qa guardar --reunion sim-2611       # a Postgres
 uv run qa run --modo simulado --reunion sim-2611
 uv run qa serve                            # web + API en http://127.0.0.1:8000

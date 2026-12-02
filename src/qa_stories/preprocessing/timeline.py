@@ -25,36 +25,36 @@ from qa_stories.domain.models import (
     seconds_to_time,
     time_to_seconds,
 )
-from qa_stories.ingestion.base import ReunionCruda
+from qa_stories.ingestion.base import RawMeeting
 
 UNKNOWN_SPEAKER = "Desconocido"
 
 
-class LineaDeTiempoInvalida(ValueError):
+class InvalidTimeline(ValueError):
     """Los datos de entrada no permiten construir una línea de tiempo coherente."""
 
 
-def desplazamiento(instante: datetime, inicio_grabacion: datetime) -> str:
+def offset(instant: datetime, recording_start: datetime) -> str:
     """Tiempo transcurrido desde el inicio de la grabación, en ``hh:mm:ss``."""
-    segundos = int((instante - inicio_grabacion).total_seconds())
-    if instante < inicio_grabacion:
-        raise LineaDeTiempoInvalida(
-            f"El instante {instante.isoformat()} es anterior al inicio de la grabación "
-            f"({inicio_grabacion.isoformat()})"
+    seconds = int((instant - recording_start).total_seconds())
+    if instant < recording_start:
+        raise InvalidTimeline(
+            f"El instante {instant.isoformat()} es anterior al inicio de la grabación "
+            f"({recording_start.isoformat()})"
         )
-    return seconds_to_time(segundos)
+    return seconds_to_time(seconds)
 
 
-def _orden(evento: VoiceEvent | ScreenEvent) -> tuple[int, int]:
-    return (time_to_seconds(evento.t), 0 if evento.type == "screen" else 1)
+def _sort_key(event: VoiceEvent | ScreenEvent) -> tuple[int, int]:
+    return (time_to_seconds(event.t), 0 if event.type == "screen" else 1)
 
 
-def construir_linea_de_tiempo(
+def build_timeline(
     meeting_id: str,
-    reunion: ReunionCruda,
-    eventos_pantalla: list[ScreenEvent],
+    meeting: RawMeeting,
+    screen_events: list[ScreenEvent],
     zona_horaria: ZoneInfo,
-    eventos_voz: list[VoiceEvent] | None = None,
+    voice_events: list[VoiceEvent] | None = None,
 ) -> Timeline:
     """Arma la ``LineaDeTiempo`` de una reunión (una grabación).
 
@@ -70,30 +70,30 @@ def construir_linea_de_tiempo(
     pantalla. Así esta función sigue siendo la única que arma la línea de
     tiempo, venga la voz de donde venga.
     """
-    grabaciones = reunion.grabaciones.recordings
-    if len(grabaciones) != 1:
-        raise LineaDeTiempoInvalida(
-            f"Se esperaba una grabación por reunión y hay {len(grabaciones)}. "
+    recordings = meeting.recordings.recordings
+    if len(recordings) != 1:
+        raise InvalidTimeline(
+            f"Se esperaba una grabación por reunión y hay {len(recordings)}. "
             "¿La reunión pasó por dividir_por_grabacion?"
         )
-    start = grabaciones[0].start_time
+    start = recordings[0].start_time
 
-    nombres = {p.name: p.nombre_visible for p in reunion.participantes.participants}
+    names = {p.name: p.visible_name for p in meeting.participants.participants}
 
-    voces = (
-        eventos_voz
-        if eventos_voz is not None
+    voices = (
+        voice_events
+        if voice_events is not None
         else [
             VoiceEvent(
-                t=desplazamiento(entrada.start_time, start),
-                speaker=nombres.get(entrada.participant, UNKNOWN_SPEAKER),
-                text=entrada.text,
+                t=offset(entry.start_time, start),
+                speaker=names.get(entry.participant, UNKNOWN_SPEAKER),
+                text=entry.text,
             )
-            for entrada in reunion.entradas_transcript.transcript_entries
+            for entry in meeting.transcript_entries.transcript_entries
         ]
     )
-    events: list[VoiceEvent | ScreenEvent] = [*voces, *eventos_pantalla]
-    events.sort(key=_orden)
+    events: list[VoiceEvent | ScreenEvent] = [*voices, *screen_events]
+    events.sort(key=_sort_key)
 
     return Timeline(
         meeting_id=meeting_id,

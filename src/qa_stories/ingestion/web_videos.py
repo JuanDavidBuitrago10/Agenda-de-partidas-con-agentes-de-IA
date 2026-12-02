@@ -37,13 +37,13 @@ from pathlib import Path
 from typing import BinaryIO
 
 import httpx
-from pydantic import AwareDatetime, BaseModel, TypeAdapter, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from qa_stories.ingestion.base import (
-    FuenteDeReunion,
-    ReunionCruda,
-    ReunionNoEncontrada,
-    id_corto,
+    MeetingNotFound,
+    MeetingSource,
+    RawMeeting,
+    short_id,
 )
 from qa_stories.ingestion.meet_models import (
     ConferenceRecord,
@@ -57,269 +57,274 @@ log = logging.getLogger(__name__)
 
 # La descarga de un video de 2 GB puede tardar minutos; lo que importa es que
 # la conexión no se quede muda. Por eso hay tiempo de espera por lectura, no total.
-_TIEMPO_ESPERA = httpx.Timeout(30.0, read=300.0)
-_TAMANO_PARTE = 1024 * 1024
-ESPACIO = "web-videos"
+_TIMEOUT = httpx.Timeout(30.0, read=300.0)
+_CHUNK_SIZE = 1024 * 1024
+SPACE = "web-videos"
 
 
-class ErrorWebVideos(RuntimeError):
+class WebVideosError(RuntimeError):
     """El servicio de videos no respondió como se esperaba (apagado, llave, formato)."""
 
 
-class InfoVideo(BaseModel):
-    """Un elemento de ``GET /api/videos``."""
+class VideoInfo(BaseModel):
+    """Un elemento de ``GET /api/videos``.
 
-    nombre: str
-    tamano_bytes: int
-    modificado: AwareDatetime
+    The web-videos API answers in Spanish; the aliases keep its field names.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    name: str = Field(alias="nombre")
+    size_bytes: int = Field(alias="tamano_bytes")
+    modified: AwareDatetime = Field(alias="modificado")
 
 
-_lista_videos = TypeAdapter(list[InfoVideo])
+_video_list = TypeAdapter(list[VideoInfo])
 
 
-def id_desde_nombre(nombre: str) -> str:
+def id_from_name(name: str) -> str:
     """``Reunión QA (PO) 1.mp4`` → ``reunion-qa-po-1``.
 
     Quita la extensión y las tildes, pasa a minúsculas y cambia cada tramo de
     caracteres que no sean letras o números por un guion.
     """
-    base = nombre.removesuffix(".mp4").removesuffix(".MP4")
-    sin_tildes = unicodedata.normalize("NFKD", base).encode("ascii", "ignore").decode()
-    return re.sub(r"[^a-z0-9]+", "-", sin_tildes.lower()).strip("-")
+    base = name.removesuffix(".mp4").removesuffix(".MP4")
+    ascii_name = unicodedata.normalize("NFKD", base).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", ascii_name.lower()).strip("-")
 
 
 # --- Cabecera mvhd del MP4 ---------------------------------------------------------
 
-_EPOCA_MP4 = datetime(1904, 1, 1, tzinfo=UTC)
+_MP4_EPOCH = datetime(1904, 1, 1, tzinfo=UTC)
 
 
-class CabeceraMp4(BaseModel):
-    creado: datetime | None
-    duracion_s: float | None
+class Mp4Header(BaseModel):
+    created: datetime | None
+    duration_s: float | None
 
 
-def _cajas(archivo: BinaryIO, end: int) -> list[tuple[bytes, int, int]]:
+def _boxes(file_obj: BinaryIO, end: int) -> list[tuple[bytes, int, int]]:
     """``(tipo, inicio del contenido, fin)`` de cada caja entre la posición actual y ``fin``."""
-    cajas = []
-    while archivo.tell() + 8 <= end:
-        start = archivo.tell()
-        tamano, type = struct.unpack(">I4s", archivo.read(8))
-        cabecera = 8
-        if tamano == 1:
-            (tamano,) = struct.unpack(">Q", archivo.read(8))
-            cabecera = 16
-        elif tamano == 0:
-            tamano = end - start
-        if tamano < cabecera or start + tamano > end:
+    boxes = []
+    while file_obj.tell() + 8 <= end:
+        start = file_obj.tell()
+        size, type = struct.unpack(">I4s", file_obj.read(8))
+        header = 8
+        if size == 1:
+            (size,) = struct.unpack(">Q", file_obj.read(8))
+            header = 16
+        elif size == 0:
+            size = end - start
+        if size < header or start + size > end:
             break  # caja corrupta o archivo truncado: se usa lo leído hasta aquí
-        cajas.append((type, start + cabecera, start + tamano))
-        archivo.seek(start + tamano)
-    return cajas
+        boxes.append((type, start + header, start + size))
+        file_obj.seek(start + size)
+    return boxes
 
 
-def leer_cabecera_mp4(ruta: Path) -> CabeceraMp4:
+def read_mp4_header(path: Path) -> Mp4Header:
     """Fecha de creación y duración de la caja ``moov/mvhd`` de un MP4.
 
     Devuelve ``None`` en lo que no se pueda leer: el que llama decide qué usar
     en su lugar. Una fecha 0 (1904-01-01) significa "sin fecha".
     """
-    vacia = CabeceraMp4(creado=None, duracion_s=None)
-    with ruta.open("rb") as archivo:
-        end = ruta.stat().st_size
-        moov = next((c for c in _cajas(archivo, end) if c[0] == b"moov"), None)
+    empty = Mp4Header(created=None, duration_s=None)
+    with path.open("rb") as file_obj:
+        end = path.stat().st_size
+        moov = next((c for c in _boxes(file_obj, end) if c[0] == b"moov"), None)
         if moov is None:
-            return vacia
-        archivo.seek(moov[1])
-        mvhd = next((c for c in _cajas(archivo, moov[2]) if c[0] == b"mvhd"), None)
+            return empty
+        file_obj.seek(moov[1])
+        mvhd = next((c for c in _boxes(file_obj, moov[2]) if c[0] == b"mvhd"), None)
         if mvhd is None:
-            return vacia
-        archivo.seek(mvhd[1])
-        datos = archivo.read(mvhd[2] - mvhd[1])
+            return empty
+        file_obj.seek(mvhd[1])
+        data = file_obj.read(mvhd[2] - mvhd[1])
     try:
-        if datos[0] == 1:
-            creado_s, _mod, escala, duracion = struct.unpack(">QQIQ", datos[4:32])
+        if data[0] == 1:
+            created_s, _mod, timescale, duration = struct.unpack(">QQIQ", data[4:32])
         else:
-            creado_s, _mod, escala, duracion = struct.unpack(">IIII", datos[4:20])
+            created_s, _mod, timescale, duration = struct.unpack(">IIII", data[4:20])
     except (struct.error, IndexError):
-        return vacia
-    return CabeceraMp4(
-        creado=_EPOCA_MP4 + timedelta(seconds=creado_s) if creado_s else None,
-        duracion_s=duracion / escala if escala and duracion else None,
+        return empty
+    return Mp4Header(
+        created=_MP4_EPOCH + timedelta(seconds=created_s) if created_s else None,
+        duration_s=duration / timescale if timescale and duration else None,
     )
 
 
 # --- Fuente --------------------------------------------------------------------------
 
 
-class FuenteWebVideos(FuenteDeReunion):
+class WebVideosSource(MeetingSource):
     def __init__(
         self,
         url: str,
-        llave: str,
-        dir_cache: Path,
-        transporte: httpx.BaseTransport | None = None,
+        api_key: str,
+        cache_dir: Path,
+        transport: httpx.BaseTransport | None = None,
     ) -> None:
         """``transporte`` solo se pasa en pruebas, para responder sin red."""
         self._url = url.rstrip("/")
-        self._dir_cache = dir_cache
-        self._cliente = httpx.Client(
+        self._cache_dir = cache_dir
+        self._client = httpx.Client(
             base_url=self._url,
             headers={
-                "X-API-Key": llave,
+                "X-API-Key": api_key,
                 # Con el plan gratis de ngrok, sin esta cabecera llega una página
                 # HTML de aviso en vez de la respuesta de la API.
                 "ngrok-skip-browser-warning": "1",
             },
-            timeout=_TIEMPO_ESPERA,
-            transport=transporte,
+            timeout=_TIMEOUT,
+            transport=transport,
         )
 
     # --- API ---
 
-    def _revisar(self, respuesta: httpx.Response) -> None:
+    def _check(self, response: httpx.Response) -> None:
         # Un error de ngrok (p. ej. ERR_NGROK_3200, túnel apagado) llega como 404 con
         # la cabecera ``Ngrok-Error-Code``: no es "video inexistente", es el servicio caído.
-        codigo_ngrok = respuesta.headers.get("Ngrok-Error-Code")
-        if codigo_ngrok:
-            raise ErrorWebVideos(
-                f"El servicio de videos en {self._url} no está encendido (ngrok {codigo_ngrok}). "
+        ngrok_code = response.headers.get("Ngrok-Error-Code")
+        if ngrok_code:
+            raise WebVideosError(
+                f"El servicio de videos en {self._url} no está encendido (ngrok {ngrok_code}). "
                 "Solo responde mientras el equipo que lo aloja lo tenga prendido."
             )
-        if respuesta.status_code == 401:
-            raise ErrorWebVideos(
+        if response.status_code == 401:
+            raise WebVideosError(
                 "El servicio de videos rechazó la llave. Revisa QA_WEB_VIDEOS_API_KEY."
             )
-        if respuesta.status_code == 404:
-            raise ReunionNoEncontrada("El servicio de videos ya no tiene ese video.")
-        if respuesta.is_error:
-            raise ErrorWebVideos(
-                f"El servicio de videos respondió {respuesta.status_code} en "
-                f"{respuesta.request.url.path}."
+        if response.status_code == 404:
+            raise MeetingNotFound("El servicio de videos ya no tiene ese video.")
+        if response.is_error:
+            raise WebVideosError(
+                f"El servicio de videos respondió {response.status_code} en "
+                f"{response.request.url.path}."
             )
 
-    def listar(self) -> list[InfoVideo]:
+    def list_videos(self) -> list[VideoInfo]:
         """Los videos que hay en el servicio, con su ID de reunión ya calculable."""
         try:
-            respuesta = self._cliente.get("/api/videos")
+            response = self._client.get("/api/videos")
         except httpx.HTTPError as error:
-            raise ErrorWebVideos(
+            raise WebVideosError(
                 f"No se pudo conectar con el servicio de videos en {self._url}: {error}. "
                 "¿Está encendido? (solo responde mientras el equipo que lo aloja lo tenga "
                 "prendido)."
             ) from error
-        self._revisar(respuesta)
+        self._check(response)
         try:
-            return _lista_videos.validate_json(respuesta.content)
+            return _video_list.validate_json(response.content)
         except ValidationError as error:
-            raise ErrorWebVideos(
+            raise WebVideosError(
                 "El servicio de videos no devolvió la lista esperada (¿la URL apunta a otra "
                 "página?)."
             ) from error
 
-    def _buscar(self, id_llamada: str) -> InfoVideo:
-        id_llamada = id_corto(id_llamada)
-        videos = self.listar()
-        iguales = [v for v in videos if id_desde_nombre(v.nombre) == id_llamada]
-        if len(iguales) > 1:
-            nombres = ", ".join(repr(v.nombre) for v in iguales)
-            raise ReunionNoEncontrada(
-                f"Varios videos dan el ID {id_llamada!r} ({nombres}); renombra uno en el servicio."
+    def _find(self, call_id: str) -> VideoInfo:
+        call_id = short_id(call_id)
+        videos = self.list_videos()
+        matches = [v for v in videos if id_from_name(v.name) == call_id]
+        if len(matches) > 1:
+            names = ", ".join(repr(v.name) for v in matches)
+            raise MeetingNotFound(
+                f"Varios videos dan el ID {call_id!r} ({names}); renombra uno en el servicio."
             )
-        if not iguales:
-            disponibles = ", ".join(sorted(id_desde_nombre(v.nombre) for v in videos))
-            raise ReunionNoEncontrada(
-                f"No hay un video con ID {id_llamada!r} en el servicio. "
-                f"Disponibles: {disponibles or '(ninguno)'}. Usa qa videos para ver los nombres."
+        if not matches:
+            available = ", ".join(sorted(id_from_name(v.name) for v in videos))
+            raise MeetingNotFound(
+                f"No hay un video con ID {call_id!r} en el servicio. "
+                f"Disponibles: {available or '(ninguno)'}. Usa qa videos para ver los nombres."
             )
-        return iguales[0]
+        return matches[0]
 
-    def _descargar(self, video: InfoVideo, destino: Path) -> None:
-        temporal = destino.with_name(destino.name + ".tmp")
+    def _download(self, video: VideoInfo, destination: Path) -> None:
+        tmp_path = destination.with_name(destination.name + ".tmp")
         try:
             with (
-                self._cliente.stream(
-                    "POST", "/api/videos/descargar-uno", json={"nombre": video.nombre}
-                ) as respuesta,
+                self._client.stream(
+                    "POST", "/api/videos/descargar-uno", json={"nombre": video.name}
+                ) as response,
             ):
-                self._revisar(respuesta)
-                with temporal.open("wb") as archivo:
-                    for parte in respuesta.iter_bytes(_TAMANO_PARTE):
-                        archivo.write(parte)
+                self._check(response)
+                with tmp_path.open("wb") as file_obj:
+                    for chunk in response.iter_bytes(_CHUNK_SIZE):
+                        file_obj.write(chunk)
         except httpx.HTTPError as error:
-            temporal.unlink(missing_ok=True)
-            raise ErrorWebVideos(f"Falló la descarga de {video.nombre!r}: {error}") from error
-        os.replace(temporal, destino)
+            tmp_path.unlink(missing_ok=True)
+            raise WebVideosError(f"Falló la descarga de {video.name!r}: {error}") from error
+        os.replace(tmp_path, destination)
 
     # --- Caché ---
 
     @staticmethod
-    def _huella(video: InfoVideo) -> str:
+    def _fingerprint(video: VideoInfo) -> str:
         # La API no da un checksum. Tamaño + fecha de subida cambian si alguien
         # borra el video y sube otro con el mismo nombre (el servicio nunca
         # sobrescribe), que es la única forma de que cambie.
-        return f"{ESPACIO}:{video.tamano_bytes}:{video.modificado.isoformat()}"
+        return f"{SPACE}:{video.size_bytes}:{video.modified.isoformat()}"
 
-    def _en_cache(self, id_llamada: str, video: InfoVideo) -> Path:
+    def _cached(self, call_id: str, video: VideoInfo) -> Path:
         """Ruta del video en la caché, descargándolo si falta o cambió."""
-        self._dir_cache.mkdir(parents=True, exist_ok=True)
-        ruta = self._dir_cache / f"{id_llamada}.mp4"
-        ruta_huella = ruta.with_suffix(".huella")
-        huella = self._huella(video)
+        self._cache_dir.mkdir(parents=True, exist_ok=True)
+        path = self._cache_dir / f"{call_id}.mp4"
+        fingerprint_path = path.with_suffix(".huella")
+        fingerprint = self._fingerprint(video)
         if (
-            ruta.is_file()
-            and ruta_huella.is_file()
-            and ruta_huella.read_text(encoding="utf-8") == huella
+            path.is_file()
+            and fingerprint_path.is_file()
+            and fingerprint_path.read_text(encoding="utf-8") == fingerprint
         ):
-            return ruta
+            return path
         log.info(
             "descargando video",
-            extra={"video": video.nombre, "mb": round(video.tamano_bytes / 1e6, 1)},
+            extra={"video": video.name, "mb": round(video.size_bytes / 1e6, 1)},
         )
-        self._descargar(video, ruta)
-        ruta_huella.write_text(huella, encoding="utf-8")
-        return ruta
+        self._download(video, path)
+        fingerprint_path.write_text(fingerprint, encoding="utf-8")
+        return path
 
     # --- FuenteDeReunion ---
 
-    def obtener(self, id_llamada: str) -> ReunionCruda:
-        id_llamada = id_corto(id_llamada)
-        video = self._buscar(id_llamada)
-        cabecera = leer_cabecera_mp4(self._en_cache(id_llamada, video))
-        start = cabecera.creado or video.modificado
-        if cabecera.creado is None:
+    def fetch(self, call_id: str) -> RawMeeting:
+        call_id = short_id(call_id)
+        video = self._find(call_id)
+        header = read_mp4_header(self._cached(call_id, video))
+        start = header.created or video.modified
+        if header.created is None:
             log.warning(
                 "el MP4 no trae fecha de grabación: se usa la fecha de subida",
-                extra={"video": video.nombre},
+                extra={"video": video.name},
             )
-        end = start + timedelta(seconds=cabecera.duracion_s or 0)
-        recurso = f"conferenceRecords/{id_llamada}"
-        return ReunionCruda(
+        end = start + timedelta(seconds=header.duration_s or 0)
+        resource = f"conferenceRecords/{call_id}"
+        return RawMeeting(
             record=ConferenceRecord(
-                name=recurso, start_time=start, end_time=end, space=f"{ESPACIO}/{video.nombre}"
+                name=resource, start_time=start, end_time=end, space=f"{SPACE}/{video.name}"
             ),
-            participantes=ListParticipantsResponse(),
-            grabaciones=ListRecordingsResponse(
+            participants=ListParticipantsResponse(),
+            recordings=ListRecordingsResponse(
                 recordings=[
                     Recording(
-                        name=f"{recurso}/recordings/{ESPACIO}",
+                        name=f"{resource}/recordings/{SPACE}",
                         state="FILE_GENERATED",
                         start_time=start,
                         end_time=end,
                     )
                 ]
             ),
-            entradas_transcript=ListTranscriptEntriesResponse(),
+            transcript_entries=ListTranscriptEntriesResponse(),
         )
 
-    def huella_video(self, id_llamada: str, grabacion: Recording) -> str | None:
-        return self._huella(self._buscar(id_llamada))
+    def video_fingerprint(self, call_id: str, recording: Recording) -> str | None:
+        return self._fingerprint(self._find(call_id))
 
-    def descargar_video(self, id_llamada: str, grabacion: Recording, destino: Path) -> None:
-        id_llamada = id_corto(id_llamada)
-        origen = self._en_cache(id_llamada, self._buscar(id_llamada))
-        destino.unlink(missing_ok=True)
+    def download_video(self, call_id: str, recording: Recording, destination: Path) -> None:
+        call_id = short_id(call_id)
+        source = self._cached(call_id, self._find(call_id))
+        destination.unlink(missing_ok=True)
         try:
-            os.link(origen, destino)
+            os.link(source, destination)
         except OSError:
             # Otro disco o un sistema de archivos sin hard links: se copia.
-            shutil.copyfile(origen, destino)
+            shutil.copyfile(source, destination)

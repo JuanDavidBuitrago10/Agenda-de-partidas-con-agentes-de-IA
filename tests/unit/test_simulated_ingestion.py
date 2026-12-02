@@ -7,37 +7,37 @@ import pytest
 from pydantic import ValidationError
 
 from qa_stories.config import Configuracion
-from qa_stories.ingestion import ModoNoDisponible, crear_fuente
-from qa_stories.ingestion.base import IdDeReunionInvalido, ReunionNoEncontrada, id_corto
-from qa_stories.ingestion.simulated import FuenteSimulada
+from qa_stories.ingestion import ModeUnavailable, create_source
+from qa_stories.ingestion.base import InvalidMeetingId, MeetingNotFound, short_id
+from qa_stories.ingestion.simulated import SimulatedSource
 
 
 @pytest.fixture
-def fuente(dir_sim_2611: Path) -> FuenteSimulada:
-    return FuenteSimulada(dir_sim_2611.parent)
+def fuente(dir_sim_2611: Path) -> SimulatedSource:
+    return SimulatedSource(dir_sim_2611.parent)
 
 
-def test_obtiene_la_reunion_completa(fuente: FuenteSimulada) -> None:
-    reunion = fuente.obtener("sim-2611")
-    assert reunion.record.name == "conferenceRecords/sim-2611"
-    assert len(reunion.participantes.participants) == 3
-    assert len(reunion.grabaciones.recordings) == 1
-    assert len(reunion.entradas_transcript.transcript_entries) == 30
-    assert reunion.frames is not None and len(reunion.frames) == 10
+def test_obtiene_la_reunion_completa(fuente: SimulatedSource) -> None:
+    meeting = fuente.fetch("sim-2611")
+    assert meeting.record.name == "conferenceRecords/sim-2611"
+    assert len(meeting.participants.participants) == 3
+    assert len(meeting.recordings.recordings) == 1
+    assert len(meeting.transcript_entries.transcript_entries) == 30
+    assert meeting.frames is not None and len(meeting.frames) == 10
 
 
-def test_acepta_el_nombre_de_recurso_completo(fuente: FuenteSimulada) -> None:
-    assert fuente.obtener("conferenceRecords/sim-2611").record.name.endswith("sim-2611")
+def test_acepta_el_nombre_de_recurso_completo(fuente: SimulatedSource) -> None:
+    assert fuente.fetch("conferenceRecords/sim-2611").record.name.endswith("sim-2611")
 
 
-def test_reunion_inexistente(fuente: FuenteSimulada) -> None:
-    with pytest.raises(ReunionNoEncontrada, match="sim-9999"):
-        fuente.obtener("sim-9999")
+def test_reunion_inexistente(fuente: SimulatedSource) -> None:
+    with pytest.raises(MeetingNotFound, match="sim-9999"):
+        fuente.fetch("sim-9999")
 
 
-def test_sin_video_en_fixtures(fuente: FuenteSimulada) -> None:
-    reunion = fuente.obtener("sim-2611")
-    assert fuente.huella_video("sim-2611", reunion.grabaciones.recordings[0]) is None
+def test_sin_video_en_fixtures(fuente: SimulatedSource) -> None:
+    meeting = fuente.fetch("sim-2611")
+    assert fuente.video_fingerprint("sim-2611", meeting.recordings.recordings[0]) is None
 
 
 def test_fixture_mal_formado_falla_al_validar(tmp_path: Path, dir_sim_2611: Path) -> None:
@@ -45,46 +45,46 @@ def test_fixture_mal_formado_falla_al_validar(tmp_path: Path, dir_sim_2611: Path
     shutil.copytree(dir_sim_2611, copia)
     (copia / "recordings.json").write_text('{"recordings": [{"name": "x"}]}', encoding="utf-8")
     with pytest.raises(ValidationError):
-        FuenteSimulada(tmp_path).obtener("sim-2611")
+        SimulatedSource(tmp_path).fetch("sim-2611")
 
 
 def test_frames_es_opcional(tmp_path: Path, dir_sim_2611: Path) -> None:
     copia = tmp_path / "sim-2611"
     shutil.copytree(dir_sim_2611, copia)
     (copia / "frames.json").unlink()
-    assert FuenteSimulada(tmp_path).obtener("sim-2611").frames is None
+    assert SimulatedSource(tmp_path).fetch("sim-2611").frames is None
 
 
 # --- id_corto ------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("entrada", "esperado"),
+    ("entry", "esperado"),
     [
         ("sim-2611", "sim-2611"),
         ("conferenceRecords/abc_123", "abc_123"),
         ("conferenceRecords/abc-123/", "abc-123"),
     ],
 )
-def test_id_corto(entrada: str, esperado: str) -> None:
-    assert id_corto(entrada) == esperado
+def test_id_corto(entry: str, esperado: str) -> None:
+    assert short_id(entry) == esperado
 
 
 @pytest.mark.parametrize(
-    "entrada", ["", "..", "../datos", "otra/ruta/x", "con espacio", "a/b/..", "x;rm"]
+    "entry", ["", "..", "../datos", "otra/ruta/x", "con espacio", "a/b/..", "x;rm"]
 )
-def test_id_corto_rechaza_ids_inseguros(entrada: str) -> None:
-    with pytest.raises(IdDeReunionInvalido):
-        id_corto(entrada)
+def test_id_corto_rechaza_ids_inseguros(entry: str) -> None:
+    with pytest.raises(InvalidMeetingId):
+        short_id(entry)
 
 
 # --- crear_fuente ---------------------------------------------------------------
 
 
 def test_crear_fuente_simulada() -> None:
-    assert isinstance(crear_fuente("simulado", Configuracion()), FuenteSimulada)
+    assert isinstance(create_source("simulado", Configuracion()), SimulatedSource)
 
 
 def test_modo_real_aun_no_disponible() -> None:
-    with pytest.raises(ModoNoDisponible, match="fase 6"):
-        crear_fuente("real", Configuracion())
+    with pytest.raises(ModeUnavailable, match="fase 6"):
+        create_source("real", Configuracion())

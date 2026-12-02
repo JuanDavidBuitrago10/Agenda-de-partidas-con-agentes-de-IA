@@ -1,4 +1,4 @@
-"""Fuente simulada: lee una llamada desde ``fixtures/reuniones/<id>/`` (RF-01).
+"""Fuente simulada: lee una llamada desde ``fixtures/meetings/<id>/`` (RF-01).
 
 Los fixtures tienen la forma exacta de las respuestas de la Meet REST API, así
 que se validan con los mismos modelos que usará ``FuenteMeet``. Si un fixture
@@ -13,47 +13,45 @@ import shutil
 from pathlib import Path
 
 from qa_stories.ingestion.base import (
-    ARCHIVO_VIDEO,
-    FuenteDeReunion,
-    ReunionCruda,
-    ReunionNoEncontrada,
-    id_corto,
-    leer_carpeta_reunion,
-    ordenar_grabaciones,
+    VIDEO_FILE,
+    MeetingNotFound,
+    MeetingSource,
+    RawMeeting,
+    read_meeting_folder,
+    short_id,
+    sort_recordings,
 )
 from qa_stories.ingestion.meet_models import Recording
 
 
-class FuenteSimulada(FuenteDeReunion):
+class SimulatedSource(MeetingSource):
     def __init__(self, dir_fixtures: Path) -> None:
-        self._dir_fixtures = dir_fixtures
+        self._fixtures_dir = dir_fixtures
 
-    def obtener(self, id_llamada: str) -> ReunionCruda:
-        carpeta = self._dir_fixtures / id_corto(id_llamada)
+    def fetch(self, call_id: str) -> RawMeeting:
+        folder = self._fixtures_dir / short_id(call_id)
         try:
-            return leer_carpeta_reunion(carpeta)
-        except ReunionNoEncontrada as error:
-            raise ReunionNoEncontrada(
-                f"No hay fixtures para la reunión {id_llamada!r} en {self._dir_fixtures}"
+            return read_meeting_folder(folder)
+        except MeetingNotFound as error:
+            raise MeetingNotFound(
+                f"No hay fixtures para la reunión {call_id!r} en {self._fixtures_dir}"
             ) from error
 
-    def _ruta_video(self, id_llamada: str, grabacion: Recording) -> Path | None:
-        grabaciones = ordenar_grabaciones(self.obtener(id_llamada).grabaciones.recordings)
-        if not grabaciones or grabaciones[0].name != grabacion.name:
+    def _video_path(self, call_id: str, recording: Recording) -> Path | None:
+        recordings = sort_recordings(self.fetch(call_id).recordings.recordings)
+        if not recordings or recordings[0].name != recording.name:
             return None
-        ruta = self._dir_fixtures / id_corto(id_llamada) / ARCHIVO_VIDEO
-        return ruta if ruta.is_file() else None
+        path = self._fixtures_dir / short_id(call_id) / VIDEO_FILE
+        return path if path.is_file() else None
 
-    def huella_video(self, id_llamada: str, grabacion: Recording) -> str | None:
-        ruta = self._ruta_video(id_llamada, grabacion)
-        if ruta is None:
+    def video_fingerprint(self, call_id: str, recording: Recording) -> str | None:
+        path = self._video_path(call_id, recording)
+        if path is None:
             return None
-        return hashlib.sha256(ruta.read_bytes()).hexdigest()
+        return hashlib.sha256(path.read_bytes()).hexdigest()
 
-    def descargar_video(self, id_llamada: str, grabacion: Recording, destino: Path) -> None:
-        ruta = self._ruta_video(id_llamada, grabacion)
-        if ruta is None:
-            raise ReunionNoEncontrada(
-                f"La grabación {grabacion.name!r} no tiene video en los fixtures"
-            )
-        shutil.copyfile(ruta, destino)
+    def download_video(self, call_id: str, recording: Recording, destination: Path) -> None:
+        path = self._video_path(call_id, recording)
+        if path is None:
+            raise MeetingNotFound(f"La grabación {recording.name!r} no tiene video en los fixtures")
+        shutil.copyfile(path, destination)

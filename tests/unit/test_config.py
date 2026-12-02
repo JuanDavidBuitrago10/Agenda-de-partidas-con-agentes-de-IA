@@ -24,7 +24,7 @@ def entorno_limpio(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 def test_valores_por_defecto() -> None:
     config = Configuracion()
     assert config.modo == "simulado"
-    assert config.dir_datos == Path("datos")
+    assert config.dir_datos == Path("data")
     assert config.modelo_estructurador is None
 
 

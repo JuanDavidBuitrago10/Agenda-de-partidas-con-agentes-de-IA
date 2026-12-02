@@ -14,10 +14,10 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 
 from qa_stories.domain.models import ScreenEvent
-from qa_stories.preprocessing.frames import FrameExtraido
+from qa_stories.preprocessing.frames import ExtractedFrame
 
 
-class DescriptorDeFrames(ABC):
+class FrameDescriber(ABC):
     @abstractmethod
-    def describir(self, frame: FrameExtraido, carpeta_reunion: Path) -> ScreenEvent:
+    def describe(self, frame: ExtractedFrame, meeting_folder: Path) -> ScreenEvent:
         """Describe un frame. No escribe nada salvo su propia caché."""

@@ -123,16 +123,16 @@ revisa `graphify hook status` y corre `graphify update .`.
 
 ```bash
 uv run qa ingest --modo simulado --reunion sim-2611
-# Reunión sim-2611: 5 archivo(s) escrito(s) en datos/reuniones/sim-2611: ...
+# Reunión sim-2611: 5 archivo(s) escrito(s) en data/meetings/sim-2611: ...
 uv run qa ingest --modo simulado --reunion sim-2611
-# Reunión sim-2611: sin cambios, ya estaba ingerida en datos/reuniones/sim-2611.
+# Reunión sim-2611: sin cambios, ya estaba ingerida en data/meetings/sim-2611.
 uv run qa preprocesar --reunion sim-2611
 # Línea de tiempo de sim-2611 guardada: 40 eventos (30 de voz, 10 de pantalla) en ...
 ```
 
 ```bash
 uv run qa estructurar --reunion sim-2611 > resultado.json
-# stdout: el resultado validado en JSON; también queda en datos/reuniones/<id>/estructura.json
+# stdout: el resultado validado en JSON; también queda en data/meetings/<id>/structure.json
 #         (en disco, no en la base)
 # stderr: resumen legible, por ejemplo:
 # HU-18: Recuperar contraseña (00:00:42-00:04:30, 00:09:05-00:10:20)
@@ -144,7 +144,7 @@ Base de datos (Postgres + pgvector):
 ```bash
 docker compose up -d
 uv run qa migrar                          # aplica migraciones pendientes (también lo hacen los demás comandos)
-uv run qa guardar --reunion sim-2611      # lee linea_tiempo.json y estructura.json; no llama al modelo
+uv run qa guardar --reunion sim-2611      # lee timeline.json y structure.json; no llama al modelo
 uv run qa run --modo simulado --reunion sim-2611   # todo de punta a punta
 ```
 
@@ -170,7 +170,7 @@ Los logs salen en JSON por stderr (una línea por evento, con `reunion_id`); el
 resumen para la persona sale por stdout. Para ver solo el resumen:
 `uv run qa ingest ... 2>/dev/null`.
 
-Cada reunión ingerida tiene `datos/reuniones/<id>/estado.json` con la huella
+Cada reunión ingerida tiene `data/meetings/<id>/state.json` con la huella
 (SHA-256) de cada archivo y la fecha de cada paso terminado. Es lo que permite
 que una segunda ingesta no cambie nada (RF-03).
 
@@ -209,8 +209,8 @@ uv run qa run --modo web-videos --reunion refinamiento-sprint-12-po   # todo de 
   `QA_SOLAPE_SEGUNDOS_BLOQUE` (10 s); las frases del solape no se repiten.
 - **Cada frase** queda con su `hh:mm:ss` desde el inicio del video y hablante
   `Desconocido` (Whisper no sabe quién habla).
-- **Caché:** el video se descarga una vez a `datos/web-videos/` y la transcripción queda
-  en `datos/reuniones/<id>/transcripcion.json`. Repetir los comandos no vuelve a
+- **Caché:** el video se descarga una vez a `data/web-videos/` y la transcripción queda
+  en `data/meetings/<id>/transcription.json`. Repetir los comandos no vuelve a
   descargar ni a transcribir mientras no cambien el video ni el modelo.
 - La primera transcripción descarga el modelo de Whisper (`small` ≈ 480 MB) a la caché
   de Hugging Face, fuera del repositorio.
@@ -307,7 +307,7 @@ uv run pytest -m integration -k apendice -s   # las 6 preguntas del apéndice B 
 
 ## Fixtures
 
-`fixtures/reuniones/sim-2611/` contiene la reunión de ejemplo del apéndice A con
+`fixtures/meetings/sim-2611/` contiene la reunión de ejemplo del apéndice A con
 la misma forma que las respuestas de la Meet REST API:
 
 | Archivo | Respuesta de la API |

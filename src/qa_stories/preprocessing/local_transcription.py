@@ -26,90 +26,90 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
 
-from qa_stories.preprocessing.audio import leer_muestras
+from qa_stories.preprocessing.audio import read_samples
 from qa_stories.preprocessing.transcription import (
-    Palabra,
-    SegmentoTranscrito,
-    Transcriptor,
+    TranscribedSegment,
+    Transcriber,
+    Word,
 )
 
 if TYPE_CHECKING:
     from faster_whisper import WhisperModel
 
-Dispositivo = Literal["cpu", "cuda", "auto"]
+Device = Literal["cpu", "cuda", "auto"]
 
 
-class _PalabraWhisper(Protocol):
+class _WhisperWord(Protocol):
     start: float
     end: float
     word: str
 
 
-class _SegmentoWhisper(Protocol):
+class _WhisperSegment(Protocol):
     start: float
     end: float
     text: str
-    words: list[_PalabraWhisper] | None
+    words: list[_WhisperWord] | None
 
 
-def a_segmentos(segments: Iterable[_SegmentoWhisper]) -> list[SegmentoTranscrito]:
+def to_segments(segments: Iterable[_WhisperSegment]) -> list[TranscribedSegment]:
     """Convierte los segmentos de faster-whisper al contrato del proyecto.
 
     Separada de la clase para probar la conversión sin cargar un modelo.
     Whisper a veces entrega tiempos levemente negativos o con el fin antes del
     inicio en silencios: se acotan a 0 y al inicio, en vez de rechazar el bloque.
     """
-    resultado = []
+    result = []
     for s in segments:
         start = max(0.0, s.start)
-        resultado.append(
-            SegmentoTranscrito(
-                inicio_s=start,
-                fin_s=max(start, s.end),
+        result.append(
+            TranscribedSegment(
+                start_s=start,
+                end_s=max(start, s.end),
                 text=s.text.strip(),
-                palabras=[
-                    Palabra(
-                        inicio_s=max(0.0, p.start),
-                        fin_s=max(0.0, p.start, p.end),
+                words=[
+                    Word(
+                        start_s=max(0.0, p.start),
+                        end_s=max(0.0, p.start, p.end),
                         text=p.word,
                     )
                     for p in (s.words or [])
                 ],
             )
         )
-    return resultado
+    return result
 
 
-class TranscriptorLocal(Transcriptor):
-    def __init__(self, modelo: str, idioma: str, dispositivo: Dispositivo = "cpu") -> None:
-        self._nombre = modelo
-        self._idioma = idioma
-        self._dispositivo = dispositivo
+class LocalTranscriber(Transcriber):
+    def __init__(self, modelo: str, language: str, device: Device = "cpu") -> None:
+        self._model_name = modelo
+        self._language = language
+        self._device = device
         # Import diferido: cargar faster-whisper (CTranslate2, ONNX) tarda y
         # ocupa memoria; los comandos que no transcriben no deben pagarlo.
         self._whisper: WhisperModel | None = None
 
     @property
     def modelo(self) -> str:
-        return self._nombre
+        return self._model_name
 
-    def _cargar(self) -> "WhisperModel":
+    def _load(self) -> "WhisperModel":
         if self._whisper is None:
             from faster_whisper import WhisperModel
 
-            compute_type = "float16" if self._dispositivo == "cuda" else "int8"
+            compute_type = "float16" if self._device == "cuda" else "int8"
             self._whisper = WhisperModel(
-                self._nombre, device=self._dispositivo, compute_type=compute_type
+                self._model_name, device=self._device, compute_type=compute_type
             )
         return self._whisper
 
-    def transcribir(self, audio: Path) -> list[SegmentoTranscrito]:
-        segments, _info = self._cargar().transcribe(
-            leer_muestras(audio),
-            language=self._idioma,
+    def transcribe(self, audio: Path) -> list[TranscribedSegment]:
+        segments, _info = self._load().transcribe(
+            read_samples(audio),
+            language=self._language,
             vad_filter=True,
             word_timestamps=True,
         )
         # ``transcribe`` devuelve un generador perezoso: el trabajo real ocurre
         # al recorrerlo, dentro de a_segmentos.
-        return a_segmentos(segments)
+        return to_segments(segments)

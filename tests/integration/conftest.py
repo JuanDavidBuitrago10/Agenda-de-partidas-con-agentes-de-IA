@@ -82,10 +82,10 @@ def base_con_sim_2611(
     from tests.unit.reference_output import reference_output
 
     from qa_stories import pipeline
-    from qa_stories.ingestion.simulated import FuenteSimulada
+    from qa_stories.ingestion.simulated import SimulatedSource
 
     datos = tmp_path / "datos"
-    pipeline.ingerir(FuenteSimulada(dir_sim_2611.parent), "sim-2611", datos)
+    pipeline.ingerir(SimulatedSource(dir_sim_2611.parent), "sim-2611", datos)
     pipeline.preprocesar("sim-2611", datos, ZoneInfo("UTC"))
     respuesta = json.dumps(reference_output(), ensure_ascii=False)
     pipeline.estructurar("sim-2611", datos, ModeloGuionado(respuesta), 2)

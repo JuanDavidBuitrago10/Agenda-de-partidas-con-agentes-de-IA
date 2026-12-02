@@ -49,7 +49,7 @@ class DatosReunion(BaseModel):
 
     id: str
     meeting_date: date
-    participantes: list[str]
+    participants: list[str]
     ruta_video: str | None = None
     ruta_transcript: str | None = None
 
@@ -194,7 +194,7 @@ def _guardar_fila_reunion(conexion: Conexion, reunion: DatosReunion) -> None:
         (
             reunion.id,
             reunion.meeting_date,
-            reunion.participantes,
+            reunion.participants,
             reunion.ruta_video,
             reunion.ruta_transcript,
         ),
@@ -379,7 +379,7 @@ class Captura(BaseModel):
 class ResumenReunion(BaseModel):
     id: str
     meeting_date: date
-    participantes: list[str]
+    participants: list[str]
     procesada_en: datetime | None
     stories: list[str]
     tiene_video: bool
@@ -461,7 +461,7 @@ def listar_reuniones(conexion: Conexion) -> list[ResumenReunion]:
         ResumenReunion(
             id=f[0],
             meeting_date=f[1],
-            participantes=f[2],
+            participants=f[2],
             procesada_en=f[3],
             stories=f[4],
             tiene_video=f[5],

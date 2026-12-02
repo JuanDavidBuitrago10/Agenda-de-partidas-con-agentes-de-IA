@@ -37,62 +37,60 @@ log = logging.getLogger(__name__)
 
 # Formato del audio para transcribir. No son nombres de modelo ni secretos, y
 # cambiarlos no cambia el resultado de forma relevante: por eso son constantes.
-FRECUENCIA_HZ = 16_000
-CANALES = 1
+SAMPLE_RATE_HZ = 16_000
+CHANNELS = 1
 CODEC = "libopus"
-TASA_BITS = "32k"
+BITRATE = "32k"
 EXTENSION = ".ogg"
 
-CARPETA_AUDIO = "audio"
-ARCHIVO_AUDIO = f"audio{EXTENSION}"
+AUDIO_DIR = "audio"
+AUDIO_FILE = f"audio{EXTENSION}"
 
 
-class ErrorDeAudio(RuntimeError):
+class AudioError(RuntimeError):
     """ffmpeg o ffprobe no están disponibles o no pudieron procesar el archivo."""
 
 
-class InfoMedio(BaseModel):
+class MediaInfo(BaseModel):
     """Lo que ffprobe dice de un archivo de video o audio."""
 
     model_config = ConfigDict(frozen=True)
 
-    duracion_s: float = Field(gt=0)
-    tamano_bytes: int = Field(ge=0)
-    tiene_audio: bool
+    duration_s: float = Field(gt=0)
+    size_bytes: int = Field(ge=0)
+    has_audio: bool
     # Fecha de grabación según los metadatos del contenedor, si los trae.
-    creado: datetime | None = None
+    created: datetime | None = None
 
 
-class TramoPlaneado(BaseModel):
+class PlannedSpan(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    inicio_s: float = Field(ge=0)
-    fin_s: float = Field(gt=0)
+    start_s: float = Field(ge=0)
+    end_s: float = Field(gt=0)
 
     @property
-    def duracion_s(self) -> float:
-        return self.fin_s - self.inicio_s
+    def duration_s(self) -> float:
+        return self.end_s - self.start_s
 
 
-class BloqueAudio(TramoPlaneado):
+class AudioBlock(PlannedSpan):
     """Un archivo de audio en disco y el tramo del video que cubre."""
 
-    ruta: Path
+    path: Path
 
 
-class LimitesBloque(BaseModel):
+class BlockLimits(BaseModel):
     """Cuándo y cómo partir el audio. Sale de la configuración (``QA_*``)."""
 
     model_config = ConfigDict(frozen=True)
 
-    max_segundos: int = Field(gt=0)
+    max_seconds: int = Field(gt=0)
     max_bytes: int = Field(gt=0)
-    solape_segundos: int = Field(ge=0)
+    overlap_seconds: int = Field(ge=0)
 
 
-def planear_bloques(
-    duracion_s: float, tamano_bytes: int, limites: LimitesBloque
-) -> list[TramoPlaneado]:
+def plan_blocks(duration_s: float, size_bytes: int, limits: BlockLimits) -> list[PlannedSpan]:
     """Divide ``[0, duracion_s]`` en tramos que respetan los dos límites.
 
     El número de bloques es el mayor que exige cada límite; todos duran lo
@@ -102,50 +100,50 @@ def planear_bloques(
     Supone que el tamaño crece en proporción a la duración, lo que vale para
     audio con tasa de bits constante como el que se extrae aquí.
     """
-    if duracion_s <= 0:
-        raise ValueError(f"La duración debe ser positiva: {duracion_s}")
-    if limites.solape_segundos >= limites.max_segundos:
+    if duration_s <= 0:
+        raise ValueError(f"La duración debe ser positiva: {duration_s}")
+    if limits.overlap_seconds >= limits.max_seconds:
         raise ValueError("El solape debe ser menor que la duración máxima de un bloque.")
 
-    por_duracion = math.ceil(duracion_s / limites.max_segundos)
-    por_tamano = math.ceil(tamano_bytes / limites.max_bytes)
-    cantidad = max(1, por_duracion, por_tamano)
-    if cantidad == 1:
-        return [TramoPlaneado(inicio_s=0, fin_s=duracion_s)]
+    by_duration = math.ceil(duration_s / limits.max_seconds)
+    by_size = math.ceil(size_bytes / limits.max_bytes)
+    count = max(1, by_duration, by_size)
+    if count == 1:
+        return [PlannedSpan(start_s=0, end_s=duration_s)]
 
-    largo = duracion_s / cantidad
-    tramos = []
-    for i in range(cantidad):
-        start = i * largo
+    length = duration_s / count
+    spans = []
+    for i in range(count):
+        start = i * length
         end = (
-            duracion_s
-            if i == cantidad - 1
-            else min(duracion_s, (i + 1) * largo + limites.solape_segundos)
+            duration_s
+            if i == count - 1
+            else min(duration_s, (i + 1) * length + limits.overlap_seconds)
         )
-        tramos.append(TramoPlaneado(inicio_s=start, fin_s=end))
-    return tramos
+        spans.append(PlannedSpan(start_s=start, end_s=end))
+    return spans
 
 
 # --- ffmpeg / ffprobe ------------------------------------------------------------------
 
 
-def _ejecutar_bytes(comando: list[str]) -> bytes:
-    if shutil.which(comando[0]) is None:
-        raise ErrorDeAudio(f"No se encontró {comando[0]}. Instala ffmpeg para procesar videos.")
+def _run_bytes(command: list[str]) -> bytes:
+    if shutil.which(command[0]) is None:
+        raise AudioError(f"No se encontró {command[0]}. Instala ffmpeg para procesar videos.")
     try:
-        resultado = subprocess.run(comando, capture_output=True, check=True)
+        result = subprocess.run(command, capture_output=True, check=True)
     except subprocess.CalledProcessError as error:
         text = (error.stderr or b"").decode("utf-8", errors="replace")
-        detalle = text.strip().splitlines()[-1:] or ["sin detalle"]
-        raise ErrorDeAudio(f"{comando[0]} falló: {detalle[0]}") from error
-    return resultado.stdout
+        detail = text.strip().splitlines()[-1:] or ["sin detalle"]
+        raise AudioError(f"{command[0]} falló: {detail[0]}") from error
+    return result.stdout
 
 
-def _ejecutar(comando: list[str]) -> str:
-    return _ejecutar_bytes(comando).decode("utf-8")
+def _run(command: list[str]) -> str:
+    return _run_bytes(command).decode("utf-8")
 
 
-def leer_muestras(ruta: Path) -> NDArray[np.float32]:
+def read_samples(path: Path) -> NDArray[np.float32]:
     """Decodifica un audio a muestras ``float32`` mono a 16 kHz, lo que espera Whisper.
 
     Se decodifica con el mismo ffmpeg del resto del módulo en lugar del
@@ -154,60 +152,60 @@ def leer_muestras(ruta: Path) -> NDArray[np.float32]:
     compatibles entre sí (con PyAV 19 no lo son). Un bloque de 10 minutos ocupa
     unos 38 MB en memoria.
     """
-    if not ruta.is_file():
-        raise ErrorDeAudio(f"No existe el archivo {ruta}")
-    crudo = _ejecutar_bytes(
+    if not path.is_file():
+        raise AudioError(f"No existe el archivo {path}")
+    raw = _run_bytes(
         [
             "ffmpeg", "-v", "error",
-            "-i", str(ruta),
+            "-i", str(path),
             "-f", "f32le",
-            "-ac", str(CANALES),
-            "-ar", str(FRECUENCIA_HZ),
+            "-ac", str(CHANNELS),
+            "-ar", str(SAMPLE_RATE_HZ),
             "-",
         ]
     )  # fmt: skip
-    return np.frombuffer(crudo, dtype=np.float32)
+    return np.frombuffer(raw, dtype=np.float32)
 
 
-def inspeccionar(ruta: Path) -> InfoMedio:
+def probe(path: Path) -> MediaInfo:
     """Duración, tamaño, si tiene audio y fecha de creación de un archivo."""
-    if not ruta.is_file():
-        raise ErrorDeAudio(f"No existe el archivo {ruta}")
-    salida = _ejecutar(
+    if not path.is_file():
+        raise AudioError(f"No existe el archivo {path}")
+    output = _run(
         [
             "ffprobe",
             "-v", "error",
             "-print_format", "json",
             "-show_format",
             "-show_streams",
-            str(ruta),
+            str(path),
         ]
     )  # fmt: skip
-    datos = json.loads(salida)
-    formato = datos.get("format", {})
+    data = json.loads(output)
+    fmt = data.get("format", {})
     try:
-        duracion = float(formato["duration"])
+        duration = float(fmt["duration"])
     except (KeyError, ValueError) as error:
-        raise ErrorDeAudio(f"ffprobe no informó la duración de {ruta.name}") from error
+        raise AudioError(f"ffprobe no informó la duración de {path.name}") from error
 
-    creado_txt = formato.get("tags", {}).get("creation_time")
-    creado = None
-    if creado_txt:
+    created_txt = fmt.get("tags", {}).get("creation_time")
+    created = None
+    if created_txt:
         try:
-            creado = datetime.fromisoformat(creado_txt.replace("Z", "+00:00"))
+            created = datetime.fromisoformat(created_txt.replace("Z", "+00:00"))
         except ValueError:
-            log.warning("creation_time ilegible en los metadatos", extra={"valor": creado_txt})
+            log.warning("creation_time ilegible en los metadatos", extra={"valor": created_txt})
 
-    return InfoMedio(
-        duracion_s=duracion,
-        tamano_bytes=ruta.stat().st_size,
-        tiene_audio=any(s.get("codec_type") == "audio" for s in datos.get("streams", [])),
-        creado=creado,
+    return MediaInfo(
+        duration_s=duration,
+        size_bytes=path.stat().st_size,
+        has_audio=any(s.get("codec_type") == "audio" for s in data.get("streams", [])),
+        created=created,
     )
 
 
-def _codificar(
-    origen: Path, destino: Path, inicio_s: float | None, duracion_s: float | None
+def _encode(
+    source: Path, destination: Path, start_s: float | None, duration_s: float | None
 ) -> None:
     """Extrae (o recorta) audio en el formato de transcripción.
 
@@ -215,64 +213,64 @@ def _codificar(
     pedido y no en el paquete de audio más cercano, y el desplazamiento de cada
     bloque es exacto.
     """
-    comando = ["ffmpeg", "-v", "error", "-y"]
-    if inicio_s is not None:
-        comando += ["-ss", f"{inicio_s:.3f}"]
-    comando += ["-i", str(origen)]
-    if duracion_s is not None:
-        comando += ["-t", f"{duracion_s:.3f}"]
-    comando += [
+    command = ["ffmpeg", "-v", "error", "-y"]
+    if start_s is not None:
+        command += ["-ss", f"{start_s:.3f}"]
+    command += ["-i", str(source)]
+    if duration_s is not None:
+        command += ["-t", f"{duration_s:.3f}"]
+    command += [
         "-vn",
-        "-ac", str(CANALES),
-        "-ar", str(FRECUENCIA_HZ),
+        "-ac", str(CHANNELS),
+        "-ar", str(SAMPLE_RATE_HZ),
         "-c:a", CODEC,
-        "-b:a", TASA_BITS,
-        str(destino),
+        "-b:a", BITRATE,
+        str(destination),
     ]  # fmt: skip
-    _ejecutar(comando)
+    _run(command)
 
 
-def extraer_audio(video: Path, destino: Path) -> InfoMedio:
+def extract_audio(video: Path, destination: Path) -> MediaInfo:
     """Deja en ``destino`` el audio de ``video`` y devuelve su información."""
-    info_video = inspeccionar(video)
-    if not info_video.tiene_audio:
-        raise ErrorDeAudio(f"{video.name} no tiene pista de audio: no hay nada que transcribir.")
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    _codificar(video, destino, inicio_s=None, duracion_s=None)
-    info = inspeccionar(destino)
+    video_info = probe(video)
+    if not video_info.has_audio:
+        raise AudioError(f"{video.name} no tiene pista de audio: no hay nada que transcribir.")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    _encode(video, destination, start_s=None, duration_s=None)
+    info = probe(destination)
     log.info(
         "audio extraído",
         extra={
-            "duracion_s": round(info.duracion_s, 1),
-            "mb_video": round(info_video.tamano_bytes / 1e6, 1),
-            "mb_audio": round(info.tamano_bytes / 1e6, 1),
+            "duracion_s": round(info.duration_s, 1),
+            "mb_video": round(video_info.size_bytes / 1e6, 1),
+            "mb_audio": round(info.size_bytes / 1e6, 1),
         },
     )
     return info
 
 
-def preparar_audio(video: Path, carpeta_reunion: Path, limites: LimitesBloque) -> list[BloqueAudio]:
+def prepare_audio(video: Path, meeting_folder: Path, limits: BlockLimits) -> list[AudioBlock]:
     """Extrae el audio del video y, si hace falta, lo parte en bloques.
 
     Todo queda en ``<carpeta_reunion>/audio/``. Se rehace en cada llamada: los
     bloques de una corrida anterior se borran para no mezclar cortes distintos
     si cambiaron los límites.
     """
-    carpeta = carpeta_reunion / CARPETA_AUDIO
-    if carpeta.exists():
-        shutil.rmtree(carpeta)
-    carpeta.mkdir(parents=True)
+    folder = meeting_folder / AUDIO_DIR
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
 
-    audio = carpeta / ARCHIVO_AUDIO
-    info = extraer_audio(video, audio)
-    tramos = planear_bloques(info.duracion_s, info.tamano_bytes, limites)
-    if len(tramos) == 1:
-        return [BloqueAudio(ruta=audio, inicio_s=0, fin_s=info.duracion_s)]
+    audio = folder / AUDIO_FILE
+    info = extract_audio(video, audio)
+    spans = plan_blocks(info.duration_s, info.size_bytes, limits)
+    if len(spans) == 1:
+        return [AudioBlock(path=audio, start_s=0, end_s=info.duration_s)]
 
-    bloques = []
-    for i, tramo in enumerate(tramos):
-        ruta = carpeta / f"bloque_{i:03d}{EXTENSION}"
-        _codificar(audio, ruta, inicio_s=tramo.inicio_s, duracion_s=tramo.duracion_s)
-        bloques.append(BloqueAudio(ruta=ruta, inicio_s=tramo.inicio_s, fin_s=tramo.fin_s))
-    log.info("audio dividido en bloques", extra={"bloques": len(bloques)})
-    return bloques
+    blocks = []
+    for i, span in enumerate(spans):
+        path = folder / f"bloque_{i:03d}{EXTENSION}"
+        _encode(audio, path, start_s=span.start_s, duration_s=span.duration_s)
+        blocks.append(AudioBlock(path=path, start_s=span.start_s, end_s=span.end_s))
+    log.info("audio dividido en bloques", extra={"bloques": len(blocks)})
+    return blocks

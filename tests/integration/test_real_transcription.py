@@ -15,9 +15,9 @@ import pytest
 
 from qa_stories.config import Configuracion
 from qa_stories.domain.models import time_to_seconds
-from qa_stories.preprocessing.audio import LimitesBloque, preparar_audio
-from qa_stories.preprocessing.local_transcription import TranscriptorLocal
-from qa_stories.preprocessing.transcription import transcribir_bloques
+from qa_stories.preprocessing.audio import BlockLimits, prepare_audio
+from qa_stories.preprocessing.local_transcription import LocalTranscriber
+from qa_stories.preprocessing.transcription import transcribe_blocks
 
 pytestmark = [
     pytest.mark.integration,
@@ -31,16 +31,16 @@ FRASE_1 = "La historia veinte trata del inicio de sesión con correo."
 FRASE_2 = "El botón de pagar debe quedar deshabilitado si el carrito está vacío."
 
 
-def _voz(text: str, ruta: Path) -> Path:
-    subprocess.run(["espeak-ng", "-v", "es", "-s", "140", "-w", str(ruta), text], check=True)
-    return ruta
+def _voz(text: str, path: Path) -> Path:
+    subprocess.run(["espeak-ng", "-v", "es", "-s", "140", "-w", str(path), text], check=True)
+    return path
 
 
-def _mp4_con_dos_frases(carpeta: Path) -> Path:
+def _mp4_con_dos_frases(folder: Path) -> Path:
     """MP4 con FRASE_1 al inicio, 30 s de silencio y FRASE_2 desde el segundo ~35."""
-    v1 = _voz(FRASE_1, carpeta / "v1.wav")
-    v2 = _voz(FRASE_2, carpeta / "v2.wav")
-    video = carpeta / "reunion.mp4"
+    v1 = _voz(FRASE_1, folder / "v1.wav")
+    v2 = _voz(FRASE_2, folder / "v2.wav")
+    video = folder / "reunion.mp4"
     subprocess.run(
         [
             "ffmpeg", "-v", "error", "-y",
@@ -59,9 +59,9 @@ def _mp4_con_dos_frases(carpeta: Path) -> Path:
 
 
 @pytest.fixture(scope="module")
-def transcriptor() -> TranscriptorLocal:
+def transcriptor() -> LocalTranscriber:
     config = Configuracion()
-    return TranscriptorLocal(
+    return LocalTranscriber(
         config.requerir("modelo_transcripcion"),
         config.idioma_transcripcion,
         config.dispositivo_transcripcion,
@@ -81,23 +81,23 @@ CLAVES_2 = {"botón", "carrito", "está", "vacío"}
 
 
 @pytest.mark.parametrize(
-    "limites",
+    "limits",
     [
-        LimitesBloque(max_segundos=600, max_bytes=20 * 1024 * 1024, solape_segundos=10),
+        BlockLimits(max_seconds=600, max_bytes=20 * 1024 * 1024, overlap_seconds=10),
         # Fuerza 3 bloques de ~14 s con 6 s de solape sobre un audio de ~42 s.
-        LimitesBloque(max_segundos=15, max_bytes=20 * 1024 * 1024, solape_segundos=6),
+        BlockLimits(max_seconds=15, max_bytes=20 * 1024 * 1024, overlap_seconds=6),
     ],
     ids=["un-bloque", "en-bloques"],
 )
 def test_transcribe_las_dos_frases_en_su_minuto(
-    tmp_path: Path, transcriptor: TranscriptorLocal, limites: LimitesBloque
+    tmp_path: Path, transcriptor: LocalTranscriber, limits: BlockLimits
 ) -> None:
-    bloques = preparar_audio(_mp4_con_dos_frases(tmp_path), tmp_path, limites)
+    blocks = prepare_audio(_mp4_con_dos_frases(tmp_path), tmp_path, limits)
 
-    events = transcribir_bloques(bloques, transcriptor)
+    events = transcribe_blocks(blocks, transcriptor)
 
-    for evento in events:
-        print(evento.t, evento.text)
+    for event in events:
+        print(event.t, event.text)
     # La frase 1 suena en 0-4 s; la frase 2, desde el segundo ~33. Entre ellas hay
     # silencio: cada frase debe salir una sola vez (el solape no la repite).
     primera = [e for e in events if time_to_seconds(e.t) < 10]

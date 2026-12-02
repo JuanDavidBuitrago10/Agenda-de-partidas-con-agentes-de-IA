@@ -80,7 +80,7 @@ def test_listar_reuniones(http: TestClient) -> None:
     [reunion] = http.get("/reuniones").json()
     assert reunion["id"] == "sim-2611"
     assert reunion["stories"] == ["HU-18", "HU-20", "HU-21"]
-    assert reunion["participantes"] == ["Andrés", "Camila", "Laura"]
+    assert reunion["participants"] == ["Andrés", "Camila", "Laura"]
     assert reunion["tiene_video"] is False
 
 
@@ -91,10 +91,10 @@ def test_video_inexistente(http: TestClient) -> None:
 def test_video_existente(
     url_pruebas: str, conexion: psycopg.Connection[tuple[Any, ...]], base_con_sim_2611: Path
 ) -> None:
-    (base_con_sim_2611 / "reuniones" / "sim-2611" / "video.mp4").write_bytes(b"mp4 falso")
+    (base_con_sim_2611 / "meetings" / "sim-2611" / "video.mp4").write_bytes(b"mp4 falso")
     with conexion.transaction():
         conexion.execute(
-            "UPDATE reuniones SET ruta_video = 'reuniones/sim-2611/video.mp4' WHERE id = 'sim-2611'"
+            "UPDATE reuniones SET ruta_video = 'meetings/sim-2611/video.mp4' WHERE id = 'sim-2611'"
         )
     http = crear_cliente_http(url_pruebas, base_con_sim_2611)
     respuesta = http.get("/reuniones/sim-2611/video")

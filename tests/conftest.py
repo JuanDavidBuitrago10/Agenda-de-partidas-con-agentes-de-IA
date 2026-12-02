@@ -7,7 +7,7 @@ import pytest
 from qa_stories.config import Configuracion
 
 RAIZ = Path(__file__).resolve().parents[1]
-DIR_SIM_2611 = RAIZ / "fixtures" / "reuniones" / "sim-2611"
+DIR_SIM_2611 = RAIZ / "fixtures" / "meetings" / "sim-2611"
 
 # URL de la base configurada en .env, leída antes de que las fixtures la anulen.
 # Las pruebas de base de datos la usan para derivar una base aparte (ver

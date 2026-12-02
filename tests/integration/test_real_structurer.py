@@ -18,7 +18,7 @@ from qa_stories import pipeline
 from qa_stories.agents.client import crear_modelo_chat
 from qa_stories.config import Configuracion
 from qa_stories.domain.models import time_to_seconds
-from qa_stories.ingestion.simulated import FuenteSimulada
+from qa_stories.ingestion.simulated import SimulatedSource
 
 pytestmark = pytest.mark.integration
 
@@ -33,14 +33,14 @@ def s(t: str) -> int:
 def dir_datos(tmp_path_factory: pytest.TempPathFactory, dir_sim_2611_modulo: Path) -> Path:
     config = Configuracion()
     datos = tmp_path_factory.mktemp("datos")
-    pipeline.ingerir(FuenteSimulada(dir_sim_2611_modulo.parent), "sim-2611", datos)
+    pipeline.ingerir(SimulatedSource(dir_sim_2611_modulo.parent), "sim-2611", datos)
     pipeline.preprocesar("sim-2611", datos, config.zona)
     return datos
 
 
 @pytest.fixture(scope="module")
 def dir_sim_2611_modulo() -> Path:
-    return Path(__file__).resolve().parents[2] / "fixtures" / "reuniones" / "sim-2611"
+    return Path(__file__).resolve().parents[2] / "fixtures" / "meetings" / "sim-2611"
 
 
 @pytest.mark.parametrize("ejecucion", range(1, EJECUCIONES + 1))

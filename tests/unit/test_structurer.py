@@ -18,17 +18,17 @@ from qa_stories.agents.structurer import (
     extraer_json,
 )
 from qa_stories.domain.models import Timeline
-from qa_stories.ingestion.base import leer_carpeta_reunion
-from qa_stories.preprocessing.timeline import construir_linea_de_tiempo
+from qa_stories.ingestion.base import read_meeting_folder
+from qa_stories.preprocessing.timeline import build_timeline
 
 JSON_VALIDO = json.dumps(reference_output(), ensure_ascii=False)
 
 
 @pytest.fixture
 def linea(dir_sim_2611: Path) -> Timeline:
-    reunion = leer_carpeta_reunion(dir_sim_2611)
+    reunion = read_meeting_folder(dir_sim_2611)
     assert reunion.frames is not None
-    return construir_linea_de_tiempo("sim-2611", reunion, reunion.frames, ZoneInfo("UTC"))
+    return build_timeline("sim-2611", reunion, reunion.frames, ZoneInfo("UTC"))
 
 
 def correr(

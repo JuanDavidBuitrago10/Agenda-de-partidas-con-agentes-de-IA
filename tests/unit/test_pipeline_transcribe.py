@@ -16,18 +16,18 @@ from qa_stories import cli, pipeline
 from qa_stories.cli import app
 from qa_stories.config import Configuracion
 from qa_stories.domain.models import Timeline
-from qa_stories.ingestion.base import ARCHIVO_FRAMES, ARCHIVO_TRANSCRIPT, ARCHIVO_VIDEO
-from qa_stories.ingestion.simulated import FuenteSimulada
-from qa_stories.preprocessing.audio import BloqueAudio, LimitesBloque
-from qa_stories.preprocessing.local_transcription import TranscriptorLocal
+from qa_stories.ingestion.base import FRAMES_FILE, TRANSCRIPT_FILE, VIDEO_FILE
+from qa_stories.ingestion.simulated import SimulatedSource
+from qa_stories.preprocessing.audio import AudioBlock, BlockLimits
+from qa_stories.preprocessing.local_transcription import LocalTranscriber
 from qa_stories.preprocessing.timeline import UNKNOWN_SPEAKER
-from qa_stories.preprocessing.transcription import SegmentoTranscrito, Transcriptor
+from qa_stories.preprocessing.transcription import TranscribedSegment, Transcriber
 
 UTC = ZoneInfo("UTC")
-LIMITES = LimitesBloque(max_segundos=600, max_bytes=20 * 1024 * 1024, solape_segundos=10)
+LIMITES = BlockLimits(max_seconds=600, max_bytes=20 * 1024 * 1024, overlap_seconds=10)
 
 
-class TranscriptorFalso(Transcriptor):
+class TranscriptorFalso(Transcriber):
     """Devuelve dos frases por bloque y cuenta cuántas veces lo llamaron."""
 
     def __init__(self, modelo: str = "falso") -> None:
@@ -38,42 +38,42 @@ class TranscriptorFalso(Transcriptor):
     def modelo(self) -> str:
         return self._modelo
 
-    def transcribir(self, audio: Path) -> list[SegmentoTranscrito]:
+    def transcribe(self, audio: Path) -> list[TranscribedSegment]:
         self.llamadas += 1
         return [
-            SegmentoTranscrito(inicio_s=2.4, fin_s=5, text=" La historia veinte."),
-            SegmentoTranscrito(inicio_s=65.9, fin_s=70, text="El botón de pagar."),
+            TranscribedSegment(start_s=2.4, end_s=5, text=" La historia veinte."),
+            TranscribedSegment(start_s=65.9, end_s=70, text="El botón de pagar."),
         ]
 
 
 @pytest.fixture
 def dir_datos(tmp_path: Path, dir_sim_2611: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """sim-2611 ingerida, pero como si Meet no hubiera dejado transcript ni frames."""
-    datos = tmp_path / "datos"
-    pipeline.ingerir(FuenteSimulada(dir_sim_2611.parent), "sim-2611", datos)
-    reunion = datos / "reuniones" / "sim-2611"
-    (reunion / ARCHIVO_TRANSCRIPT).write_text("{}", encoding="utf-8")
-    (reunion / ARCHIVO_FRAMES).unlink()
-    (reunion / ARCHIVO_VIDEO).write_bytes(b"video v1")
+    data = tmp_path / "datos"
+    pipeline.ingerir(SimulatedSource(dir_sim_2611.parent), "sim-2611", data)
+    meeting = data / "meetings" / "sim-2611"
+    (meeting / TRANSCRIPT_FILE).write_text("{}", encoding="utf-8")
+    (meeting / FRAMES_FILE).unlink()
+    (meeting / VIDEO_FILE).write_bytes(b"video v1")
 
     def preparar_audio_falso(
-        video: Path, carpeta_reunion: Path, limites: LimitesBloque
-    ) -> list[BloqueAudio]:
-        return [BloqueAudio(ruta=carpeta_reunion / "audio.ogg", inicio_s=0, fin_s=120)]
+        video: Path, meeting_folder: Path, limits: BlockLimits
+    ) -> list[AudioBlock]:
+        return [AudioBlock(path=meeting_folder / "audio.ogg", start_s=0, end_s=120)]
 
-    monkeypatch.setattr(pipeline, "preparar_audio", preparar_audio_falso)
-    return datos
-
-
-def carpeta(dir_datos: Path) -> Path:
-    return dir_datos / "reuniones" / "sim-2611"
+    monkeypatch.setattr(pipeline, "prepare_audio", preparar_audio_falso)
+    return data
 
 
-def _preprocesar(dir_datos: Path, transcriptor: Transcriptor | None) -> Timeline:
-    resultado = pipeline.preprocesar(
+def folder(dir_datos: Path) -> Path:
+    return dir_datos / "meetings" / "sim-2611"
+
+
+def _preprocesar(dir_datos: Path, transcriptor: Transcriber | None) -> Timeline:
+    result = pipeline.preprocesar(
         "sim-2611", dir_datos, UTC, transcriptor=transcriptor, limites=LIMITES
     )
-    return Timeline.model_validate_json(resultado.ruta.read_text(encoding="utf-8"))
+    return Timeline.model_validate_json(result.ruta.read_text(encoding="utf-8"))
 
 
 def test_sin_transcript_transcribe_el_video(dir_datos: Path) -> None:
@@ -83,15 +83,13 @@ def test_sin_transcript_transcribe_el_video(dir_datos: Path) -> None:
         ("00:00:02", "voice", UNKNOWN_SPEAKER, "La historia veinte."),
         ("00:01:05", "voice", UNKNOWN_SPEAKER, "El botón de pagar."),
     ]
-    assert (carpeta(dir_datos) / pipeline.ARCHIVO_TRANSCRIPCION).is_file()
-    estado = pipeline.leer_estado(carpeta(dir_datos), "sim-2611")
+    assert (folder(dir_datos) / pipeline.TRANSCRIPTION_FILE).is_file()
+    estado = pipeline.leer_estado(folder(dir_datos), "sim-2611")
     assert "transcripcion" in estado.pasos
 
 
 def test_con_transcript_de_meet_no_transcribe(dir_datos: Path, dir_sim_2611: Path) -> None:
-    (carpeta(dir_datos) / ARCHIVO_TRANSCRIPT).write_bytes(
-        (dir_sim_2611 / ARCHIVO_TRANSCRIPT).read_bytes()
-    )
+    (folder(dir_datos) / TRANSCRIPT_FILE).write_bytes((dir_sim_2611 / TRANSCRIPT_FILE).read_bytes())
     transcriptor = TranscriptorFalso()
 
     linea = _preprocesar(dir_datos, transcriptor)
@@ -113,7 +111,7 @@ def test_la_segunda_vez_reutiliza_la_transcripcion(dir_datos: Path) -> None:
 def test_otro_video_se_vuelve_a_transcribir(dir_datos: Path) -> None:
     transcriptor = TranscriptorFalso()
     _preprocesar(dir_datos, transcriptor)
-    (carpeta(dir_datos) / ARCHIVO_VIDEO).write_bytes(b"video v2")
+    (folder(dir_datos) / VIDEO_FILE).write_bytes(b"video v2")
 
     _preprocesar(dir_datos, transcriptor)
 
@@ -135,7 +133,7 @@ def test_sin_transcriptor_explica_que_variable_falta(dir_datos: Path) -> None:
 
 
 def test_sin_transcript_ni_video_queda_sin_voz(dir_datos: Path) -> None:
-    (carpeta(dir_datos) / ARCHIVO_VIDEO).unlink()
+    (folder(dir_datos) / VIDEO_FILE).unlink()
 
     assert _preprocesar(dir_datos, TranscriptorFalso()).events == []
 
@@ -153,14 +151,14 @@ def test_crear_transcriptor_sin_modelo_devuelve_none(monkeypatch: pytest.MonkeyP
 def test_crear_transcriptor_local_sin_cargar_el_modelo(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("QA_MODELO_TRANSCRIPCION", "small")
     transcriptor = cli.crear_transcriptor(Configuracion(_env_file=None))  # type: ignore[call-arg]
-    assert isinstance(transcriptor, TranscriptorLocal)
+    assert isinstance(transcriptor, LocalTranscriber)
     assert transcriptor.modelo == "small"
 
 
 def test_limites_bloque_pasa_megas_a_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("QA_MAX_MB_BLOQUE", "5")
-    limites = cli.limites_bloque(Configuracion(_env_file=None))  # type: ignore[call-arg]
-    assert limites.max_bytes == 5 * 1024 * 1024
+    limits = cli.limites_bloque(Configuracion(_env_file=None))  # type: ignore[call-arg]
+    assert limits.max_bytes == 5 * 1024 * 1024
 
 
 def test_cli_preprocesar_transcribe_el_video(
@@ -169,10 +167,10 @@ def test_cli_preprocesar_transcribe_el_video(
     monkeypatch.setenv("QA_DIR_DATOS", str(dir_datos))
     monkeypatch.setattr(cli, "crear_transcriptor", lambda config: TranscriptorFalso())
 
-    resultado = runner.invoke(app, ["preprocesar", "--reunion", "sim-2611"])
+    result = runner.invoke(app, ["preprocesar", "--reunion", "sim-2611"])
 
-    assert resultado.exit_code == 0, resultado.output
-    assert "2 eventos (2 de voz, 0 de pantalla)" in resultado.stdout
+    assert result.exit_code == 0, result.output
+    assert "2 eventos (2 de voz, 0 de pantalla)" in result.stdout
 
 
 def test_cli_preprocesar_sin_modelo_de_transcripcion(
@@ -181,7 +179,7 @@ def test_cli_preprocesar_sin_modelo_de_transcripcion(
     monkeypatch.setenv("QA_DIR_DATOS", str(dir_datos))
     monkeypatch.setattr(cli, "crear_transcriptor", lambda config: None)
 
-    resultado = runner.invoke(app, ["preprocesar", "--reunion", "sim-2611"])
+    result = runner.invoke(app, ["preprocesar", "--reunion", "sim-2611"])
 
-    assert resultado.exit_code == 2
-    assert "QA_MODELO_TRANSCRIPCION" in resultado.stderr
+    assert result.exit_code == 2
+    assert "QA_MODELO_TRANSCRIPCION" in result.stderr

@@ -51,10 +51,10 @@ def test_ingesta_emite_lineas_json(
     capsys: pytest.CaptureFixture[str], dir_sim_2611: Path, tmp_path: Path
 ) -> None:
     from qa_stories import pipeline
-    from qa_stories.ingestion.simulated import FuenteSimulada
+    from qa_stories.ingestion.simulated import SimulatedSource
 
     configurar_logs("INFO")
-    pipeline.ingerir(FuenteSimulada(dir_sim_2611.parent), "sim-2611", tmp_path)
+    pipeline.ingerir(SimulatedSource(dir_sim_2611.parent), "sim-2611", tmp_path)
 
     salida = capsys.readouterr().err.splitlines()
     lineas = [json.loads(text) for text in salida if text.strip()]

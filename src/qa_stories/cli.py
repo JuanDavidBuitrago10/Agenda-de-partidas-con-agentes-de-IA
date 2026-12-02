@@ -24,9 +24,9 @@ from qa_stories.agents.qa_tools import conexion_compartida, crear_herramientas
 from qa_stories.agents.structurer import RespuestaNoJson
 from qa_stories.config import Configuracion, ConfiguracionIncompleta, activar_trazas
 from qa_stories.domain.validation import InvalidOutput
-from qa_stories.ingestion import ModoNoDisponible, crear_fuente
-from qa_stories.ingestion.base import IdDeReunionInvalido, ReunionNoEncontrada
-from qa_stories.ingestion.web_videos import ErrorWebVideos, FuenteWebVideos, id_desde_nombre
+from qa_stories.ingestion import ModeUnavailable, create_source
+from qa_stories.ingestion.base import InvalidMeetingId, MeetingNotFound
+from qa_stories.ingestion.web_videos import WebVideosError, WebVideosSource, id_from_name
 from qa_stories.logs import configurar_logs
 from qa_stories.persistence.db import BaseNoDisponible, aplicar_migraciones, conectar
 from qa_stories.persistence.embeddings import (
@@ -37,10 +37,10 @@ from qa_stories.persistence.embeddings import (
     TextoDemasiadoLargo,
 )
 from qa_stories.persistence.repositories import Conexion
-from qa_stories.preprocessing.audio import ErrorDeAudio, LimitesBloque
-from qa_stories.preprocessing.local_transcription import TranscriptorLocal
-from qa_stories.preprocessing.timeline import LineaDeTiempoInvalida
-from qa_stories.preprocessing.transcription import Transcriptor
+from qa_stories.preprocessing.audio import AudioError, BlockLimits
+from qa_stories.preprocessing.local_transcription import LocalTranscriber
+from qa_stories.preprocessing.timeline import InvalidTimeline
+from qa_stories.preprocessing.transcription import Transcriber
 
 app = typer.Typer(
     help="QA de historias de usuario desde Google Meet.",
@@ -76,16 +76,16 @@ def ingest(
         typer.Option("--modo", help="De dónde sale la reunión. Por defecto, QA_MODO."),
     ] = None,
 ) -> None:
-    """Paso de ingesta (RF-01 a RF-03): copia la reunión a datos/reuniones/<id>/."""
+    """Paso de ingesta (RF-01 a RF-03): copia la reunión a data/meetings/<id>/."""
     config = Configuracion()
     modo_efectivo = modo.value if modo is not None else config.modo
     try:
-        fuente = crear_fuente(modo_efectivo, config)
+        fuente = create_source(modo_efectivo, config)
         resultado = pipeline.ingerir(fuente, reunion, config.dir_datos)
-    except (ModoNoDisponible, ConfiguracionIncompleta, ErrorWebVideos) as error:
+    except (ModeUnavailable, ConfiguracionIncompleta, WebVideosError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
-    except (ReunionNoEncontrada, IdDeReunionInvalido) as error:
+    except (MeetingNotFound, InvalidMeetingId) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from error
     except ValidationError as error:
@@ -104,11 +104,11 @@ def ingest(
                 f"Reunión {parte.meeting_id}: {len(parte.archivos_escritos)} archivo(s) "
                 f"escrito(s) en {parte.carpeta}: {', '.join(parte.archivos_escritos)}"
             )
-    for omitida in resultado.omitidas:
+    for omitida in resultado.skipped:
         typer.echo(f"Reunión {omitida.meeting_id}: omitida, {omitida.reason}.")
-    if resultado.entradas_fuera_de_grabacion:
+    if resultado.entries_outside_recordings:
         typer.echo(
-            f"Aviso: {resultado.entradas_fuera_de_grabacion} entrada(s) del transcript "
+            f"Aviso: {resultado.entries_outside_recordings} entrada(s) del transcript "
             "quedaron fuera de toda grabación y no se ingirieron."
         )
     if not resultado.reuniones:
@@ -120,22 +120,22 @@ def videos() -> None:
     """Lista los videos del servicio web-videos con el ID de reunión de cada uno."""
     config = Configuracion()
     try:
-        fuente = crear_fuente("web-videos", config)
-        assert isinstance(fuente, FuenteWebVideos)
-        lista = fuente.listar()
-    except (ConfiguracionIncompleta, ErrorWebVideos) as error:
+        fuente = create_source("web-videos", config)
+        assert isinstance(fuente, WebVideosSource)
+        lista = fuente.list_videos()
+    except (ConfiguracionIncompleta, WebVideosError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     if not lista:
         typer.echo("El servicio no tiene videos.")
-    for video in sorted(lista, key=lambda v: v.modificado):
+    for video in sorted(lista, key=lambda v: v.modified):
         typer.echo(
-            f"{id_desde_nombre(video.nombre)}\t{video.nombre}\t"
-            f"{video.tamano_bytes / 1e6:.1f} MB\tsubido {video.modificado:%Y-%m-%d %H:%M}"
+            f"{id_from_name(video.name)}\t{video.name}\t"
+            f"{video.size_bytes / 1e6:.1f} MB\tsubido {video.modified:%Y-%m-%d %H:%M}"
         )
 
 
-def crear_transcriptor(config: Configuracion) -> Transcriptor | None:
+def crear_transcriptor(config: Configuracion) -> Transcriber | None:
     """Único punto donde se construye el transcriptor real. Las pruebas lo reemplazan.
 
     Devuelve ``None`` si no hay modelo configurado: la mayoría de reuniones
@@ -147,18 +147,18 @@ def crear_transcriptor(config: Configuracion) -> Transcriptor | None:
         return None
     # Hoy QA_TRANSCRIPTOR solo admite "local"; el día que exista la API, aquí
     # se elige la clase según su valor.
-    return TranscriptorLocal(
+    return LocalTranscriber(
         config.modelo_transcripcion,
         config.idioma_transcripcion,
         config.dispositivo_transcripcion,
     )
 
 
-def limites_bloque(config: Configuracion) -> LimitesBloque:
-    return LimitesBloque(
-        max_segundos=config.max_segundos_bloque,
+def limites_bloque(config: Configuracion) -> BlockLimits:
+    return BlockLimits(
+        max_seconds=config.max_segundos_bloque,
         max_bytes=config.max_mb_bloque * 1024 * 1024,
-        solape_segundos=config.solape_segundos_bloque,
+        overlap_seconds=config.solape_segundos_bloque,
     )
 
 
@@ -180,10 +180,10 @@ def preprocesar(
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     except (
-        ReunionNoEncontrada,
-        IdDeReunionInvalido,
-        LineaDeTiempoInvalida,
-        ErrorDeAudio,
+        MeetingNotFound,
+        InvalidMeetingId,
+        InvalidTimeline,
+        AudioError,
     ) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from error
@@ -233,8 +233,8 @@ def estructurar(
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     except (
-        ReunionNoEncontrada,
-        IdDeReunionInvalido,
+        MeetingNotFound,
+        InvalidMeetingId,
         RespuestaNoJson,
         InvalidOutput,
         ErrorDelModelo,
@@ -309,7 +309,7 @@ def guardar(
     except ConfiguracionIncompleta as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
-    except (ReunionNoEncontrada, IdDeReunionInvalido, DimensionIncorrecta) as error:
+    except (MeetingNotFound, InvalidMeetingId, DimensionIncorrecta) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from error
 
@@ -335,7 +335,7 @@ def run(
     """
     config = Configuracion()
     try:
-        fuente = crear_fuente(modo.value if modo is not None else config.modo, config)
+        fuente = create_source(modo.value if modo is not None else config.modo, config)
         modelo = crear_modelo(config, "estructurador")
         embeddings = crear_embeddings(config)
         transcriptor = crear_transcriptor(config)
@@ -368,12 +368,12 @@ def run(
                     f"{len(estructura.validacion.rejected)} rechazada(s), "
                     f"{summary.fragmentos} fragmentos."
                 )
-    except (ModoNoDisponible, ConfiguracionIncompleta, ErrorWebVideos) as error:
+    except (ModeUnavailable, ConfiguracionIncompleta, WebVideosError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     except (
-        ReunionNoEncontrada,
-        IdDeReunionInvalido,
+        MeetingNotFound,
+        InvalidMeetingId,
         RespuestaNoJson,
         InvalidOutput,
         ErrorDelModelo,
@@ -381,8 +381,8 @@ def run(
         TextoDemasiadoLargo,
         ErrorDeEmbeddings,
         pipeline.PreprocesamientoNoDisponible,
-        LineaDeTiempoInvalida,
-        ErrorDeAudio,
+        InvalidTimeline,
+        AudioError,
     ) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from error

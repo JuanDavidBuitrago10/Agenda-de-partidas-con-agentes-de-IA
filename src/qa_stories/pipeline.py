@@ -11,11 +11,11 @@ estructurador (fase 3) y persistencia (fase 4).
 
 Estado por reunión (RF-03)
 --------------------------
-Cada reunión tiene ``datos/reuniones/<id>/estado.json`` con la huella
+Cada reunión tiene ``data/meetings/<id>/state.json`` con la huella
 (SHA-256) de cada archivo copiado y cuándo terminó cada paso. Con eso:
 
 - una segunda ingesta compara huellas y, si nada cambió, no escribe nada;
-- si alguien borra o altera un archivo en ``datos/``, se detecta y se repone;
+- si alguien borra o altera un archivo en ``data/``, se detecta y se repone;
 - los pasos de las fases siguientes registran su avance en el mismo archivo.
 """
 
@@ -34,34 +34,34 @@ from qa_stories.agents.client import ConsumoLLM
 from qa_stories.domain.models import ScreenEvent, Timeline, VoiceEvent
 from qa_stories.domain.validation import ValidationResult, validate_output
 from qa_stories.ingestion.base import (
-    ARCHIVO_FRAMES,
-    ARCHIVO_GRABACIONES,
-    ARCHIVO_PARTICIPANTES,
-    ARCHIVO_REGISTRO,
-    ARCHIVO_TRANSCRIPT,
-    ARCHIVO_VIDEO,
-    FuenteDeReunion,
-    GrabacionOmitida,
-    ReunionCruda,
-    ReunionDeGrabacion,
-    ReunionNoEncontrada,
-    dividir_por_grabacion,
-    id_corto,
-    leer_carpeta_reunion,
+    CONFERENCE_RECORD_FILE,
+    FRAMES_FILE,
+    PARTICIPANTS_FILE,
+    RECORDINGS_FILE,
+    TRANSCRIPT_FILE,
+    VIDEO_FILE,
+    MeetingNotFound,
+    MeetingSource,
+    RawMeeting,
+    RecordingMeeting,
+    SkippedRecording,
+    read_meeting_folder,
+    short_id,
+    split_by_recording,
 )
 from qa_stories.logs import contexto_reunion
 from qa_stories.persistence import repositories
 from qa_stories.persistence.embeddings import GeneradorEmbeddings
 from qa_stories.persistence.repositories import Conexion, DatosReunion, ResumenGuardado
-from qa_stories.preprocessing.audio import LimitesBloque, preparar_audio
-from qa_stories.preprocessing.frames import ExtractorDeFrames
-from qa_stories.preprocessing.timeline import construir_linea_de_tiempo
-from qa_stories.preprocessing.transcription import Transcriptor, transcribir_bloques
-from qa_stories.preprocessing.vision import DescriptorDeFrames
+from qa_stories.preprocessing.audio import BlockLimits, prepare_audio
+from qa_stories.preprocessing.frames import FrameExtractor
+from qa_stories.preprocessing.timeline import build_timeline
+from qa_stories.preprocessing.transcription import Transcriber, transcribe_blocks
+from qa_stories.preprocessing.vision import FrameDescriber
 
 log = logging.getLogger(__name__)
 
-ARCHIVO_ESTADO = "estado.json"
+STATE_FILE = "state.json"
 _frames_json = TypeAdapter(list[ScreenEvent])
 
 
@@ -69,7 +69,7 @@ _frames_json = TypeAdapter(list[ScreenEvent])
 
 
 class EstadoReunion(BaseModel):
-    """Contenido de ``estado.json``: qué se procesó ya de una reunión."""
+    """Contenido de ``state.json``: qué se procesó ya de una reunión."""
 
     meeting_id: str
     # nombre de archivo → huella del contenido copiado
@@ -79,11 +79,11 @@ class EstadoReunion(BaseModel):
 
 
 def carpeta_reunion(dir_datos: Path, meeting_id: str) -> Path:
-    return dir_datos / "reuniones" / id_corto(meeting_id)
+    return dir_datos / "meetings" / short_id(meeting_id)
 
 
 def leer_estado(carpeta: Path, meeting_id: str) -> EstadoReunion:
-    ruta = carpeta / ARCHIVO_ESTADO
+    ruta = carpeta / STATE_FILE
     if ruta.is_file():
         return EstadoReunion.model_validate_json(ruta.read_text(encoding="utf-8"))
     return EstadoReunion(meeting_id=meeting_id)
@@ -97,7 +97,7 @@ def _escribir_atomico(ruta: Path, contenido: bytes) -> None:
 
 
 def _guardar_estado(carpeta: Path, estado: EstadoReunion) -> None:
-    _escribir_atomico(carpeta / ARCHIVO_ESTADO, estado.model_dump_json(indent=2).encode())
+    _escribir_atomico(carpeta / STATE_FILE, estado.model_dump_json(indent=2).encode())
 
 
 def _sha256(contenido: bytes) -> str:
@@ -124,66 +124,66 @@ class ResultadoIngestaLlamada(BaseModel):
 
     id_llamada: str
     reuniones: list[ResultadoIngesta]
-    omitidas: list[GrabacionOmitida]
-    entradas_fuera_de_grabacion: int
+    skipped: list[SkippedRecording]
+    entries_outside_recordings: int
 
     @property
     def sin_cambios(self) -> bool:
         return all(r.sin_cambios for r in self.reuniones)
 
 
-def _serializar(reunion: ReunionCruda) -> dict[str, bytes]:
+def _serializar(reunion: RawMeeting) -> dict[str, bytes]:
     """Cada respuesta de la API se guarda en su propio archivo, con el mismo nombre
     que en los fixtures. ``by_alias`` conserva el camelCase de Google, así que la
-    copia en ``datos/`` tiene la misma forma que la respuesta original."""
+    copia en ``data/`` tiene la misma forma que la respuesta original."""
 
     def json_api(modelo: BaseModel) -> bytes:
         return modelo.model_dump_json(by_alias=True, exclude_none=True, indent=2).encode()
 
     archivos = {
-        ARCHIVO_REGISTRO: json_api(reunion.record),
-        ARCHIVO_PARTICIPANTES: json_api(reunion.participantes),
-        ARCHIVO_GRABACIONES: json_api(reunion.grabaciones),
-        ARCHIVO_TRANSCRIPT: json_api(reunion.entradas_transcript),
+        CONFERENCE_RECORD_FILE: json_api(reunion.record),
+        PARTICIPANTS_FILE: json_api(reunion.participants),
+        RECORDINGS_FILE: json_api(reunion.recordings),
+        TRANSCRIPT_FILE: json_api(reunion.transcript_entries),
     }
     if reunion.frames is not None:
-        archivos[ARCHIVO_FRAMES] = _frames_json.dump_json(reunion.frames, indent=2)
+        archivos[FRAMES_FILE] = _frames_json.dump_json(reunion.frames, indent=2)
     return archivos
 
 
-def ingerir(fuente: FuenteDeReunion, id_llamada: str, dir_datos: Path) -> ResultadoIngestaLlamada:
-    """Ingiere una llamada: una carpeta ``datos/reuniones/<id>/`` por grabación.
+def ingerir(fuente: MeetingSource, id_llamada: str, dir_datos: Path) -> ResultadoIngestaLlamada:
+    """Ingiere una llamada: una carpeta ``data/meetings/<id>/`` por grabación.
 
     No sabe si la fuente es simulada o real: solo usa la interfaz.
     """
-    corto = id_corto(id_llamada)
+    corto = short_id(id_llamada)
     with contexto_reunion(corto):
         log.info("ingesta de la llamada iniciada")
-        division = dividir_por_grabacion(corto, fuente.obtener(id_llamada))
-        for omitida in division.omitidas:
+        division = split_by_recording(corto, fuente.fetch(id_llamada))
+        for omitida in division.skipped:
             log.warning(
                 "grabación omitida",
                 extra={"reunion_omitida": omitida.meeting_id, "motivo": omitida.reason},
             )
-        if division.entradas_fuera_de_grabacion:
+        if division.entries_outside_recordings:
             log.warning(
                 "entradas del transcript fuera de toda grabación",
-                extra={"cantidad": division.entradas_fuera_de_grabacion},
+                extra={"cantidad": division.entries_outside_recordings},
             )
 
     resultados = [
-        _ingerir_grabacion(fuente, id_llamada, reunion, dir_datos) for reunion in division.reuniones
+        _ingerir_grabacion(fuente, id_llamada, reunion, dir_datos) for reunion in division.meetings
     ]
     return ResultadoIngestaLlamada(
         id_llamada=corto,
         reuniones=resultados,
-        omitidas=division.omitidas,
-        entradas_fuera_de_grabacion=division.entradas_fuera_de_grabacion,
+        skipped=division.skipped,
+        entries_outside_recordings=division.entries_outside_recordings,
     )
 
 
 def _ingerir_grabacion(
-    fuente: FuenteDeReunion, id_llamada: str, reunion: ReunionDeGrabacion, dir_datos: Path
+    fuente: MeetingSource, id_llamada: str, reunion: RecordingMeeting, dir_datos: Path
 ) -> ResultadoIngesta:
     """Copia una reunión (una grabación) a su carpeta de forma idempotente."""
     with contexto_reunion(reunion.meeting_id):
@@ -194,7 +194,7 @@ def _ingerir_grabacion(
 
         # JSON: se compara contra lo que hay en disco, no solo contra el estado,
         # para reponer archivos borrados o modificados a mano.
-        for nombre, contenido in _serializar(reunion.datos).items():
+        for nombre, contenido in _serializar(reunion.data).items():
             huella = _sha256(contenido)
             ruta = carpeta / nombre
             if ruta.is_file() and _sha256(ruta.read_bytes()) == huella:
@@ -206,16 +206,16 @@ def _ingerir_grabacion(
 
         # Video: puede pesar cientos de MB, así que no se rehashea; se confía en
         # la huella que reporta la fuente y en que el archivo siga ahí.
-        huella_video = fuente.huella_video(id_llamada, reunion.grabacion)
-        ruta_video = carpeta / ARCHIVO_VIDEO
-        if huella_video is not None and not (
-            estado.archivos.get(ARCHIVO_VIDEO) == huella_video and ruta_video.is_file()
+        video_fingerprint = fuente.video_fingerprint(id_llamada, reunion.recording)
+        ruta_video = carpeta / VIDEO_FILE
+        if video_fingerprint is not None and not (
+            estado.archivos.get(VIDEO_FILE) == video_fingerprint and ruta_video.is_file()
         ):
             temporal = ruta_video.with_name(ruta_video.name + ".tmp")
-            fuente.descargar_video(id_llamada, reunion.grabacion, temporal)
+            fuente.download_video(id_llamada, reunion.recording, temporal)
             os.replace(temporal, ruta_video)
-            estado.archivos[ARCHIVO_VIDEO] = huella_video
-            escritos.append(ARCHIVO_VIDEO)
+            estado.archivos[VIDEO_FILE] = video_fingerprint
+            escritos.append(VIDEO_FILE)
 
         if escritos:
             estado.pasos["ingesta"] = datetime.now(UTC)
@@ -231,7 +231,7 @@ def _ingerir_grabacion(
 
 # --- Paso 2: preprocesamiento (RF-04 a RF-06) -----------------------------------------
 
-ARCHIVO_LINEA_TIEMPO = "linea_tiempo.json"
+TIMELINE_FILE = "timeline.json"
 
 
 class PreprocesamientoNoDisponible(RuntimeError):
@@ -251,10 +251,10 @@ class ResultadoPreprocesamiento(BaseModel):
 
 
 def _eventos_pantalla(
-    reunion: ReunionCruda,
+    reunion: RawMeeting,
     carpeta: Path,
-    extractor: ExtractorDeFrames | None,
-    descriptor: DescriptorDeFrames | None,
+    extractor: FrameExtractor | None,
+    descriptor: FrameDescriber | None,
 ) -> list[ScreenEvent]:
     """Decide de dónde salen las descripciones de pantalla.
 
@@ -267,7 +267,7 @@ def _eventos_pantalla(
     """
     if reunion.frames is not None:
         return reunion.frames
-    video = carpeta / ARCHIVO_VIDEO
+    video = carpeta / VIDEO_FILE
     if not video.is_file():
         log.warning("reunión sin video ni frames: la línea de tiempo solo tendrá voz")
         return []
@@ -280,18 +280,18 @@ def _eventos_pantalla(
             "la línea de tiempo no tendrá eventos de pantalla"
         )
         return []
-    return [descriptor.describir(f, carpeta) for f in extractor.extraer(video, carpeta)]
+    return [descriptor.describe(f, carpeta) for f in extractor.extract(video, carpeta)]
 
 
 # Voz transcrita del video, guardada para no volver a transcribir (lo caro del
 # preprocesamiento) si el video y el modelo no cambiaron.
-ARCHIVO_TRANSCRIPCION = "transcripcion.json"
+TRANSCRIPTION_FILE = "transcription.json"
 
 
 class Transcripcion(BaseModel):
-    """Contenido de ``transcripcion.json``."""
+    """Contenido de ``transcription.json``."""
 
-    huella_video: str
+    video_fingerprint: str
     modelo: str
     events: list[VoiceEvent]
 
@@ -307,10 +307,10 @@ def _huella_archivo(ruta: Path) -> str:
 
 def _eventos_voz(
     meeting_id: str,
-    reunion: ReunionCruda,
+    reunion: RawMeeting,
     carpeta: Path,
-    transcriptor: Transcriptor | None,
-    limites: LimitesBloque | None,
+    transcriptor: Transcriber | None,
+    limites: BlockLimits | None,
 ) -> list[VoiceEvent] | None:
     """Decide de dónde sale la voz. ``None`` significa "del transcript de Meet".
 
@@ -318,13 +318,13 @@ def _eventos_voz(
        los nombres de quien habla, que Whisper no conoce.
     2. Si no lo trae pero hay video, se transcribe el audio del video, en
        bloques si es largo o pesado. El resultado queda en
-       ``transcripcion.json`` y se reutiliza mientras el video y el modelo
+       ``transcription.json`` y se reutiliza mientras el video y el modelo
        sean los mismos.
     3. Si no hay ni lo uno ni lo otro, la línea de tiempo no tendrá voz.
     """
-    if reunion.entradas_transcript.transcript_entries:
+    if reunion.transcript_entries.transcript_entries:
         return None
-    video = carpeta / ARCHIVO_VIDEO
+    video = carpeta / VIDEO_FILE
     if not video.is_file():
         log.warning("reunión sin transcript ni video: la línea de tiempo no tendrá voz")
         return None
@@ -336,21 +336,21 @@ def _eventos_voz(
         )
 
     huella = _huella_archivo(video)
-    ruta = carpeta / ARCHIVO_TRANSCRIPCION
+    ruta = carpeta / TRANSCRIPTION_FILE
     if ruta.is_file():
         guardada = Transcripcion.model_validate_json(ruta.read_bytes())
-        if guardada.huella_video == huella and guardada.modelo == transcriptor.modelo:
+        if guardada.video_fingerprint == huella and guardada.modelo == transcriptor.modelo:
             log.info("transcripción reutilizada", extra={"eventos": len(guardada.events)})
             return guardada.events
 
-    bloques = preparar_audio(video, carpeta, limites)
-    events = transcribir_bloques(bloques, transcriptor)
+    bloques = prepare_audio(video, carpeta, limites)
+    events = transcribe_blocks(bloques, transcriptor)
     contenido = Transcripcion(
-        huella_video=huella, modelo=transcriptor.modelo, events=events
+        video_fingerprint=huella, modelo=transcriptor.modelo, events=events
     ).model_dump_json(indent=2)
     _escribir_atomico(ruta, contenido.encode())
     estado = leer_estado(carpeta, meeting_id)
-    estado.archivos[ARCHIVO_TRANSCRIPCION] = _sha256(contenido.encode())
+    estado.archivos[TRANSCRIPTION_FILE] = _sha256(contenido.encode())
     estado.pasos["transcripcion"] = datetime.now(UTC)
     _guardar_estado(carpeta, estado)
     return events
@@ -360,10 +360,10 @@ def preprocesar(
     meeting_id: str,
     dir_datos: Path,
     zona_horaria: ZoneInfo,
-    extractor: ExtractorDeFrames | None = None,
-    descriptor: DescriptorDeFrames | None = None,
-    transcriptor: Transcriptor | None = None,
-    limites: LimitesBloque | None = None,
+    extractor: FrameExtractor | None = None,
+    descriptor: FrameDescriber | None = None,
+    transcriptor: Transcriber | None = None,
+    limites: BlockLimits | None = None,
 ) -> ResultadoPreprocesamiento:
     """Construye la línea de tiempo de una reunión ya ingerida y la guarda en disco.
 
@@ -371,27 +371,27 @@ def preprocesar(
     transcript de Meet y hay que sacar la voz del video (ver ``_eventos_voz``).
     Guardarla en la tabla ``eventos`` (RF-06) le toca a ``registrar_eventos``.
     """
-    corto = id_corto(meeting_id)
+    corto = short_id(meeting_id)
     with contexto_reunion(corto):
         carpeta = carpeta_reunion(dir_datos, corto)
         try:
-            reunion = leer_carpeta_reunion(carpeta)
-        except ReunionNoEncontrada as error:
-            raise ReunionNoEncontrada(
+            reunion = read_meeting_folder(carpeta)
+        except MeetingNotFound as error:
+            raise MeetingNotFound(
                 f"La reunión {corto!r} no está ingerida en {dir_datos}. Corre primero qa ingest."
             ) from error
 
         voz = _eventos_voz(corto, reunion, carpeta, transcriptor, limites)
         pantalla = _eventos_pantalla(reunion, carpeta, extractor, descriptor)
-        linea = construir_linea_de_tiempo(corto, reunion, pantalla, zona_horaria, voz)
+        linea = build_timeline(corto, reunion, pantalla, zona_horaria, voz)
 
         contenido = linea.model_dump_json(indent=2).encode()
-        ruta = carpeta / ARCHIVO_LINEA_TIEMPO
+        ruta = carpeta / TIMELINE_FILE
         sin_cambios = ruta.is_file() and ruta.read_bytes() == contenido
         if not sin_cambios:
             _escribir_atomico(ruta, contenido)
             estado = leer_estado(carpeta, corto)
-            estado.archivos[ARCHIVO_LINEA_TIEMPO] = _sha256(contenido)
+            estado.archivos[TIMELINE_FILE] = _sha256(contenido)
             estado.pasos["preprocesamiento"] = datetime.now(UTC)
             _guardar_estado(carpeta, estado)
 
@@ -412,7 +412,7 @@ def preprocesar(
 
 # --- Paso 3: estructurador (RF-07, RF-08) -----------------------------------------------
 
-ARCHIVO_ESTRUCTURA = "estructura.json"
+STRUCTURE_FILE = "structure.json"
 
 
 class ResultadoEstructuracion(BaseModel):
@@ -425,10 +425,10 @@ class ResultadoEstructuracion(BaseModel):
 
 
 def leer_linea_de_tiempo(dir_datos: Path, meeting_id: str) -> Timeline:
-    corto = id_corto(meeting_id)
-    ruta = carpeta_reunion(dir_datos, corto) / ARCHIVO_LINEA_TIEMPO
+    corto = short_id(meeting_id)
+    ruta = carpeta_reunion(dir_datos, corto) / TIMELINE_FILE
     if not ruta.is_file():
-        raise ReunionNoEncontrada(
+        raise MeetingNotFound(
             f"La reunión {corto!r} no tiene línea de tiempo. Corre primero qa preprocesar."
         )
     return Timeline.model_validate_json(ruta.read_text(encoding="utf-8"))
@@ -443,13 +443,13 @@ def estructurar(
 ) -> ResultadoEstructuracion:
     """Llama al agente estructurador, valida su salida y la deja en disco.
 
-    El resultado validado queda en ``datos/reuniones/<id>/estructura.json``;
+    El resultado validado queda en ``data/meetings/<id>/structure.json``;
     **no toca la base**. Guardar en Postgres es el paso 4 (``qa guardar``), que
     lee ese archivo. Separarlos permite revisar lo que propone el agente antes
     de que entre a la base, y reintentar ``qa guardar`` sin volver a pagar el
     modelo. Quien escribe el archivo es este código, no el agente.
     """
-    corto = id_corto(meeting_id)
+    corto = short_id(meeting_id)
     with contexto_reunion(corto):
         linea = leer_linea_de_tiempo(dir_datos, corto)
         # El agente decide (devuelve JSON) ...
@@ -478,9 +478,9 @@ def estructurar(
         )
         carpeta = carpeta_reunion(dir_datos, corto)
         contenido = resultado.model_dump_json(indent=2).encode()
-        _escribir_atomico(carpeta / ARCHIVO_ESTRUCTURA, contenido)
+        _escribir_atomico(carpeta / STRUCTURE_FILE, contenido)
         estado = leer_estado(carpeta, corto)
-        estado.archivos[ARCHIVO_ESTRUCTURA] = _sha256(contenido)
+        estado.archivos[STRUCTURE_FILE] = _sha256(contenido)
         estado.pasos["estructuracion"] = datetime.now(UTC)
         _guardar_estado(carpeta, estado)
         return resultado
@@ -490,25 +490,23 @@ def estructurar(
 
 
 def datos_reunion(dir_datos: Path, meeting_id: str, linea: Timeline) -> DatosReunion:
-    """Fila de ``reuniones`` a partir de lo ingerido. Rutas relativas a ``datos/``."""
-    corto = id_corto(meeting_id)
+    """Fila de ``reuniones`` a partir de lo ingerido. Rutas relativas a ``data/``."""
+    corto = short_id(meeting_id)
     carpeta = carpeta_reunion(dir_datos, corto)
-    cruda = leer_carpeta_reunion(carpeta)
-    relativa = Path("reuniones") / corto
+    cruda = read_meeting_folder(carpeta)
+    relativa = Path("meetings") / corto
     return DatosReunion(
         id=corto,
         meeting_date=linea.meeting_date,
-        participantes=sorted({p.nombre_visible for p in cruda.participantes.participants}),
-        ruta_video=(relativa / ARCHIVO_VIDEO).as_posix()
-        if (carpeta / ARCHIVO_VIDEO).is_file()
-        else None,
-        ruta_transcript=(relativa / ARCHIVO_TRANSCRIPT).as_posix(),
+        participants=sorted({p.visible_name for p in cruda.participants.participants}),
+        ruta_video=(relativa / VIDEO_FILE).as_posix() if (carpeta / VIDEO_FILE).is_file() else None,
+        ruta_transcript=(relativa / TRANSCRIPT_FILE).as_posix(),
     )
 
 
 def registrar_eventos(meeting_id: str, dir_datos: Path, conexion: Conexion) -> int:
     """RF-06: la línea de tiempo entra a la tabla ``eventos`` antes del agente."""
-    corto = id_corto(meeting_id)
+    corto = short_id(meeting_id)
     with contexto_reunion(corto):
         linea = leer_linea_de_tiempo(dir_datos, corto)
         repositories.guardar_eventos(conexion, datos_reunion(dir_datos, corto, linea), linea)
@@ -517,10 +515,10 @@ def registrar_eventos(meeting_id: str, dir_datos: Path, conexion: Conexion) -> i
 
 
 def leer_estructura(dir_datos: Path, meeting_id: str) -> ResultadoEstructuracion:
-    corto = id_corto(meeting_id)
-    ruta = carpeta_reunion(dir_datos, corto) / ARCHIVO_ESTRUCTURA
+    corto = short_id(meeting_id)
+    ruta = carpeta_reunion(dir_datos, corto) / STRUCTURE_FILE
     if not ruta.is_file():
-        raise ReunionNoEncontrada(
+        raise MeetingNotFound(
             f"La reunión {corto!r} no tiene estructura. Corre primero qa estructurar."
         )
     return ResultadoEstructuracion.model_validate_json(ruta.read_text(encoding="utf-8"))
@@ -534,10 +532,10 @@ def guardar(
 ) -> ResumenGuardado:
     """Persiste registros, eventos y fragmentos con embeddings (RF-09).
 
-    Lee ``linea_tiempo.json`` y ``estructura.json``: no llama a ningún agente.
+    Lee ``timeline.json`` y ``structure.json``: no llama a ningún agente.
     Reprocesar reemplaza todo lo de la reunión en una sola transacción.
     """
-    corto = id_corto(meeting_id)
+    corto = short_id(meeting_id)
     with contexto_reunion(corto):
         linea = leer_linea_de_tiempo(dir_datos, corto)
         estructura = leer_estructura(dir_datos, corto)

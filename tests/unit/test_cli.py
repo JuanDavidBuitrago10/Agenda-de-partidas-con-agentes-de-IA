@@ -1,7 +1,7 @@
 """Criterio de RF-01 y de la fase 1, de punta a punta por la CLI.
 
 ``qa ingest --modo simulado --reunion sim-2611`` deja los archivos en
-datos/reuniones/sim-2611/ y una segunda ejecución no cambia nada.
+data/meetings/sim-2611/ y una segunda ejecución no cambia nada.
 """
 
 from pathlib import Path
@@ -28,7 +28,7 @@ def test_ingest_simulado_y_luego_sin_cambios(rutas: Path) -> None:
     primera = runner.invoke(app, args)
     assert primera.exit_code == 0, primera.output
     assert "5 archivo(s)" in primera.stdout
-    assert (rutas / "reuniones" / "sim-2611" / "transcript_entries.json").is_file()
+    assert (rutas / "meetings" / "sim-2611" / "transcript_entries.json").is_file()
 
     segunda = runner.invoke(app, args)
     assert segunda.exit_code == 0, segunda.output

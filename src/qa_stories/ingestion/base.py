@@ -35,44 +35,44 @@ from qa_stories.ingestion.meet_models import (
 )
 
 # El ID corto se usa como nombre de carpeta; se restringe para que un ID
-# malicioso o mal escrito (por ejemplo "../../etc") no salga de datos/.
-_PATRON_ID_CORTO = re.compile(r"^[A-Za-z0-9_-]+$")
-_PREFIJO_RECURSO = "conferenceRecords/"
+# malicioso o mal escrito (por ejemplo "../../etc") no salga de data/.
+_SHORT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
+_RESOURCE_PREFIX = "conferenceRecords/"
 
-# Nombres de archivo de una reunión. Son los mismos en fixtures/ y en datos/,
+# Nombres de archivo de una reunión. Son los mismos en fixtures/ y en data/,
 # y los comparten las dos fuentes: por eso viven en la interfaz.
-ARCHIVO_REGISTRO = "conference_record.json"
-ARCHIVO_PARTICIPANTES = "participants.json"
-ARCHIVO_GRABACIONES = "recordings.json"
-ARCHIVO_TRANSCRIPT = "transcript_entries.json"
-ARCHIVO_FRAMES = "frames.json"
-ARCHIVO_VIDEO = "video.mp4"
+CONFERENCE_RECORD_FILE = "conference_record.json"
+PARTICIPANTS_FILE = "participants.json"
+RECORDINGS_FILE = "recordings.json"
+TRANSCRIPT_FILE = "transcript_entries.json"
+FRAMES_FILE = "frames.json"
+VIDEO_FILE = "video.mp4"
 
 _frames_json = TypeAdapter(list[ScreenEvent])
 
 
-class ReunionNoEncontrada(LookupError):
+class MeetingNotFound(LookupError):
     """La fuente no tiene una reunión con ese ID."""
 
 
-class IdDeReunionInvalido(ValueError):
+class InvalidMeetingId(ValueError):
     """El ID no tiene un formato seguro para usarlo como nombre de carpeta."""
 
 
-def id_corto(meeting_id: str) -> str:
+def short_id(meeting_id: str) -> str:
     """``conferenceRecords/abc-123`` → ``abc-123``; ``sim-2611`` → ``sim-2611``.
 
     La API identifica la reunión con un nombre de recurso; en disco y en la CLI
     usamos solo el último segmento. Cualquier otra forma (rutas, ``..``,
     espacios) se rechaza en lugar de "arreglarse".
     """
-    corto = meeting_id.strip().rstrip("/").removeprefix(_PREFIJO_RECURSO)
-    if not _PATRON_ID_CORTO.fullmatch(corto):
-        raise IdDeReunionInvalido(f"ID de reunión inválido: {meeting_id!r}")
-    return corto
+    short = meeting_id.strip().rstrip("/").removeprefix(_RESOURCE_PREFIX)
+    if not _SHORT_ID_PATTERN.fullmatch(short):
+        raise InvalidMeetingId(f"ID de reunión inválido: {meeting_id!r}")
+    return short
 
 
-class ReunionCruda(BaseModel):
+class RawMeeting(BaseModel):
     """Lo que la fuente sabe de una llamada (o de una de sus grabaciones), tal
     como lo entrega la API.
 
@@ -85,82 +85,80 @@ class ReunionCruda(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     record: ConferenceRecord
-    participantes: ListParticipantsResponse
-    grabaciones: ListRecordingsResponse
-    entradas_transcript: ListTranscriptEntriesResponse
+    participants: ListParticipantsResponse
+    recordings: ListRecordingsResponse
+    transcript_entries: ListTranscriptEntriesResponse
     frames: list[ScreenEvent] | None = None
 
 
-def leer_carpeta_reunion(carpeta: Path) -> ReunionCruda:
+def read_meeting_folder(folder: Path) -> RawMeeting:
     """Lee una carpeta con los archivos de una reunión en formato de la API.
 
-    Sirve igual para ``fixtures/reuniones/<id>/`` (la fuente simulada) que para
-    ``datos/reuniones/<id>/`` (lo ya ingerido), porque ambas tienen la misma
+    Sirve igual para ``fixtures/meetings/<id>/`` (la fuente simulada) que para
+    ``data/meetings/<id>/`` (lo ya ingerido), porque ambas tienen la misma
     forma. Valida todo con los modelos de la API: un archivo inválido falla aquí.
     """
-    if not (carpeta / ARCHIVO_REGISTRO).is_file():
-        raise ReunionNoEncontrada(f"No hay una reunión en {carpeta}")
+    if not (folder / CONFERENCE_RECORD_FILE).is_file():
+        raise MeetingNotFound(f"No hay una reunión en {folder}")
 
-    def leer(nombre: str) -> str:
-        return (carpeta / nombre).read_text(encoding="utf-8")
+    def read(name: str) -> str:
+        return (folder / name).read_text(encoding="utf-8")
 
-    ruta_frames = carpeta / ARCHIVO_FRAMES
-    return ReunionCruda(
-        record=ConferenceRecord.model_validate_json(leer(ARCHIVO_REGISTRO)),
-        participantes=ListParticipantsResponse.model_validate_json(leer(ARCHIVO_PARTICIPANTES)),
-        grabaciones=ListRecordingsResponse.model_validate_json(leer(ARCHIVO_GRABACIONES)),
-        entradas_transcript=ListTranscriptEntriesResponse.model_validate_json(
-            leer(ARCHIVO_TRANSCRIPT)
-        ),
-        frames=_frames_json.validate_json(leer(ARCHIVO_FRAMES)) if ruta_frames.is_file() else None,
+    frames_path = folder / FRAMES_FILE
+    return RawMeeting(
+        record=ConferenceRecord.model_validate_json(read(CONFERENCE_RECORD_FILE)),
+        participants=ListParticipantsResponse.model_validate_json(read(PARTICIPANTS_FILE)),
+        recordings=ListRecordingsResponse.model_validate_json(read(RECORDINGS_FILE)),
+        transcript_entries=ListTranscriptEntriesResponse.model_validate_json(read(TRANSCRIPT_FILE)),
+        frames=_frames_json.validate_json(read(FRAMES_FILE)) if frames_path.is_file() else None,
     )
 
 
 # --- Una reunión por grabación ------------------------------------------------------
 
 
-class ReunionDeGrabacion(BaseModel):
+class RecordingMeeting(BaseModel):
     """Una grabación convertida en reunión. ``datos.grabaciones`` tiene una sola."""
 
     model_config = ConfigDict(frozen=True)
 
     meeting_id: str
-    datos: ReunionCruda
+    data: RawMeeting
 
     @property
-    def grabacion(self) -> Recording:
-        return self.datos.grabaciones.recordings[0]
+    def recording(self) -> Recording:
+        return self.data.recordings.recordings[0]
 
 
-class GrabacionOmitida(BaseModel):
+class SkippedRecording(BaseModel):
     meeting_id: str
     reason: str
 
 
-class Division(BaseModel):
+class RecordingSplit(BaseModel):
     """Resultado de ``dividir_por_grabacion``."""
 
-    reuniones: list[ReunionDeGrabacion]
-    omitidas: list[GrabacionOmitida]
+    meetings: list[RecordingMeeting]
+    skipped: list[SkippedRecording]
     # Entradas del transcript que no caen en ninguna grabación lista: no hay
     # video al cual citarlas, así que no entran a ninguna reunión.
-    entradas_fuera_de_grabacion: int
+    entries_outside_recordings: int
 
 
-def ordenar_grabaciones(grabaciones: list[Recording]) -> list[Recording]:
-    return sorted(grabaciones, key=lambda g: g.start_time)
+def sort_recordings(recordings: list[Recording]) -> list[Recording]:
+    return sorted(recordings, key=lambda g: g.start_time)
 
 
-def id_de_grabacion(id_llamada: str, posicion: int) -> str:
+def recording_id(call_id: str, position: int) -> str:
     """La primera grabación conserva el ID de la llamada; las demás llevan sufijo.
 
     Así el ID de una reunión no cambia si después aparece otra grabación, y en
     el caso normal (una grabación) el ID es simplemente el de la llamada.
     """
-    return id_llamada if posicion == 1 else f"{id_llamada}-rec-{posicion}"
+    return call_id if position == 1 else f"{call_id}-rec-{position}"
 
 
-def dividir_por_grabacion(id_llamada: str, llamada: ReunionCruda) -> Division:
+def split_by_recording(call_id: str, call: RawMeeting) -> RecordingSplit:
     """Convierte una llamada en una reunión por cada grabación lista.
 
     - Las grabaciones se numeran por hora de inicio, incluidas las que aún no
@@ -172,65 +170,61 @@ def dividir_por_grabacion(id_llamada: str, llamada: ReunionCruda) -> Division:
     - ``frames`` (solo existe en modo simulado) describe el video de la
       primera grabación, así que se asigna solo a ella.
     """
-    corto = id_corto(id_llamada)
-    entradas = llamada.entradas_transcript.transcript_entries
+    short = short_id(call_id)
+    entries = call.transcript_entries.transcript_entries
     # Nombres de las entradas que cayeron en alguna grabación. Es un conjunto para
     # no contar dos veces una entrada si dos grabaciones se solapan.
-    asignadas: set[str] = set()
-    reuniones: list[ReunionDeGrabacion] = []
-    omitidas: list[GrabacionOmitida] = []
+    assigned: set[str] = set()
+    meetings: list[RecordingMeeting] = []
+    skipped: list[SkippedRecording] = []
 
-    for posicion, grabacion in enumerate(
-        ordenar_grabaciones(llamada.grabaciones.recordings), start=1
-    ):
-        meeting_id = id_de_grabacion(corto, posicion)
-        if grabacion.state != "FILE_GENERATED" or grabacion.end_time is None:
-            omitidas.append(
-                GrabacionOmitida(
+    for position, recording in enumerate(sort_recordings(call.recordings.recordings), start=1):
+        meeting_id = recording_id(short, position)
+        if recording.state != "FILE_GENERATED" or recording.end_time is None:
+            skipped.append(
+                SkippedRecording(
                     meeting_id=meeting_id,
-                    reason=f"la grabación aún no está lista (estado {grabacion.state})",
+                    reason=f"la grabación aún no está lista (estado {recording.state})",
                 )
             )
             continue
-        propias = [e for e in entradas if grabacion.start_time <= e.start_time < grabacion.end_time]
-        asignadas.update(e.name for e in propias)
-        reuniones.append(
-            ReunionDeGrabacion(
+        own = [e for e in entries if recording.start_time <= e.start_time < recording.end_time]
+        assigned.update(e.name for e in own)
+        meetings.append(
+            RecordingMeeting(
                 meeting_id=meeting_id,
-                datos=llamada.model_copy(
+                data=call.model_copy(
                     update={
-                        "grabaciones": ListRecordingsResponse(recordings=[grabacion]),
-                        "entradas_transcript": ListTranscriptEntriesResponse(
-                            transcript_entries=propias
-                        ),
-                        "frames": llamada.frames if posicion == 1 else None,
+                        "recordings": ListRecordingsResponse(recordings=[recording]),
+                        "transcript_entries": ListTranscriptEntriesResponse(transcript_entries=own),
+                        "frames": call.frames if position == 1 else None,
                     }
                 ),
             )
         )
 
-    return Division(
-        reuniones=reuniones,
-        omitidas=omitidas,
-        entradas_fuera_de_grabacion=sum(1 for e in entradas if e.name not in asignadas),
+    return RecordingSplit(
+        meetings=meetings,
+        skipped=skipped,
+        entries_outside_recordings=sum(1 for e in entries if e.name not in assigned),
     )
 
 
 # --- Interfaz -------------------------------------------------------------------------
 
 
-class FuenteDeReunion(ABC):
+class MeetingSource(ABC):
     """Contrato de cualquier fuente de reuniones."""
 
     @abstractmethod
-    def obtener(self, id_llamada: str) -> ReunionCruda:
+    def fetch(self, call_id: str) -> RawMeeting:
         """Devuelve metadatos, participantes, grabaciones y transcript de la llamada.
 
         Lanza ``ReunionNoEncontrada`` si la llamada no existe.
         """
 
     @abstractmethod
-    def huella_video(self, id_llamada: str, grabacion: Recording) -> str | None:
+    def video_fingerprint(self, call_id: str, recording: Recording) -> str | None:
         """Identificador barato del contenido del video, o ``None`` si no hay video.
 
         Sirve para saber si hay que volver a descargarlo sin descargarlo
@@ -239,5 +233,5 @@ class FuenteDeReunion(ABC):
         """
 
     @abstractmethod
-    def descargar_video(self, id_llamada: str, grabacion: Recording, destino: Path) -> None:
+    def download_video(self, call_id: str, recording: Recording, destination: Path) -> None:
         """Deja el video de ``grabacion`` en ``destino``."""

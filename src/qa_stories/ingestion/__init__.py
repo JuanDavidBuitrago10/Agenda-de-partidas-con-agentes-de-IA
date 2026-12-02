@@ -8,26 +8,26 @@ ellas; el resto del pipeline recibe la fuente ya construida.
 """
 
 from qa_stories.config import Configuracion, Modo
-from qa_stories.ingestion.base import FuenteDeReunion
+from qa_stories.ingestion.base import MeetingSource
 
 
-class ModoNoDisponible(RuntimeError):
+class ModeUnavailable(RuntimeError):
     """El modo pedido todavía no está implementado."""
 
 
-def crear_fuente(modo: Modo, config: Configuracion) -> FuenteDeReunion:
+def create_source(modo: Modo, config: Configuracion) -> MeetingSource:
     if modo == "simulado":
         # Import local: cada modo solo carga sus dependencias (el real traerá
         # las librerías de Google, que el modo simulado no necesita).
-        from qa_stories.ingestion.simulated import FuenteSimulada
+        from qa_stories.ingestion.simulated import SimulatedSource
 
-        return FuenteSimulada(config.dir_fixtures)
+        return SimulatedSource(config.dir_fixtures)
     if modo == "web-videos":
-        from qa_stories.ingestion.web_videos import FuenteWebVideos
+        from qa_stories.ingestion.web_videos import WebVideosSource
 
-        return FuenteWebVideos(
+        return WebVideosSource(
             config.requerir("web_videos_url"),
             config.requerir("web_videos_api_key"),
             config.dir_datos / "web-videos",
         )
-    raise ModoNoDisponible("El modo real (Meet REST API) se implementa en la fase 6.")
+    raise ModeUnavailable("El modo real (Meet REST API) se implementa en la fase 6.")

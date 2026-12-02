@@ -13,7 +13,7 @@ from tests.unit.fake_embeddings import EmbeddingsFalsos
 from tests.unit.reference_output import reference_output
 
 from qa_stories import pipeline
-from qa_stories.ingestion.simulated import FuenteSimulada
+from qa_stories.ingestion.simulated import SimulatedSource
 from qa_stories.persistence import repositories
 from qa_stories.persistence.db import aplicar_migraciones
 
@@ -25,7 +25,7 @@ UTC = ZoneInfo("UTC")
 
 def preparar(fixtures: Path, dir_datos: Path, salida: dict[str, Any] | None = None) -> list[str]:
     """Ingiere, preprocesa y estructura (con cliente falso) cada grabación."""
-    llamada = pipeline.ingerir(FuenteSimulada(fixtures), "sim-2611", dir_datos)
+    llamada = pipeline.ingerir(SimulatedSource(fixtures), "sim-2611", dir_datos)
     ids = []
     for parte in llamada.reuniones:
         pipeline.preprocesar(parte.meeting_id, dir_datos, UTC)
@@ -107,7 +107,7 @@ def test_guardar_reunion(conexion: Conexion, dir_datos: Path) -> None:
     assert reunion is not None
     assert str(reunion[0]) == "2026-11-26"
     assert reunion[1] == ["Andrés", "Camila", "Laura"]
-    assert reunion[2] == "reuniones/sim-2611/transcript_entries.json"
+    assert reunion[2] == "meetings/sim-2611/transcript_entries.json"
     assert reunion[3] is not None
 
     datos = conexion.execute(
@@ -179,7 +179,7 @@ def test_historia_en_dos_reuniones_tiene_dos_registros(
     shutil.copytree(dir_sim_2611, fixtures / "sim-2612")
     datos = tmp_path / "datos"
     for llamada in ("sim-2611", "sim-2612"):
-        pipeline.ingerir(FuenteSimulada(fixtures), llamada, datos)
+        pipeline.ingerir(SimulatedSource(fixtures), llamada, datos)
         pipeline.preprocesar(llamada, datos, UTC)
         respuesta = json.dumps(reference_output(), ensure_ascii=False)
         pipeline.estructurar(llamada, datos, ModeloGuionado(respuesta), 2)

@@ -16,11 +16,11 @@ from tests.unit.test_web_videos import GRABADO, ID, NOMBRE, ServicioFalso, fuent
 
 from qa_stories import pipeline
 from qa_stories.persistence.db import aplicar_migraciones, conectar
-from qa_stories.preprocessing.audio import BloqueAudio, LimitesBloque
+from qa_stories.preprocessing.audio import AudioBlock, BlockLimits
 
 pytestmark = pytest.mark.db
 
-LIMITES = LimitesBloque(max_segundos=600, max_bytes=20 * 1024 * 1024, solape_segundos=10)
+LIMITES = BlockLimits(max_seconds=600, max_bytes=20 * 1024 * 1024, overlap_seconds=10)
 
 
 def test_un_mp4_del_servicio_termina_en_la_tabla_eventos(
@@ -30,29 +30,29 @@ def test_un_mp4_del_servicio_termina_en_la_tabla_eventos(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def preparar_audio_falso(
-        video: Path, carpeta_reunion: Path, limites: LimitesBloque
-    ) -> list[BloqueAudio]:
-        return [BloqueAudio(ruta=carpeta_reunion / "audio.ogg", inicio_s=0, fin_s=120)]
+        video: Path, meeting_folder: Path, limits: BlockLimits
+    ) -> list[AudioBlock]:
+        return [AudioBlock(path=meeting_folder / "audio.ogg", start_s=0, end_s=120)]
 
-    monkeypatch.setattr(pipeline, "preparar_audio", preparar_audio_falso)
-    datos = tmp_path / "datos"
+    monkeypatch.setattr(pipeline, "prepare_audio", preparar_audio_falso)
+    data = tmp_path / "datos"
 
-    pipeline.ingerir(fuente(tmp_path, ServicioFalso({NOMBRE: mp4(GRABADO, 120)})), ID, datos)
+    pipeline.ingerir(fuente(tmp_path, ServicioFalso({NOMBRE: mp4(GRABADO, 120)})), ID, data)
     pipeline.preprocesar(
-        ID, datos, ZoneInfo("America/Bogota"), transcriptor=TranscriptorFalso(), limites=LIMITES
+        ID, data, ZoneInfo("America/Bogota"), transcriptor=TranscriptorFalso(), limites=LIMITES
     )
     escritura = conectar(url_pruebas)
     aplicar_migraciones(escritura)
-    assert pipeline.registrar_eventos(ID, datos, escritura) == 2
+    assert pipeline.registrar_eventos(ID, data, escritura) == 2
     escritura.close()
 
     with psycopg.connect(url_pruebas) as lectura:
         filas = lectura.execute(
             "SELECT t::text, tipo, datos FROM eventos WHERE reunion_id = %s ORDER BY t", (ID,)
         ).fetchall()
-        reunion = lectura.execute("SELECT fecha FROM reuniones WHERE id = %s", (ID,)).fetchone()
+        meeting = lectura.execute("SELECT fecha FROM reuniones WHERE id = %s", (ID,)).fetchone()
     assert [(t, kind, d["speaker"], d["text"]) for t, kind, d in filas] == [
         ("00:00:02", "voice", "Desconocido", "La historia veinte."),
         ("00:01:05", "voice", "Desconocido", "El botón de pagar."),
     ]
-    assert reunion is not None and str(reunion[0]) == "2026-11-26"
+    assert meeting is not None and str(meeting[0]) == "2026-11-26"

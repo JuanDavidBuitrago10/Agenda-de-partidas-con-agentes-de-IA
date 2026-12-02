@@ -11,7 +11,7 @@ Decisiones:
 - Los nombres de campo en Python van en snake_case y se mapean al camelCase de
   la API con alias. Se valida con ``by_alias`` (el JSON real usa camelCase).
 - ``extra="allow"``: si Google agrega campos nuevos, la ingesta no se rompe y
-  además los conserva al guardar la copia en ``datos/`` (RF-03: retener todo lo
+  además los conserva al guardar la copia en ``data/`` (RF-03: retener todo lo
   descargado). Es lo contrario del dominio (``extra="forbid"``) a propósito:
   allí un campo de más lo inventó nuestro agente y es un error; aquí lo agregó
   Google y es información legítima. Solo tipamos los campos que el sistema usa.
@@ -31,7 +31,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
 
-class ModeloMeet(BaseModel):
+class MeetModel(BaseModel):
     """Base común: camelCase en el JSON, snake_case en Python."""
 
     model_config = ConfigDict(
@@ -45,7 +45,7 @@ class ModeloMeet(BaseModel):
 # --- conferenceRecords ---------------------------------------------------------
 
 
-class ConferenceRecord(ModeloMeet):
+class ConferenceRecord(MeetModel):
     """Respuesta de ``conferenceRecords.get``. ``name`` = ``conferenceRecords/{id}``."""
 
     name: str
@@ -58,34 +58,34 @@ class ConferenceRecord(ModeloMeet):
 # --- participants ----------------------------------------------------------------
 
 
-class UsuarioConNombre(ModeloMeet):
+class NamedUser(MeetModel):
     display_name: str
 
 
-class SignedinUser(UsuarioConNombre):
+class SignedinUser(NamedUser):
     user: str  # "users/{id}"
 
 
-class Participant(ModeloMeet):
+class Participant(MeetModel):
     """Un participante. Exactamente uno de los tres tipos de usuario viene lleno."""
 
     name: str  # "conferenceRecords/{id}/participants/{id}"
     earliest_start_time: AwareDatetime | None = None
     latest_end_time: AwareDatetime | None = None
     signedin_user: SignedinUser | None = None
-    anonymous_user: UsuarioConNombre | None = None
-    phone_user: UsuarioConNombre | None = None
+    anonymous_user: NamedUser | None = None
+    phone_user: NamedUser | None = None
 
     @property
-    def nombre_visible(self) -> str:
+    def visible_name(self) -> str:
         """Nombre para mostrar, sea cual sea el tipo de usuario."""
-        for usuario in (self.signedin_user, self.anonymous_user, self.phone_user):
-            if usuario is not None:
-                return usuario.display_name
+        for user in (self.signedin_user, self.anonymous_user, self.phone_user):
+            if user is not None:
+                return user.display_name
         return "Desconocido"
 
 
-class ListParticipantsResponse(ModeloMeet):
+class ListParticipantsResponse(MeetModel):
     participants: list[Participant] = []
     next_page_token: str | None = None
     total_size: int | None = None
@@ -93,23 +93,23 @@ class ListParticipantsResponse(ModeloMeet):
 
 # --- recordings ------------------------------------------------------------------
 
-EstadoArchivo = Literal["STATE_UNSPECIFIED", "STARTED", "ENDED", "FILE_GENERATED"]
+FileState = Literal["STATE_UNSPECIFIED", "STARTED", "ENDED", "FILE_GENERATED"]
 
 
-class DriveDestination(ModeloMeet):
+class DriveDestination(MeetModel):
     file: str  # ID del archivo en Drive
     export_uri: str
 
 
-class Recording(ModeloMeet):
+class Recording(MeetModel):
     name: str  # "conferenceRecords/{id}/recordings/{id}"
-    state: EstadoArchivo
+    state: FileState
     start_time: AwareDatetime
     end_time: AwareDatetime | None = None
     drive_destination: DriveDestination | None = None
 
 
-class ListRecordingsResponse(ModeloMeet):
+class ListRecordingsResponse(MeetModel):
     recordings: list[Recording] = []
     next_page_token: str | None = None
 
@@ -117,7 +117,7 @@ class ListRecordingsResponse(ModeloMeet):
 # --- transcripts.entries -----------------------------------------------------------
 
 
-class TranscriptEntry(ModeloMeet):
+class TranscriptEntry(MeetModel):
     """Una intervención. ``participant`` es un nombre de recurso, no un nombre visible:
     para saber quién habló hay que cruzarlo con ``participants.list``."""
 
@@ -129,7 +129,7 @@ class TranscriptEntry(ModeloMeet):
     end_time: AwareDatetime
 
 
-class ListTranscriptEntriesResponse(ModeloMeet):
+class ListTranscriptEntriesResponse(MeetModel):
     transcript_entries: list[TranscriptEntry] = []
     next_page_token: str | None = None
 

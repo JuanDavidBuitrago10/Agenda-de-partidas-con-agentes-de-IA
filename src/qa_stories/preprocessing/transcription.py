@@ -34,33 +34,33 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field
 
 from qa_stories.domain.models import VoiceEvent, seconds_to_time
-from qa_stories.preprocessing.audio import BloqueAudio
+from qa_stories.preprocessing.audio import AudioBlock
 from qa_stories.preprocessing.timeline import UNKNOWN_SPEAKER
 
 log = logging.getLogger(__name__)
 
 
-class Palabra(BaseModel):
+class Word(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    inicio_s: float = Field(ge=0)
-    fin_s: float = Field(ge=0)
+    start_s: float = Field(ge=0)
+    end_s: float = Field(ge=0)
     text: str
 
 
-class SegmentoTranscrito(BaseModel):
+class TranscribedSegment(BaseModel):
     """Una frase transcrita. Los tiempos son relativos al archivo transcrito
     hasta que ``unir_bloques`` los pasa a tiempos del video."""
 
     model_config = ConfigDict(frozen=True)
 
-    inicio_s: float = Field(ge=0)
-    fin_s: float = Field(ge=0)
+    start_s: float = Field(ge=0)
+    end_s: float = Field(ge=0)
     text: str
-    palabras: list[Palabra] = []
+    words: list[Word] = []
 
 
-class Transcriptor(ABC):
+class Transcriber(ABC):
     """Transcribe un archivo de audio. No escribe nada (salvo su propia caché de modelo)."""
 
     @property
@@ -69,84 +69,82 @@ class Transcriptor(ABC):
         """Nombre del modelo usado, para los logs."""
 
     @abstractmethod
-    def transcribir(self, audio: Path) -> list[SegmentoTranscrito]:
+    def transcribe(self, audio: Path) -> list[TranscribedSegment]:
         """Segmentos de ``audio`` en orden, con tiempos relativos a ese archivo."""
 
 
 # --- Unión de bloques (lógica pura) ------------------------------------------------------
 
 
-def _desplazar(segmento: SegmentoTranscrito, desplazamiento: float) -> SegmentoTranscrito:
-    return SegmentoTranscrito(
-        inicio_s=segmento.inicio_s + desplazamiento,
-        fin_s=segmento.fin_s + desplazamiento,
-        text=segmento.text,
-        palabras=[
-            Palabra(
-                inicio_s=p.inicio_s + desplazamiento,
-                fin_s=p.fin_s + desplazamiento,
+def _shift(segment: TranscribedSegment, offset: float) -> TranscribedSegment:
+    return TranscribedSegment(
+        start_s=segment.start_s + offset,
+        end_s=segment.end_s + offset,
+        text=segment.text,
+        words=[
+            Word(
+                start_s=p.start_s + offset,
+                end_s=p.end_s + offset,
                 text=p.text,
             )
-            for p in segmento.palabras
+            for p in segment.words
         ],
     )
 
 
-def _de_palabras(palabras: list[Palabra]) -> SegmentoTranscrito:
+def _from_words(words: list[Word]) -> TranscribedSegment:
     # Whisper entrega cada palabra con su espacio inicial (" hola"): unir sin
     # separador y quitar los bordes conserva la puntuación tal como vino.
-    return SegmentoTranscrito(
-        inicio_s=palabras[0].inicio_s,
-        fin_s=palabras[-1].fin_s,
-        text="".join(p.text for p in palabras).strip(),
-        palabras=palabras,
+    return TranscribedSegment(
+        start_s=words[0].start_s,
+        end_s=words[-1].end_s,
+        text="".join(p.text for p in words).strip(),
+        words=words,
     )
 
 
-def _recortar(
-    segments: list[SegmentoTranscrito], desde: float | None, hasta: float | None
-) -> list[SegmentoTranscrito]:
+def _trim(
+    segments: list[TranscribedSegment], from_s: float | None, to_s: float | None
+) -> list[TranscribedSegment]:
     """Lo que empieza en ``[desde, hasta)``. Un segmento que cruza un límite se
     parte por palabras si las trae; si no, cuenta su inicio."""
 
-    def dentro(t: float) -> bool:
-        return (desde is None or t >= desde) and (hasta is None or t < hasta)
+    def inside(t: float) -> bool:
+        return (from_s is None or t >= from_s) and (to_s is None or t < to_s)
 
-    resultado = []
-    for segmento in segments:
-        if segmento.palabras:
-            palabras = [p for p in segmento.palabras if dentro(p.inicio_s)]
-            if palabras:
-                resultado.append(
-                    segmento if len(palabras) == len(segmento.palabras) else _de_palabras(palabras)
-                )
-        elif dentro(segmento.inicio_s):
-            resultado.append(segmento)
-    return resultado
+    result = []
+    for segment in segments:
+        if segment.words:
+            words = [p for p in segment.words if inside(p.start_s)]
+            if words:
+                result.append(segment if len(words) == len(segment.words) else _from_words(words))
+        elif inside(segment.start_s):
+            result.append(segment)
+    return result
 
 
-def unir_bloques(
-    transcritos: list[tuple[BloqueAudio, list[SegmentoTranscrito]]],
-) -> list[SegmentoTranscrito]:
+def merge_blocks(
+    transcribed: list[tuple[AudioBlock, list[TranscribedSegment]]],
+) -> list[TranscribedSegment]:
     """Pasa los segmentos de cada bloque a tiempos del video y resuelve el solape.
 
     ``transcritos`` viene en el orden de los bloques. El punto de corte entre un
     bloque y el siguiente es la mitad de la zona que comparten.
     """
-    cortes = [
-        (actual.fin_s + siguiente.inicio_s) / 2
-        for (actual, _), (siguiente, _) in zip(transcritos, transcritos[1:], strict=False)
+    cuts = [
+        (current.end_s + next_block.start_s) / 2
+        for (current, _), (next_block, _) in zip(transcribed, transcribed[1:], strict=False)
     ]
-    unidos: list[SegmentoTranscrito] = []
-    for i, (bloque, segments) in enumerate(transcritos):
-        absolutos = [_desplazar(s, bloque.inicio_s) for s in segments]
-        desde = cortes[i - 1] if i > 0 else None
-        hasta = cortes[i] if i < len(cortes) else None
-        unidos.extend(_recortar(absolutos, desde, hasta))
-    return unidos
+    merged: list[TranscribedSegment] = []
+    for i, (block, segments) in enumerate(transcribed):
+        absolute = [_shift(s, block.start_s) for s in segments]
+        from_s = cuts[i - 1] if i > 0 else None
+        to_s = cuts[i] if i < len(cuts) else None
+        merged.extend(_trim(absolute, from_s, to_s))
+    return merged
 
 
-def a_eventos_voz(segments: list[SegmentoTranscrito]) -> list[VoiceEvent]:
+def to_voice_events(segments: list[TranscribedSegment]) -> list[VoiceEvent]:
     """``EventoVoz`` por segmento con texto. Whisper no identifica a quien habla.
 
     El segundo se trunca (09:05.9 → 09:05), con la misma regla que el
@@ -154,30 +152,30 @@ def a_eventos_voz(segments: list[SegmentoTranscrito]) -> list[VoiceEvent]:
     """
     return [
         VoiceEvent(
-            t=seconds_to_time(int(s.inicio_s)),
+            t=seconds_to_time(int(s.start_s)),
             speaker=UNKNOWN_SPEAKER,
             text=s.text.strip(),
         )
-        for s in sorted(segments, key=lambda s: s.inicio_s)
+        for s in sorted(segments, key=lambda s: s.start_s)
         if s.text.strip()
     ]
 
 
-def transcribir_bloques(bloques: list[BloqueAudio], transcriptor: Transcriptor) -> list[VoiceEvent]:
+def transcribe_blocks(blocks: list[AudioBlock], transcriptor: Transcriber) -> list[VoiceEvent]:
     """Transcribe cada bloque y devuelve la voz de todo el video, en orden."""
-    transcritos = []
-    for i, bloque in enumerate(bloques, start=1):
+    transcribed = []
+    for i, block in enumerate(blocks, start=1):
         start = time.monotonic()
-        segments = transcriptor.transcribir(bloque.ruta)
+        segments = transcriptor.transcribe(block.path)
         log.info(
             "bloque transcrito",
             extra={
-                "bloque": f"{i}/{len(bloques)}",
+                "bloque": f"{i}/{len(blocks)}",
                 "modelo": transcriptor.modelo,
                 "segmentos": len(segments),
-                "audio_s": round(bloque.duracion_s, 1),
+                "audio_s": round(block.duration_s, 1),
                 "tardo_s": round(time.monotonic() - start, 1),
             },
         )
-        transcritos.append((bloque, segments))
-    return a_eventos_voz(unir_bloques(transcritos))
+        transcribed.append((block, segments))
+    return to_voice_events(merge_blocks(transcribed))

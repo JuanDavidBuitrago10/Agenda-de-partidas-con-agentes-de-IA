@@ -11,8 +11,8 @@ from typer.testing import CliRunner
 
 from qa_stories import cli, pipeline
 from qa_stories.config import Configuracion
-from qa_stories.ingestion.base import ReunionNoEncontrada
-from qa_stories.ingestion.simulated import FuenteSimulada
+from qa_stories.ingestion.base import MeetingNotFound
+from qa_stories.ingestion.simulated import SimulatedSource
 
 JSON_VALIDO = json.dumps(reference_output(), ensure_ascii=False)
 
@@ -20,7 +20,7 @@ JSON_VALIDO = json.dumps(reference_output(), ensure_ascii=False)
 @pytest.fixture
 def dir_datos(tmp_path: Path, dir_sim_2611: Path) -> Path:
     datos = tmp_path / "datos"
-    pipeline.ingerir(FuenteSimulada(dir_sim_2611.parent), "sim-2611", datos)
+    pipeline.ingerir(SimulatedSource(dir_sim_2611.parent), "sim-2611", datos)
     pipeline.preprocesar("sim-2611", datos, ZoneInfo("UTC"))
     return datos
 
@@ -38,14 +38,14 @@ def test_estructura_y_valida(dir_datos: Path) -> None:
 
 def test_solo_deja_estructura_json_en_disco(dir_datos: Path) -> None:
     # Decisión de la fase 4: el resultado validado queda en disco para que
-    # `qa guardar` lo lea. Ningún otro archivo cambia (salvo estado.json).
-    carpeta = dir_datos / "reuniones" / "sim-2611"
+    # `qa guardar` lo lea. Ningún otro archivo cambia (salvo state.json).
+    carpeta = dir_datos / "meetings" / "sim-2611"
     antes = archivos(carpeta)
     resultado = pipeline.estructurar("sim-2611", dir_datos, ModeloGuionado(JSON_VALIDO), 2)
     despues = archivos(carpeta)
 
     cambiados = {n for n in despues if antes.get(n) != despues[n]}
-    assert cambiados == {pipeline.ARCHIVO_ESTRUCTURA, pipeline.ARCHIVO_ESTADO}
+    assert cambiados == {pipeline.STRUCTURE_FILE, pipeline.STATE_FILE}
     assert pipeline.leer_estructura(dir_datos, "sim-2611") == resultado
     assert "estructuracion" in pipeline.leer_estado(carpeta, "sim-2611").pasos
 
@@ -59,7 +59,7 @@ def test_rechazos_se_reportan_sin_tumbar_el_resto(dir_datos: Path) -> None:
 
 
 def test_sin_linea_de_tiempo(tmp_path: Path) -> None:
-    with pytest.raises(ReunionNoEncontrada, match="qa preprocesar"):
+    with pytest.raises(MeetingNotFound, match="qa preprocesar"):
         pipeline.estructurar("sim-2611", tmp_path, ModeloGuionado(), 2)
 
 

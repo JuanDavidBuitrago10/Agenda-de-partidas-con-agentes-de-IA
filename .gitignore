@@ -19,8 +19,8 @@ build/
 
 # --- Datos de reuniones (RNF-08) ---
 # Descargas, frames, transcripts y videos reales nunca se versionan.
-datos/*
-!datos/.gitkeep
+data/*
+!data/.gitkeep
 *.mp4
 *.webm
 # Excepción: un MP4 corto y sintético de fixtures sí se puede versionar (RF-01).

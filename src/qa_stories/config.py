@@ -52,8 +52,8 @@ class Configuracion(BaseSettings):
     zona_horaria: str = "UTC"
 
     # --- Rutas ----------------------------------------------------------------
-    dir_fixtures: Path = Path("fixtures/reuniones")
-    dir_datos: Path = Path("datos")
+    dir_fixtures: Path = Path("fixtures/meetings")
+    dir_datos: Path = Path("data")
 
     # --- Base de datos (fase 4) -------------------------------------------------
     # Sin valor por defecto: la cadena incluye credenciales.

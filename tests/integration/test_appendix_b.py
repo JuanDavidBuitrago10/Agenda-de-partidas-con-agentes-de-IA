@@ -26,7 +26,7 @@ from qa_stories.agents import qa
 from qa_stories.agents.client import crear_modelo_chat
 from qa_stories.agents.qa_tools import conexion_compartida, crear_herramientas
 from qa_stories.config import Configuracion
-from qa_stories.ingestion.simulated import FuenteSimulada
+from qa_stories.ingestion.simulated import SimulatedSource
 from qa_stories.persistence.db import aplicar_migraciones, conectar
 from qa_stories.persistence.embeddings import EmbeddingsRemotos
 
@@ -45,10 +45,10 @@ def entorno(url_pruebas: str, tmp_path_factory: pytest.TempPathFactory) -> Any:
     conexion = conectar(url_pruebas)
     aplicar_migraciones(conexion)
 
-    fixtures = Path(__file__).resolve().parents[2] / "fixtures" / "reuniones"
+    fixtures = Path(__file__).resolve().parents[2] / "fixtures" / "meetings"
     datos = tmp_path_factory.mktemp("datos")
     embeddings = EmbeddingsRemotos.desde_configuracion(config)
-    pipeline.ingerir(FuenteSimulada(fixtures), "sim-2611", datos)
+    pipeline.ingerir(SimulatedSource(fixtures), "sim-2611", datos)
     pipeline.preprocesar("sim-2611", datos, ZoneInfo("UTC"))
     respuesta = json.dumps(reference_output(), ensure_ascii=False)
     pipeline.estructurar("sim-2611", datos, ModeloGuionado(respuesta), 2)

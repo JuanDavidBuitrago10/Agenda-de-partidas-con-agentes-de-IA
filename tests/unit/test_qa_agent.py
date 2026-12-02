@@ -33,7 +33,7 @@ def marcas(modelos: list[str] | None = None, needs_review: bool = False) -> Marc
             ResumenReunion(
                 id="r1",
                 meeting_date=date(2026, 1, 5),
-                participantes=["Ana"],
+                participants=["Ana"],
                 procesada_en=None,
                 stories=["HU-7"],
                 tiene_video=False,

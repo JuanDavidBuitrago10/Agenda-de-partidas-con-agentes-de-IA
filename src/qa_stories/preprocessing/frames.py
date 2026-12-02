@@ -17,12 +17,12 @@ from pydantic import BaseModel
 from qa_stories.domain.models import Time
 
 
-class FrameExtraido(BaseModel):
+class ExtractedFrame(BaseModel):
     t: Time  # desde el inicio de la grabación
     frame: str  # ruta relativa del PNG
 
 
-class ExtractorDeFrames(ABC):
+class FrameExtractor(ABC):
     @abstractmethod
-    def extraer(self, video: Path, carpeta_reunion: Path) -> list[FrameExtraido]:
+    def extract(self, video: Path, meeting_folder: Path) -> list[ExtractedFrame]:
         """Extrae los frames de ``video`` y los guarda dentro de ``carpeta_reunion``."""
