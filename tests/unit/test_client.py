@@ -10,7 +10,7 @@ from langchain_openai import ChatOpenAI
 from tests.unit.fake_clients import ScriptedModel
 
 from qa_stories.agents.client import UsageRecorder, create_chat_model
-from qa_stories.config import Settings, MissingSetting
+from qa_stories.config import MissingSetting, Settings
 
 
 @pytest.fixture

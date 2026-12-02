@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 import pytest
 from tests.unit.test_pipeline_transcribe import TranscriptorFalso
-from tests.unit.test_web_videos import GRABADO, ID, NOMBRE, ServicioFalso, source, mp4
+from tests.unit.test_web_videos import GRABADO, ID, NOMBRE, ServicioFalso, mp4, source
 
 from qa_stories import pipeline
 from qa_stories.persistence.db import apply_migrations, connect

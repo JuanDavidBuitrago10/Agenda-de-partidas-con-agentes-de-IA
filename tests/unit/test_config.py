@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from qa_stories.config import Settings, MissingSetting
+from qa_stories.config import MissingSetting, Settings
 
 RAIZ = Path(__file__).resolve().parents[2]
 

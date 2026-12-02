@@ -22,7 +22,7 @@ from qa_stories.agents import qa as agente_qa
 from qa_stories.agents.client import AgentName, ModelError, create_chat_model
 from qa_stories.agents.qa_tools import create_tools, shared_connection
 from qa_stories.agents.structurer import NonJsonResponse
-from qa_stories.config import Settings, MissingSetting, enable_tracing
+from qa_stories.config import MissingSetting, Settings, enable_tracing
 from qa_stories.domain.validation import InvalidOutput
 from qa_stories.ingestion import ModeUnavailable, create_source
 from qa_stories.ingestion.base import InvalidMeetingId, MeetingNotFound

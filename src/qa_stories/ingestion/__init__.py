@@ -7,7 +7,7 @@ Meet (API real, fase 6), más ``web-videos``
 ellas; el resto del pipeline recibe la fuente ya construida.
 """
 
-from qa_stories.config import Settings, Mode
+from qa_stories.config import Mode, Settings
 from qa_stories.ingestion.base import MeetingSource
 
 
