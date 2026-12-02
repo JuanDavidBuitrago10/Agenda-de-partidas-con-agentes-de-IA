@@ -59,7 +59,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 from pydantic import BaseModel, Field, ValidationError
 
-from qa_stories.domain.models import STORY_ID_PATTERN
+from qa_stories.domain.models import find_story_ids
 from qa_stories.persistence.repositories import EnvironmentMarks, ToolUse
 
 log = logging.getLogger(__name__)
@@ -70,9 +70,6 @@ PLAN_PROMPT_PATH = PROMPTS_DIR / "planner.md"
 
 ToolName = Literal["listar_historias", "obtener_historia", "buscar", "ver_capturas"]
 
-# El patrón del dominio está anclado (^…$) para validar un ID completo; aquí se
-# buscan IDs dentro de un texto libre.
-_STORY_ID = re.compile(STORY_ID_PATTERN.removeprefix("^").removesuffix("$"), re.IGNORECASE)
 _TYPE_HINTS: dict[str, re.Pattern[str]] = {
     "screen": re.compile(r"pantalla|mostr|captura|vista|se ve", re.IGNORECASE),
     "voice": re.compile(r"dij|habl|coment|mencion|explic", re.IGNORECASE),
@@ -293,11 +290,17 @@ class Sense(AgentMiddleware[QaState, Any]):
         question = goal.question if goal else ""
         marks = state.get("marks")
         meetings = [r.id for r in marks.meetings] if marks else []
+        # Named with context ("historia 172301", "HU-7"), or a registered ID
+        # written bare ("¿y la 172301?"). A bare number alone could be anything.
+        known = [s.id for s in marks.stories] if marks else []
+        mentioned = set(find_story_ids(question)) | {
+            story_id
+            for story_id in known
+            if re.search(rf"(?<![\w-]){re.escape(story_id)}\b", question, re.IGNORECASE)
+        }
         return {
             "perception": QaPerception(
-                mentioned_stories=sorted(
-                    {m.group(0).upper() for m in _STORY_ID.finditer(question)}
-                ),
+                mentioned_stories=sorted(mentioned),
                 mentioned_meetings=[r for r in meetings if r.lower() in question.lower()],
                 type_hints=[t for t, pattern in _TYPE_HINTS.items() if pattern.search(question)],
             )

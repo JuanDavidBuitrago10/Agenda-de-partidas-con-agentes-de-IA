@@ -20,6 +20,7 @@ tiempo, una captura existe, etc.) no van aquí sino en ``validacion.py``
 (RF-08, fase 3). Aquí solo va lo que se puede validar mirando un objeto solo.
 """
 
+import re
 from datetime import date
 from typing import Annotated, Literal
 
@@ -29,7 +30,27 @@ from pydantic import BaseModel, ConfigDict, Field
 TIME_PATTERN = r"^\d{2}:[0-5]\d:[0-5]\d$"
 Time = Annotated[str, Field(pattern=TIME_PATTERN)]
 
-STORY_ID_PATTERN = r"^HU-\d+$"
+# Story IDs: the HU format ("HU-20") or an Azure DevOps work item number
+# ("172301"), which is what the team uses. Stored canonical, without prefixes
+# like "User Story" or "#".
+STORY_ID_PATTERN = r"^(?:HU-\d+|\d{3,7})$"
+
+# Finding IDs in free text needs context: a bare number could be anything
+# ("50000 filas"). These are the forms in which a story is named.
+_STORY_MENTIONS = [
+    re.compile(r"(?i)\b(?:user\s*story|historia(?:\s+de\s+usuario)?)\s*[#:\-]?\s*(\d{3,7})\b"),
+    re.compile(r"(?<![\w-])#(\d{5,7})\b"),
+]
+_HU_MENTION = re.compile(r"(?i)\bHU[\s-]?(\d+)\b")
+
+
+def find_story_ids(text: str) -> list[str]:
+    """Canonical story IDs named in ``text``: ``172301`` or ``HU-20``, in order."""
+    found: list[str] = []
+    for pattern in _STORY_MENTIONS:
+        found += pattern.findall(text)
+    found += [f"HU-{n}" for n in _HU_MENTION.findall(text)]
+    return list(dict.fromkeys(found))
 
 
 def seconds_to_time(seconds: int) -> str:
@@ -85,7 +106,18 @@ Event = Annotated[VoiceEvent | ScreenEvent, Field(discriminator="type")]
 class Timeline(Contract):
     meeting_id: str
     meeting_date: date
+    # Title of the recording when the source has one (web-videos: the file
+    # name, e.g. "Entrega User Story 172301 ..."). Evidence of which story the
+    # meeting is about.
+    meeting_title: str | None = None
     events: list[Event]
+
+
+class KnownStory(Contract):
+    """A story already registered (catalog), so it can be matched by topic."""
+
+    story_id: str = Field(pattern=STORY_ID_PATTERN)
+    title: str
 
 
 # --- Salida del agente estructurador -----------------------------------------

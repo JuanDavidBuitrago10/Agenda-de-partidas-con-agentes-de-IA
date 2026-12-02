@@ -44,7 +44,7 @@ from qa_stories.agents.client import (
     ModelError,
     UsageRecorder,
 )
-from qa_stories.domain.models import StructurerOutput, Timeline
+from qa_stories.domain.models import KnownStory, StructurerOutput, Timeline
 
 AGENT_NAME = "structurer"
 PROMPT_PATH = Path(__file__).parent / "prompts" / "structurer.md"
@@ -99,11 +99,18 @@ def structure(
     model: BaseChatModel,
     max_attempts: int,
     max_llm_retries: int = 0,
+    known_stories: list[KnownStory] | None = None,
 ) -> RawStructurerOutput:
+    catalog = json.dumps(
+        [s.model_dump() for s in known_stories or []], ensure_ascii=False, indent=2
+    )
     messages: list[BaseMessage] = [
         SystemMessage(content=load_prompt()),
         HumanMessage(
-            content="Línea de tiempo de la reunión:\n\n" + timeline.model_dump_json(indent=2)
+            content="Línea de tiempo de la reunión:\n\n"
+            + timeline.model_dump_json(indent=2)
+            + "\n\nCatálogo de historias conocidas (puede estar vacío):\n\n"
+            + catalog
         ),
     ]
     chain: Runnable[Any, BaseMessage] = (

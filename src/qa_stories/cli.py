@@ -23,11 +23,13 @@ from qa_stories.agents.client import AgentName, ModelError, create_chat_model
 from qa_stories.agents.qa_tools import create_tools, shared_connection
 from qa_stories.agents.structurer import NonJsonResponse
 from qa_stories.config import MissingSetting, Settings, enable_tracing
+from qa_stories.domain.models import KnownStory
 from qa_stories.domain.validation import InvalidOutput
 from qa_stories.ingestion import ModeUnavailable, create_source
 from qa_stories.ingestion.base import InvalidMeetingId, MeetingNotFound, MeetingSource
 from qa_stories.ingestion.web_videos import WebVideosError, WebVideosSource
 from qa_stories.logs import configure_logging
+from qa_stories.persistence import repositories
 from qa_stories.persistence.db import DatabaseUnavailable, apply_migrations, connect
 from qa_stories.persistence.embeddings import (
     EmbeddingGenerator,
@@ -38,10 +40,13 @@ from qa_stories.persistence.embeddings import (
 )
 from qa_stories.persistence.repositories import DbConnection
 from qa_stories.preprocessing.audio import AudioError, BlockLimits
+from qa_stories.preprocessing.frames import FrameExtractor
 from qa_stories.preprocessing.local_transcription import LocalTranscriber
+from qa_stories.preprocessing.screen_ocr import OcrDescriber, SceneChangeExtractor
 from qa_stories.preprocessing.speakers import NameReader, RapidOcrReader
 from qa_stories.preprocessing.timeline import InvalidTimeline
 from qa_stories.preprocessing.transcription import Transcriber
+from qa_stories.preprocessing.vision import FrameDescriber
 
 app = typer.Typer(
     help="QA de historias de usuario desde Google Meet.",
@@ -167,6 +172,13 @@ def create_transcriber(config: Settings) -> Transcriber | None:
     )
 
 
+def create_screen_reader(config: Settings) -> tuple[FrameExtractor | None, FrameDescriber | None]:
+    """Only place that builds the real screen OCR. Tests replace it."""
+    if not config.read_screens:
+        return None, None
+    return SceneChangeExtractor(), OcrDescriber()
+
+
 def create_speaker_reader(config: Settings) -> NameReader | None:
     """Only place that builds the real OCR reader. Tests replace it."""
     return RapidOcrReader() if config.detect_speakers else None
@@ -194,6 +206,8 @@ def preprocess(
             transcriber=create_transcriber(config),
             limits=block_limits(config),
             speaker_reader=create_speaker_reader(config),
+            extractor=create_screen_reader(config)[0],
+            describer=create_screen_reader(config)[1],
         )
     except pipeline.PreprocessingUnavailable as error:
         typer.echo(f"Error: {error}", err=True)
@@ -233,6 +247,29 @@ def create_model(config: Settings, agent: AgentName) -> BaseChatModel:
     return create_chat_model(config, agent)
 
 
+def _catalog(connection: DbConnection) -> list[KnownStory]:
+    return [KnownStory(story_id=s.id, title=s.title) for s in repositories.list_stories(connection)]
+
+
+def _known_stories(config: Settings) -> list[KnownStory]:
+    """Stories already registered, so the structurer can match them by topic.
+
+    Optional: without a database the catalog is empty and structuring goes on.
+    """
+    if not config.database_url:
+        return []
+    try:
+        connection = connect(config.database_url)
+    except DatabaseUnavailable as error:
+        typer.echo(f"Aviso: sin catálogo de historias ({error}).", err=True)
+        return []
+    try:
+        apply_migrations(connection)
+        return _catalog(connection)
+    finally:
+        connection.close()
+
+
 @app.command("estructurar")
 def structure(
     meeting: Annotated[str, typer.Option("--reunion", help="ID de la reunión preprocesada.")],
@@ -247,6 +284,7 @@ def structure(
             model,
             config.structurer_max_attempts,
             config.max_llm_retries,
+            known_stories=_known_stories(config),
         )
     except MissingSetting as error:
         typer.echo(f"Error: {error}", err=True)
@@ -372,6 +410,8 @@ def run(
                     transcriber=transcriber,
                     limits=block_limits(config),
                     speaker_reader=create_speaker_reader(config),
+                    extractor=create_screen_reader(config)[0],
+                    describer=create_screen_reader(config)[1],
                 )
                 pipeline.register_events(mid, config.data_dir, connection)
                 structuring = pipeline.structure(
@@ -380,6 +420,7 @@ def run(
                     model,
                     config.structurer_max_attempts,
                     config.max_llm_retries,
+                    known_stories=_catalog(connection),
                 )
                 summary = pipeline.save(mid, config.data_dir, connection, embeddings)
                 typer.echo(

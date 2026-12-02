@@ -34,6 +34,7 @@ def sin_efectos_externos(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("QA_WEB_VIDEOS_API_KEY", "")
     # Nor real OCR: tests that need it inject a reader or opt in.
     monkeypatch.setenv("QA_DETECTAR_HABLANTES", "false")
+    monkeypatch.setenv("QA_LEER_PANTALLA", "false")
     # Ninguna prueba manda trazas a LangSmith (activar_trazas respeta el entorno).
     monkeypatch.setenv("LANGSMITH_TRACING", "false")
 

@@ -190,3 +190,15 @@ def test_voz_transcrita_reemplaza_al_transcript_de_meet(meeting: RawMeeting) -> 
     assert voices == voice
     assert len(timeline.events) == 1 + len(meeting.frames)
     assert [e.t for e in timeline.events] == sorted(e.t for e in timeline.events)
+
+
+def test_web_videos_title_comes_from_the_file_name(meeting: RawMeeting) -> None:
+    from qa_stories.preprocessing.timeline import meeting_title
+
+    record = meeting.record.model_copy(
+        update={"space": "web-videos/Entrega User Story 172301_ Ajustes - Recording.mp4"}
+    )
+    assert meeting_title(meeting.model_copy(update={"record": record})) == (
+        "Entrega User Story 172301  Ajustes - Recording"
+    )
+    assert meeting_title(meeting) is None  # a Meet space is not a title

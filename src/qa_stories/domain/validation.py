@@ -2,11 +2,14 @@
 
 El agente propone; este módulo decide qué entra al sistema. Reglas:
 
-1. Cada registro cumple el contrato ``RegistroDeHistoria`` (tipos, formato
-   ``HU-<número>``, sin campos extra).
-2. El ID aparece **dicho o visible** en la reunión: en ``ids_visibles`` de
-   alguna pantalla, o en la voz como ``HU-20`` o como el número suelto ("la 20").
-   Un número escrito en palabras ("la veinte") no basta por sí solo.
+1. Cada registro cumple el contrato ``StoryRecord`` (tipos, ID ``HU-<número>``
+   o número de Azure DevOps, sin campos extra).
+2. Hay **evidencia del ID** en la reunión: se ve en pantalla (``visible_ids``),
+   se dice (``HU-20``, "la 20", "172301", "172.301") o está en el título de la
+   grabación. Un número escrito en palabras ("la veinte") no basta por sí solo.
+   Sin evidencia, un ID del **catálogo** de historias conocidas se acepta pero
+   **siempre queda para revisión** (el modelo lo relacionó por el tema); un ID
+   que no está en ningún lado se rechaza: sería inventado.
 3. Cada ``minuto`` de ``casos_de_prueba`` es el ``t`` exacto de un evento.
 4. Cada ruta de ``capturas_clave`` es el ``frame`` de un evento de pantalla.
 5. Cada segmento (y cada tramo sin asignar) tiene ``inicio <= fin``.
@@ -70,29 +73,51 @@ class ValidationResult(BaseModel):
 # --- Reglas individuales ---------------------------------------------------------------
 
 
-def id_mentioned(story_id: str, timeline: Timeline) -> bool:
-    """Regla 2: ¿el ID se ve en pantalla o se dice en la reunión?"""
+def _number_pattern(number: str) -> str:
+    """``172301`` also matches ``172.301`` / ``172,301`` / ``172 301`` (Spanish thousands)."""
+    if len(number) <= 3:
+        return number
+    head = len(number) % 3 or 3
+    groups = [number[:head]] + [number[i : i + 3] for i in range(head, len(number), 3)]
+    return r"[.,\s]?".join(groups)
+
+
+def id_evidence(story_id: str, timeline: Timeline) -> str | None:
+    """Rule 2: where the ID shows up — "pantalla", "voz", "título" — or ``None``."""
     number = story_id.removeprefix("HU-")
-    # "HU-20", "HU 20", "hu-20"... o el número suelto. El número no puede ser parte
-    # de otro número: "50" no cuenta dentro de "50.000" ni de "150".
+    # "HU-20", "HU 20", "hu-20", "172301", "172.301"... The number cannot be part
+    # of another number: "50" does not count inside "50.000" nor "150".
     pattern = re.compile(
-        rf"(?:\bHU[-\s]?{number}\b)|(?<![\w.,]){number}(?![\w]|[.,]\d)", re.IGNORECASE
+        rf"(?:\bHU[-\s]?{number}\b)|(?<![\w.,]){_number_pattern(number)}(?![\w]|[.,]\d)",
+        re.IGNORECASE,
     )
     for event in timeline.events:
         if isinstance(event, ScreenEvent) and story_id in event.visible_ids:
-            return True
+            return "pantalla"
+    for event in timeline.events:
         if isinstance(event, VoiceEvent) and pattern.search(event.text):
-            return True
-    return False
+            return "voz"
+    if timeline.meeting_title and pattern.search(timeline.meeting_title):
+        return "título"
+    return None
 
 
-def _rule_violations(record: StoryRecord, timeline: Timeline) -> list[str]:
+def id_mentioned(story_id: str, timeline: Timeline) -> bool:
+    return id_evidence(story_id, timeline) is not None
+
+
+def _rule_violations(
+    record: StoryRecord, timeline: Timeline, known_ids: frozenset[str]
+) -> list[str]:
     tiempos = {e.t for e in timeline.events}
     frames = {e.frame for e in timeline.events if isinstance(e, ScreenEvent)}
     reasons: list[str] = []
 
-    if not id_mentioned(record.story_id, timeline):
-        reasons.append(f"{record.story_id} no se dice ni se ve en la reunión")
+    if not id_mentioned(record.story_id, timeline) and record.story_id not in known_ids:
+        reasons.append(
+            f"{record.story_id} no se dice, no se ve, no está en el título de la reunión "
+            "ni en el catálogo de historias"
+        )
     for test_case in record.test_cases:
         if test_case.minute not in tiempos:
             reasons.append(
@@ -133,7 +158,10 @@ def _read_root(json_text: str) -> tuple[list[Any], list[Any]]:
     return stories, unassigned
 
 
-def validate_output(json_text: str, timeline: Timeline) -> ValidationResult:
+def validate_output(
+    json_text: str, timeline: Timeline, known_ids: frozenset[str] = frozenset()
+) -> ValidationResult:
+    """``known_ids``: the catalog of registered stories (rule 2, by topic)."""
     stories, spans = _read_root(json_text)
     valid: list[ValidatedRecord] = []
     rejected: list[Rejection] = []
@@ -154,7 +182,7 @@ def validate_output(json_text: str, timeline: Timeline) -> ValidationResult:
             )
             continue
 
-        reasons = _rule_violations(record, timeline)
+        reasons = _rule_violations(record, timeline, known_ids)
         if record.story_id in seen:
             reasons.append(f"{record.story_id} está repetida; debe ser un solo registro")
         if reasons:
@@ -169,8 +197,13 @@ def validate_output(json_text: str, timeline: Timeline) -> ValidationResult:
             continue
 
         seen.add(record.story_id)
+        # Matched only by topic (catalog, no evidence in the meeting): always reviewed.
+        by_topic = not id_mentioned(record.story_id, timeline)
         valid.append(
-            ValidatedRecord(record=record, needs_review=record.id_confidence < REVIEW_THRESHOLD)
+            ValidatedRecord(
+                record=record,
+                needs_review=by_topic or record.id_confidence < REVIEW_THRESHOLD,
+            )
         )
 
     unassigned: list[UnassignedSpan] = []

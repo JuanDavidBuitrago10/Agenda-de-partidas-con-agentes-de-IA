@@ -74,7 +74,7 @@ def test_rechaza_elemento_que_no_es_objeto(timeline: Timeline) -> None:
 
 def test_rechaza_id_que_no_aparece(timeline: Timeline) -> None:
     result = validar(con_historia(2, story_id="HU-99"), timeline)
-    assert "HU-99 no se dice ni se ve" in result.rejected[0].reasons[0]
+    assert "HU-99 no se dice, no se ve" in result.rejected[0].reasons[0]
 
 
 def test_id_visible_en_pantalla(timeline: Timeline) -> None:

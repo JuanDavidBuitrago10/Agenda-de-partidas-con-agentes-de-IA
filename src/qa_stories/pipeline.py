@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from qa_stories.agents import structurer as structurer_agent
 from qa_stories.agents.client import LlmUsage
-from qa_stories.domain.models import ScreenEvent, Timeline, VoiceEvent
+from qa_stories.domain.models import KnownStory, ScreenEvent, Timeline, VoiceEvent
 from qa_stories.domain.validation import ValidationResult, validate_output
 from qa_stories.ingestion.base import (
     CONFERENCE_RECORD_FILE,
@@ -55,6 +55,7 @@ from qa_stories.persistence.embeddings import EmbeddingGenerator
 from qa_stories.persistence.repositories import DbConnection, MeetingRow, SaveSummary
 from qa_stories.preprocessing.audio import BlockLimits, prepare_audio
 from qa_stories.preprocessing.frames import FrameExtractor
+from qa_stories.preprocessing.screen_ocr import screen_events
 from qa_stories.preprocessing.speakers import (
     NameReader,
     SpeakerSpan,
@@ -282,7 +283,30 @@ def _screen_events(
             "la línea de tiempo no tendrá eventos de pantalla"
         )
         return []
-    return [describer.describe(f, folder) for f in extractor.extract(video, folder)]
+    fingerprint = _file_fingerprint(video)
+    path = folder / SCREEN_FILE
+    if path.is_file():
+        saved = ScreenDetection.model_validate_json(path.read_bytes())
+        if saved.video_fingerprint == fingerprint:
+            log.info("pantallas reutilizadas", extra={"events": len(saved.events)})
+            return saved.events
+    events = screen_events(video, folder, extractor, describer)
+    content = ScreenDetection(video_fingerprint=fingerprint, events=events).model_dump_json(
+        indent=2
+    )
+    _write_atomic(path, content.encode())
+    return events
+
+
+# Screens read from the video, saved so they are not read again for the same video.
+SCREEN_FILE = "screens.json"
+
+
+class ScreenDetection(BaseModel):
+    """Contents of ``screens.json``."""
+
+    video_fingerprint: str
+    events: list[ScreenEvent]
 
 
 # Voz transcrita del video, guardada para no volver a transcribir (lo caro del
@@ -494,6 +518,7 @@ def structure(
     model: BaseChatModel,
     max_attempts: int,
     max_llm_retries: int = 0,
+    known_stories: list[KnownStory] | None = None,
 ) -> StructuringResult:
     """Llama al agente estructurador, valida su salida y la deja en disco.
 
@@ -507,9 +532,13 @@ def structure(
     with meeting_context(short):
         timeline = read_timeline(data_dir, short)
         # El agente decide (devuelve JSON) ...
-        raw = structurer_agent.structure(timeline, model, max_attempts, max_llm_retries)
+        raw = structurer_agent.structure(
+            timeline, model, max_attempts, max_llm_retries, known_stories
+        )
         # ... y el código verifica (RF-08).
-        validation = validate_output(raw.json_text, timeline)
+        validation = validate_output(
+            raw.json_text, timeline, frozenset(s.story_id for s in known_stories or [])
+        )
 
         for rejection in validation.rejected:
             log.warning("registro rechazado", extra={"rejection": rejection.model_dump()})

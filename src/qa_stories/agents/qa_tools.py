@@ -71,7 +71,9 @@ class ListStoriesArgs(_Args):
 
 
 class StoryArgs(_Args):
-    story_id: str = Field(pattern=STORY_ID_PATTERN, description="ID como HU-20")
+    story_id: str = Field(
+        pattern=STORY_ID_PATTERN, description="ID como 172301 (Azure DevOps) o HU-20"
+    )
 
 
 class SearchArgs(_Args):

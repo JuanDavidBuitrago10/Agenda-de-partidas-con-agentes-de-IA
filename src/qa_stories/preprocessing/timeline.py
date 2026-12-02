@@ -98,5 +98,19 @@ def build_timeline(
     return Timeline(
         meeting_id=meeting_id,
         meeting_date=start.astimezone(time_zone).date(),
+        meeting_title=meeting_title(meeting),
         events=events,
     )
+
+
+def meeting_title(meeting: RawMeeting) -> str | None:
+    """The recording's title when the source has one.
+
+    web-videos keeps the uploaded file name in ``space`` ("web-videos/<name>");
+    Meet's ``space`` is an opaque resource name, not a title.
+    """
+    space = meeting.record.space
+    if not space.startswith("web-videos/"):
+        return None
+    name = space.removeprefix("web-videos/")
+    return name.removesuffix(".mp4").removesuffix(".MP4").replace("_", " ").strip() or None

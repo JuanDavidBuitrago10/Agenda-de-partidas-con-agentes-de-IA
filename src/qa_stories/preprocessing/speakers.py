@@ -142,7 +142,7 @@ def _crop_box(width: int, height: int) -> tuple[int, int, int, int]:
     return int(width * x), int(height * y), int(width * w), int(height * h)
 
 
-def _video_size(video: Path) -> tuple[int, int]:
+def video_size(video: Path) -> tuple[int, int]:
     output = subprocess.run(
         [
             "ffprobe", "-v", "error", "-select_streams", "v:0",
@@ -159,7 +159,7 @@ def _video_size(video: Path) -> tuple[int, int]:
 
 def label_frames(video: Path) -> Iterator[tuple[float, Gray]]:
     """``(second, grayscale crop of the name label)`` once per second."""
-    x, y, w, h = _crop_box(*_video_size(video))
+    x, y, w, h = _crop_box(*video_size(video))
     command = [
         "ffmpeg", "-v", "error", "-i", str(video),
         "-vf", f"fps={SAMPLES_PER_SECOND},crop={w}:{h}:{x}:{y},format=gray",

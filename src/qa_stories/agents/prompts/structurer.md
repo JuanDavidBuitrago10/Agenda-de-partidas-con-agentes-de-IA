@@ -9,13 +9,18 @@ Solo devuelves datos. No inventas información que no esté en la reunión.
 
 ## Entrada
 
-Recibes una línea de tiempo en JSON con `meeting_id`, `meeting_date` y `events` ordenados
+Recibes una línea de tiempo en JSON con `meeting_id`, `meeting_date`, `meeting_title`
+(el título de la grabación, si se conoce; puede ser `null`) y `events` ordenados
 por tiempo. Cada evento tiene `t` (formato `hh:mm:ss`, medido desde el inicio del
 video) y un `type`:
 
-- `voice`: `speaker` y `text` (lo que alguien dijo, desde ese segundo).
-- `screen`: `frame` (ruta de la captura), `description` de lo que se ve e
-  `visible_ids` (IDs de historia que se leen en pantalla).
+- `voice`: `speaker` y `text` (lo que alguien dijo, desde ese segundo). `speaker` puede
+  ser "Desconocido" si no se pudo saber quién habló.
+- `screen`: `frame` (ruta de la captura), `description` (texto leído en la pantalla:
+  títulos, URL, encabezados) e `visible_ids` (IDs de historia que se leen en pantalla).
+
+Además recibes un **catálogo de historias conocidas** (`story_id` y `title`) de reuniones
+anteriores. Puede estar vacío.
 
 Un evento dura hasta que empieza el siguiente del mismo tipo: la pantalla sigue
 mostrando lo mismo hasta que aparece otro evento de pantalla.
@@ -36,8 +41,22 @@ mostrando lo mismo hasta que aparece otro evento de pantalla.
    para asignarle un tema que nadie relacionó con ella.
 5. Los saludos de apertura y la despedida no pertenecen a ninguna historia y no
    hace falta reportarlos en `unassigned`.
-6. El ID de una historia tiene la forma `HU-<número>`. Usa el número que se dice o
-   se ve en la reunión. Si se dice "la 7", el ID es `HU-7`.
+6. **Formato del ID.** Hay dos formatos: el número de Azure DevOps (`123456`) y
+   `HU-<número>`. Escríbelo sin prefijos: "User Story 123456", "historia 123456" o
+   "#123456" se escriben `123456`. Si la reunión usa el formato HU y se dice "la 7", el
+   ID es `HU-7`.
+7. **El título de la reunión cuenta.** Si `meeting_title` nombra una historia
+   (por ejemplo "Entrega User Story 123456 ..."), la reunión trata de ella aunque nadie
+   diga el número en voz alta: asigna a esa historia los tramos donde se habla de su
+   contenido. Los temas que claramente no tienen que ver con ella van a otra historia o
+   a `unassigned`.
+8. **Historias del catálogo por tema.** Si se habla de una historia del catálogo sin
+   decir su ID, sin verse en pantalla y sin estar en el título, puedes asignarla por el
+   tema (lo que se discute coincide con su `title`). En ese caso usa un `id_confidence`
+   menor a 0.7 y explica la relación en `confidence_reason`: quedará para revisión
+   humana.
+9. **Nunca inventes un ID** que no se diga, no se vea, no esté en el título ni en el
+   catálogo: si no sabes a qué historia pertenece un tramo, va a `unassigned`.
 
 ## Qué extraer por historia
 
