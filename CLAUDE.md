@@ -120,12 +120,13 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
 - Python 3.12, `uv` para dependencias. Nunca `pip install` directo.
 - **El código se escribe en inglés** (regla del equipo, buena práctica): nombres de variables,
   funciones, clases, módulos, carpetas y archivos; comentarios y docstrings; nombres de pruebas;
-  campos de los contratos y del JSON que intercambian las capas; tablas y columnas de Postgres.
+  campos de los contratos y del JSON que intercambian las capas; tablas y columnas de Postgres;
+  nombres de ramas de git (`feat/mp4-processing`, no `feat/procesamiento-mp4`).
 - **En español solo lo que ve o usa la persona**: mensajes de la CLI y de errores, textos de la
   web, logs, los comandos y opciones de la CLI (`qa preprocesar --reunion`) y las variables
   `QA_*`. Los campos de `config.py` van en inglés y se mapean a su `QA_*` con alias.
 - `web-videos/` es otro servicio y no se rige por esta regla.
-- Mientras dura la migración (rama `refactor/codigo-en-ingles`) conviven los dos idiomas; el
+- Mientras dura la migración (rama `refactor/code-in-english`) conviven los dos idiomas; el
   código nuevo se escribe ya en inglés.
 - Comentar el *porqué* de las decisiones de arquitectura, no el *qué* evidente.
 - Tipos completos; mypy en modo estricto debe pasar.
