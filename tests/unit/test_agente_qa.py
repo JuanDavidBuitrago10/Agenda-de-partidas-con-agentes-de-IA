@@ -356,3 +356,80 @@ def test_agente_y_herramientas_no_escriben(modulo: object) -> None:
         "write_bytes",
     }
     assert not usados & prohibidos
+
+
+# --- Modo asíncrono (langgraph dev / Studio usa astream) -------------------------------------
+
+
+def correr_async(modelo: ModeloGuionado, max_rondas: int = 6, reintentos: int = 0) -> Any:
+    import asyncio
+
+    agente = qa.construir_agente(
+        modelo,
+        herramientas_falsas([]),
+        sin_base,
+        "emb-1",
+        max_rondas,
+        reintentos,
+        lector_marcas=lambda: marcas(modelos=["otro-modelo"]),
+    )
+    return asyncio.run(
+        agente.ainvoke({"messages": [HumanMessage(content="¿Qué casos tiene la HU-7?")]})
+    )
+
+
+@pytest.mark.parametrize("reintentos", [0, 1])
+def test_en_modo_asincrono_corre_los_siete_componentes(reintentos: int) -> None:
+    # Regresión: sin awrap_model_call/awrap_tool_call, Studio fallaba con NotImplementedError.
+    modelo = ModeloGuionado(
+        [pedir("obtener_historia", {"historia_id": "HU-7"}, "a"), pedir("no_existe", {}, "b")],
+        "Listo.",
+        plan={"pasos": [{"herramienta": "obtener_historia", "proposito": "ver la HU-7"}]},
+    )
+    estado = correr_async(modelo, reintentos=reintentos)
+
+    assert estado["messages"][-1].content == "Listo."
+    assert estado["objetivo"].pregunta == "¿Qué casos tiene la HU-7?"  # Goal
+    assert estado["percepcion"].historias_mencionadas == ["HU-7"]  # Sense
+    assert estado["alertas"]  # Coordinate
+    assert estado["plan"].pasos[0].herramienta == "obtener_historia"  # Plan
+    usadas = estado["herramientas_usadas"]  # Act
+    assert [u.nombre for u in usadas] == ["obtener_historia", "no_existe"]
+    assert usadas[0].error is None and usadas[1].error
+    sistema = str(modelo.llamadas[1][0].content)  # Reason
+    assert "1. `obtener_historia`: ver la HU-7" in sistema
+    assert "## Lo observado hasta ahora" in sistema
+
+
+def test_en_modo_asincrono_la_ultima_ronda_no_ofrece_herramientas() -> None:
+    modelo = ModeloGuionado([pedir("buscar", {"texto": "x"})], "Con lo que hay.")
+    estado = correr_async(modelo, max_rondas=2)
+    assert modelo.herramientas_ofrecidas == [NOMBRES, []]
+    assert estado["rondas"] == 2
+
+
+def test_en_modo_asincrono_la_memoria_filtra_turnos_pasados() -> None:
+    import asyncio
+
+    modelo = ModeloGuionado("Ok.")
+    agente = qa.construir_agente(
+        modelo, herramientas_falsas([]), sin_base, "emb-1", 6, lector_marcas=marcas
+    )
+    asyncio.run(
+        agente.ainvoke(
+            {
+                "messages": [
+                    HumanMessage(content="¿Y la HU-3?"),
+                    AIMessage(content="", tool_calls=[pedir("listar_historias", {}, "v")]),
+                    ToolMessage(content="[]", tool_call_id="v"),
+                    AIMessage(content="La HU-3 trata de pagos."),
+                    HumanMessage(content="¿Y la HU-7?"),
+                ]
+            }
+        )
+    )
+    assert [type(m).__name__ for m in modelo.llamadas[0][1:]] == [
+        "HumanMessage",
+        "AIMessage",
+        "HumanMessage",
+    ]
