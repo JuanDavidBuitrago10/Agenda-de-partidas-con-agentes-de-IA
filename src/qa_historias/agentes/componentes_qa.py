@@ -16,16 +16,22 @@ Reason         ``Razonamiento`` (nodo model)   Decide la siguiente acción; tope
 Act            ``Accion`` (nodo tools)         Ejecuta herramientas de solo lectura.
 =============  ==============================  =====================================
 
+Cada gancho tiene versión síncrona y asíncrona (``awrap_*``, ``abefore_agent``):
+la API y la CLI usan ``stream()``, pero ``langgraph dev`` (Studio) ejecuta el
+grafo con ``astream()``, y LangChain exige la versión ``a*`` de los ``wrap_*``.
+La lógica vive en un método auxiliar común para que ambas no se desincronicen.
+
 Frontera agente / código: solo **Plan** y **Reason** llaman al modelo. Los demás
 componentes son código determinista: preparan lo que el modelo ve, ponen los
 límites y registran lo que pasó. Ninguno escribe en la base: la coordinación es
 de **lectura** de marcas que dejó el pipeline (ver ``MarcasDelEntorno``).
 """
 
+import asyncio
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal, NotRequired
 
@@ -173,11 +179,8 @@ class Memoria(AgentMiddleware[EstadoQA, Any]):
 
     state_schema = EstadoQA
 
-    def wrap_model_call(
-        self,
-        request: ModelRequest[Any],
-        handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
-    ) -> ModelCallResult[Any]:
+    @staticmethod
+    def _recordar(request: ModelRequest[Any]) -> ModelRequest[Any]:
         mensajes = request.messages
         inicio = _inicio_turno(mensajes)
         previos = [
@@ -186,7 +189,21 @@ class Memoria(AgentMiddleware[EstadoQA, Any]):
             if isinstance(m, HumanMessage)
             or (isinstance(m, AIMessage) and not m.tool_calls and texto_de(m))
         ]
-        return handler(request.override(messages=[*previos, *mensajes[inicio:]]))
+        return request.override(messages=[*previos, *mensajes[inicio:]])
+
+    def wrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
+    ) -> ModelCallResult[Any]:
+        return handler(self._recordar(request))
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
+    ) -> ModelCallResult[Any]:
+        return await handler(self._recordar(request))
 
 
 # --- Goal --------------------------------------------------------------------------------------
@@ -241,7 +258,13 @@ class Coordinacion(AgentMiddleware[EstadoQA, Any]):
         self._modelo_embeddings = modelo_embeddings
 
     def before_agent(self, state: EstadoQA, runtime: Runtime[Any]) -> dict[str, Any] | None:
-        marcas = self._lector_marcas()
+        return self._coordinar(self._lector_marcas())
+
+    async def abefore_agent(self, state: EstadoQA, runtime: Runtime[Any]) -> dict[str, Any] | None:
+        # La lectura es psycopg síncrono: en un hilo para no bloquear el servidor.
+        return self._coordinar(await asyncio.to_thread(self._lector_marcas))
+
+    def _coordinar(self, marcas: MarcasDelEntorno) -> dict[str, Any]:
         alertas: list[str] = []
         if not marcas.reuniones:
             alertas.append("La base no tiene reuniones registradas.")
@@ -329,7 +352,7 @@ class Planificacion(AgentMiddleware[EstadoQA, Any]):
             + f"\n\n## Herramientas disponibles\n\n{catalogo}\n"
         )
 
-    def before_agent(self, state: EstadoQA, runtime: Runtime[Any]) -> dict[str, Any] | None:
+    def _mensajes(self, state: EstadoQA) -> list[BaseMessage]:
         objetivo = state.get("objetivo")
         percepcion = state.get("percepcion") or PercepcionQA()
         marcas = state.get("marcas")
@@ -341,16 +364,29 @@ class Planificacion(AgentMiddleware[EstadoQA, Any]):
                 f"## Marcas del entorno\n\n{resumir_marcas(marcas) if marcas else '(ninguna)'}",
             ]
         )
+        return [SystemMessage(content=self._prompt), HumanMessage(content=contexto)]
+
+    @staticmethod
+    def _validar(crudo: Any) -> PlanQA:
+        return crudo if isinstance(crudo, PlanQA) else PlanQA.model_validate(crudo)
+
+    @staticmethod
+    def _sin_plan(error: Exception) -> dict[str, Any]:
+        log.warning("plan inválido; el agente sigue sin plan", extra={"error": str(error)})
+        return {"plan": PlanQA(nota=f"No se pudo planificar: {error}")}
+
+    def before_agent(self, state: EstadoQA, runtime: Runtime[Any]) -> dict[str, Any] | None:
         try:
-            plan = self._planificador.invoke(
-                [SystemMessage(content=self._prompt), HumanMessage(content=contexto)]
-            )
-            if not isinstance(plan, PlanQA):
-                plan = PlanQA.model_validate(plan)
+            return {"plan": self._validar(self._planificador.invoke(self._mensajes(state)))}
         except (OutputParserException, ValidationError) as error:
-            log.warning("plan inválido; el agente sigue sin plan", extra={"error": str(error)})
-            plan = PlanQA(nota=f"No se pudo planificar: {error}")
-        return {"plan": plan}
+            return self._sin_plan(error)
+
+    async def abefore_agent(self, state: EstadoQA, runtime: Runtime[Any]) -> dict[str, Any] | None:
+        try:
+            crudo = await self._planificador.ainvoke(self._mensajes(state))
+            return {"plan": self._validar(crudo)}
+        except (OutputParserException, ValidationError) as error:
+            return self._sin_plan(error)
 
 
 # --- Reason ------------------------------------------------------------------------------------
@@ -399,11 +435,7 @@ class Razonamiento(AgentMiddleware[EstadoQA, Any]):
             )
         return "\n\n".join(secciones)
 
-    def wrap_model_call(
-        self,
-        request: ModelRequest[Any],
-        handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
-    ) -> ModelCallResult[Any]:
+    def _preparar(self, request: ModelRequest[Any]) -> ModelRequest[Any]:
         estado: EstadoQA = request.state  # type: ignore[assignment]
         ronda = estado.get("rondas") or _rondas_del_turno(request.messages) + 1
         ultima = ronda >= self._max_rondas
@@ -412,8 +444,21 @@ class Razonamiento(AgentMiddleware[EstadoQA, Any]):
         }
         if ultima:
             cambios["tools"] = []
-        resultado: ModelCallResult[Any] = handler(request.override(**cambios))
-        return resultado
+        return request.override(**cambios)
+
+    def wrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
+    ) -> ModelCallResult[Any]:
+        return handler(self._preparar(request))
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
+    ) -> ModelCallResult[Any]:
+        return await handler(self._preparar(request))
 
 
 # --- Act ---------------------------------------------------------------------------------------
@@ -434,7 +479,19 @@ class Accion(AgentMiddleware[EstadoQA, Any]):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], ToolMessage | Command[Any]],
     ) -> ToolMessage | Command[Any]:
-        respuesta = handler(request)
+        return self._registrar(request, handler(request))
+
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    ) -> ToolMessage | Command[Any]:
+        return self._registrar(request, await handler(request))
+
+    @staticmethod
+    def _registrar(
+        request: ToolCallRequest, respuesta: ToolMessage | Command[Any]
+    ) -> ToolMessage | Command[Any]:
         if not isinstance(respuesta, ToolMessage):
             return respuesta
         llamada = request.tool_call
