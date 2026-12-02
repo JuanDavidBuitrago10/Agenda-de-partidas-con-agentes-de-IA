@@ -52,10 +52,10 @@ def test_sin_modelo_configurado_falla_con_mensaje_claro(
 
 
 def test_registro_de_consumo_con_modelo_falso(caplog: pytest.LogCaptureFixture) -> None:
-    registro = RegistroConsumo("qa")
+    record = RegistroConsumo("qa")
     with caplog.at_level(logging.INFO):
-        ModeloGuionado("hola").invoke("pregunta", config={"callbacks": [registro]})
-    [consumo] = registro.consumos
+        ModeloGuionado("hola").invoke("pregunta", config={"callbacks": [record]})
+    [consumo] = record.consumos
     assert (consumo.agente, consumo.modelo) == ("qa", "modelo-falso")
     assert (consumo.tokens_entrada, consumo.tokens_salida) == (100, 50)
     assert consumo.costo_usd is None
@@ -63,7 +63,7 @@ def test_registro_de_consumo_con_modelo_falso(caplog: pytest.LogCaptureFixture) 
 
 
 def test_registro_toma_el_costo_que_informa_openrouter() -> None:
-    registro = RegistroConsumo("estructurador")
+    record = RegistroConsumo("estructurador")
     respuesta = LLMResult(
         generations=[[ChatGeneration(message=AIMessage(content="x"))]],
         llm_output={
@@ -71,8 +71,8 @@ def test_registro_toma_el_costo_que_informa_openrouter() -> None:
             "token_usage": {"prompt_tokens": 12, "completion_tokens": 3, "cost": 0.0042},
         },
     )
-    registro.on_llm_end(respuesta, run_id=uuid.uuid4())
-    [consumo] = registro.consumos
+    record.on_llm_end(respuesta, run_id=uuid.uuid4())
+    [consumo] = record.consumos
     assert consumo.modelo == "proveedor/real"
     assert (consumo.tokens_entrada, consumo.tokens_salida) == (12, 3)
     assert consumo.costo_usd == pytest.approx(0.0042)

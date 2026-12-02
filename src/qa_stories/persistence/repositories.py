@@ -29,142 +29,142 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
 from qa_stories.domain.models import (
-    EventoPantalla,
-    EventoVoz,
-    LineaDeTiempo,
-    RegistroDeHistoria,
-    Tiempo,
-    TramoSinAsignar,
-    segundos_a_tiempo,
-    tiempo_a_segundos,
+    ScreenEvent,
+    StoryRecord,
+    Time,
+    Timeline,
+    UnassignedSpan,
+    VoiceEvent,
+    seconds_to_time,
+    time_to_seconds,
 )
-from qa_stories.domain.validation import RegistroValidado
+from qa_stories.domain.validation import ValidatedRecord
 
 Conexion = psycopg.Connection[tuple[Any, ...]]
-TipoFragmento = Literal["voz", "pantalla", "registro"]
+TipoFragmento = Literal["voice", "screen", "record"]
 
 
 class DatosReunion(BaseModel):
     """Fila de la tabla ``reuniones``."""
 
     id: str
-    fecha: date
+    meeting_date: date
     participantes: list[str]
     ruta_video: str | None = None
     ruta_transcript: str | None = None
 
 
 class Fragmento(BaseModel):
-    tipo: TipoFragmento
-    historia_id: str | None
-    minuto_inicio: Tiempo | None
-    minuto_fin: Tiempo | None
-    texto: str
+    type: TipoFragmento
+    story_id: str | None
+    minuto_inicio: Time | None
+    minuto_fin: Time | None
+    text: str
 
 
 class FragmentoEncontrado(Fragmento):
-    reunion_id: str
-    fecha: date
+    meeting_id: str
+    meeting_date: date
     distancia: float  # coseno: 0 = idéntico, 2 = opuesto
 
 
 class ResumenGuardado(BaseModel):
-    reunion_id: str
+    meeting_id: str
     registros: int
-    en_revision: int
-    eventos: int
+    in_review: int
+    events: int
     fragmentos: int
 
 
 # --- Fragmentos (puro) ----------------------------------------------------------------
 
 
-def _historia_en(t: str, segmentos: list[tuple[int, int, str]]) -> str | None:
+def _historia_en(t: str, segments: list[tuple[int, int, str]]) -> str | None:
     """Historia cuyo segmento ``[inicio, fin)`` contiene ``t``.
 
     Si dos segmentos se solapan gana el que empezó más tarde: es el tema al que
     la conversación acaba de pasar.
     """
-    segundo = tiempo_a_segundos(t)
-    candidatas = [(inicio, hid) for inicio, fin, hid in segmentos if inicio <= segundo < fin]
+    segundo = time_to_seconds(t)
+    candidatas = [(start, hid) for start, end, hid in segments if start <= segundo < end]
     return max(candidatas)[1] if candidatas else None
 
 
 def armar_fragmentos(
-    linea: LineaDeTiempo,
-    registros: list[RegistroValidado],
-    sin_asignar: list[TramoSinAsignar],
+    linea: Timeline,
+    registros: list[ValidatedRecord],
+    unassigned: list[UnassignedSpan],
 ) -> list[Fragmento]:
-    segmentos = [
-        (tiempo_a_segundos(s.inicio), tiempo_a_segundos(s.fin), v.registro.historia_id)
+    segments = [
+        (time_to_seconds(s.start), time_to_seconds(s.end), v.record.story_id)
         for v in registros
-        for s in v.registro.segmentos
+        for s in v.record.segments
     ]
     fragmentos: list[Fragmento] = []
 
-    voces = [e for e in linea.eventos if isinstance(e, EventoVoz)]
-    pantallas = [e for e in linea.eventos if isinstance(e, EventoPantalla)]
+    voces = [e for e in linea.events if isinstance(e, VoiceEvent)]
+    pantallas = [e for e in linea.events if isinstance(e, ScreenEvent)]
     for i, voz in enumerate(voces):
         fragmentos.append(
             Fragmento(
-                tipo="voz",
-                historia_id=_historia_en(voz.t, segmentos),
+                type="voice",
+                story_id=_historia_en(voz.t, segments),
                 minuto_inicio=voz.t,
                 minuto_fin=voces[i + 1].t if i + 1 < len(voces) else voz.t,
-                texto=f"{voz.hablante}: {voz.texto}",
+                text=f"{voz.speaker}: {voz.text}",
             )
         )
     for i, pantalla in enumerate(pantallas):
         fragmentos.append(
             Fragmento(
-                tipo="pantalla",
-                historia_id=_historia_en(pantalla.t, segmentos),
+                type="screen",
+                story_id=_historia_en(pantalla.t, segments),
                 minuto_inicio=pantalla.t,
                 minuto_fin=pantallas[i + 1].t if i + 1 < len(pantallas) else None,
-                texto=f"Pantalla: {pantalla.descripcion}",
+                text=f"Pantalla: {pantalla.description}",
             )
         )
 
     for validado in registros:
-        fragmentos += _fragmentos_de_registro(validado.registro)
+        fragmentos += _fragmentos_de_registro(validado.record)
 
-    for tramo in sin_asignar:
+    for tramo in unassigned:
         fragmentos.append(
             Fragmento(
-                tipo="registro",
-                historia_id=None,
-                minuto_inicio=tramo.inicio,
-                minuto_fin=tramo.fin,
-                texto=(
-                    f"Tramo sin asignar a ninguna historia ({tramo.inicio} a {tramo.fin}), "
-                    f"pendiente de revisar: {tramo.motivo}"
+                type="record",
+                story_id=None,
+                minuto_inicio=tramo.start,
+                minuto_fin=tramo.end,
+                text=(
+                    f"Tramo sin asignar a ninguna historia ({tramo.start} a {tramo.end}), "
+                    f"pendiente de revisar: {tramo.reason}"
                 ),
             )
         )
     return fragmentos
 
 
-def _fragmentos_de_registro(r: RegistroDeHistoria) -> list[Fragmento]:
+def _fragmentos_de_registro(r: StoryRecord) -> list[Fragmento]:
     """Parte un registro en piezas cortas, cada una con el ID y el título de la historia."""
-    inicio = min(r.segmentos, key=lambda s: tiempo_a_segundos(s.inicio)).inicio
-    fin = max(r.segmentos, key=lambda s: tiempo_a_segundos(s.fin)).fin
+    start = min(r.segments, key=lambda s: time_to_seconds(s.start)).start
+    end = max(r.segments, key=lambda s: time_to_seconds(s.end)).end
 
-    def pieza(texto: str, desde: str = inicio, hasta: str = fin) -> Fragmento:
+    def pieza(text: str, desde: str = start, hasta: str = end) -> Fragmento:
         return Fragmento(
-            tipo="registro",
-            historia_id=r.historia_id,
+            type="record",
+            story_id=r.story_id,
             minuto_inicio=desde,
             minuto_fin=hasta,
-            texto=f"{r.historia_id} {r.titulo}. {texto}",
+            text=f"{r.story_id} {r.title}. {text}",
         )
 
-    fragmentos = [pieza(f"Resumen: {r.resumen}")]
-    fragmentos += [pieza(f"Comportamiento esperado: {c}") for c in r.comportamiento_esperado]
+    fragmentos = [pieza(f"Resumen: {r.summary}")]
+    fragmentos += [pieza(f"Comportamiento esperado: {c}") for c in r.expected_behavior]
     fragmentos += [
-        pieza(f"Caso de prueba: {c.descripcion}", c.minuto, c.minuto) for c in r.casos_de_prueba
+        pieza(f"Caso de prueba: {c.description}", c.minute, c.minute) for c in r.test_cases
     ]
-    fragmentos += [pieza(f"Caso borde: {c}") for c in r.casos_borde]
-    fragmentos += [pieza(f"Pregunta abierta: {p}") for p in r.preguntas_abiertas]
+    fragmentos += [pieza(f"Caso borde: {c}") for c in r.edge_cases]
+    fragmentos += [pieza(f"Pregunta abierta: {p}") for p in r.open_questions]
     return fragmentos
 
 
@@ -172,11 +172,11 @@ def _fragmentos_de_registro(r: RegistroDeHistoria) -> list[Fragmento]:
 
 
 def _intervalo(t: str | None) -> timedelta | None:
-    return None if t is None else timedelta(seconds=tiempo_a_segundos(t))
+    return None if t is None else timedelta(seconds=time_to_seconds(t))
 
 
 def _tiempo(intervalo: timedelta | None) -> str | None:
-    return None if intervalo is None else segundos_a_tiempo(int(intervalo.total_seconds()))
+    return None if intervalo is None else seconds_to_time(int(intervalo.total_seconds()))
 
 
 def _guardar_fila_reunion(conexion: Conexion, reunion: DatosReunion) -> None:
@@ -193,7 +193,7 @@ def _guardar_fila_reunion(conexion: Conexion, reunion: DatosReunion) -> None:
         """,
         (
             reunion.id,
-            reunion.fecha,
+            reunion.meeting_date,
             reunion.participantes,
             reunion.ruta_video,
             reunion.ruta_transcript,
@@ -201,19 +201,19 @@ def _guardar_fila_reunion(conexion: Conexion, reunion: DatosReunion) -> None:
     )
 
 
-def _reemplazar_eventos(conexion: Conexion, reunion_id: str, linea: LineaDeTiempo) -> None:
-    conexion.execute("DELETE FROM eventos WHERE reunion_id = %s", (reunion_id,))
+def _reemplazar_eventos(conexion: Conexion, meeting_id: str, linea: Timeline) -> None:
+    conexion.execute("DELETE FROM eventos WHERE reunion_id = %s", (meeting_id,))
     with conexion.cursor() as cursor:
         cursor.executemany(
             "INSERT INTO eventos (reunion_id, t, tipo, datos) VALUES (%s, %s, %s, %s)",
             [
-                (reunion_id, _intervalo(e.t), e.tipo, Jsonb(e.model_dump(mode="json")))
-                for e in linea.eventos
+                (meeting_id, _intervalo(e.t), e.type, Jsonb(e.model_dump(mode="json")))
+                for e in linea.events
             ],
         )
 
 
-def guardar_eventos(conexion: Conexion, reunion: DatosReunion, linea: LineaDeTiempo) -> None:
+def guardar_eventos(conexion: Conexion, reunion: DatosReunion, linea: Timeline) -> None:
     """RF-06: guarda la línea de tiempo en ``eventos`` antes de llamar al agente."""
     with conexion.transaction():
         _guardar_fila_reunion(conexion, reunion)
@@ -223,8 +223,8 @@ def guardar_eventos(conexion: Conexion, reunion: DatosReunion, linea: LineaDeTie
 def guardar_reunion(
     conexion: Conexion,
     reunion: DatosReunion,
-    linea: LineaDeTiempo,
-    registros: list[RegistroValidado],
+    linea: Timeline,
+    registros: list[ValidatedRecord],
     fragmentos: list[Fragmento],
     vectores: list[list[float]],
     modelo_embedding: str,
@@ -247,7 +247,7 @@ def guardar_reunion(
                 INSERT INTO historias (id, titulo) VALUES (%s, %s)
                 ON CONFLICT (id) DO UPDATE SET titulo = EXCLUDED.titulo
                 """,
-                [(v.registro.historia_id, v.registro.titulo) for v in registros],
+                [(v.record.story_id, v.record.title) for v in registros],
             )
             cursor.executemany(
                 """
@@ -256,10 +256,10 @@ def guardar_reunion(
                 """,
                 [
                     (
-                        v.registro.historia_id,
+                        v.record.story_id,
                         reunion.id,
-                        Jsonb(v.registro.model_dump(mode="json")),
-                        v.revision,
+                        Jsonb(v.record.model_dump(mode="json")),
+                        v.needs_review,
                     )
                     for v in registros
                 ],
@@ -274,11 +274,11 @@ def guardar_reunion(
                     (
                         uuid.uuid4(),
                         reunion.id,
-                        f.historia_id,
-                        f.tipo,
+                        f.story_id,
+                        f.type,
                         _intervalo(f.minuto_inicio),
                         _intervalo(f.minuto_fin),
-                        f.texto,
+                        f.text,
                         str(vector),
                         modelo_embedding,
                     )
@@ -287,10 +287,10 @@ def guardar_reunion(
             )
 
     return ResumenGuardado(
-        reunion_id=reunion.id,
+        meeting_id=reunion.id,
         registros=len(registros),
-        en_revision=sum(1 for v in registros if v.revision),
-        eventos=len(linea.eventos),
+        in_review=sum(1 for v in registros if v.needs_review),
+        events=len(linea.events),
         fragmentos=len(fragmentos),
     )
 
@@ -300,9 +300,9 @@ def buscar(
     vector: list[float],
     modelo_embedding: str,
     limite: int = 8,
-    historia_id: str | None = None,
-    reunion_id: str | None = None,
-    tipo: TipoFragmento | None = None,
+    story_id: str | None = None,
+    meeting_id: str | None = None,
+    fragment_type: TipoFragmento | None = None,
 ) -> list[FragmentoEncontrado]:
     """Búsqueda semántica por distancia coseno, con filtros opcionales.
 
@@ -315,15 +315,15 @@ def buscar(
         "modelo": modelo_embedding,
         "limite": limite,
     }
-    if historia_id is not None:
+    if story_id is not None:
         condiciones.append("f.historia_id = %(historia_id)s")
-        parametros["historia_id"] = historia_id
-    if reunion_id is not None:
+        parametros["historia_id"] = story_id
+    if meeting_id is not None:
         condiciones.append("f.reunion_id = %(reunion_id)s")
-        parametros["reunion_id"] = reunion_id
-    if tipo is not None:
+        parametros["reunion_id"] = meeting_id
+    if fragment_type is not None:
         condiciones.append("f.tipo = %(tipo)s")
-        parametros["tipo"] = tipo
+        parametros["tipo"] = fragment_type
 
     consulta = f"""
         SELECT f.tipo, f.historia_id, f.minuto_inicio, f.minuto_fin, f.texto,
@@ -336,13 +336,13 @@ def buscar(
     filas = conexion.execute(consulta, parametros).fetchall()
     return [
         FragmentoEncontrado(
-            tipo=fila[0],
-            historia_id=fila[1],
+            type=fila[0],
+            story_id=fila[1],
             minuto_inicio=_tiempo(fila[2]),
             minuto_fin=_tiempo(fila[3]),
-            texto=fila[4],
-            reunion_id=fila[5],
-            fecha=fila[6],
+            text=fila[4],
+            meeting_id=fila[5],
+            meeting_date=fila[6],
             distancia=float(fila[7]),
         )
         for fila in filas
@@ -356,32 +356,32 @@ def buscar(
 
 class ResumenHistoria(BaseModel):
     id: str
-    titulo: str
+    title: str
     reuniones: list[str]
-    en_revision: bool  # alguno de sus registros está marcado para revisión
+    in_review: bool  # alguno de sus registros está marcado para revisión
 
 
 class RegistroEnReunion(BaseModel):
-    reunion_id: str
-    fecha: date
-    revision: bool
-    registro: RegistroDeHistoria
+    meeting_id: str
+    meeting_date: date
+    needs_review: bool
+    record: StoryRecord
 
 
 class Captura(BaseModel):
-    reunion_id: str
-    fecha: date
-    t: Tiempo | None
+    meeting_id: str
+    meeting_date: date
+    t: Time | None
     frame: str
-    descripcion: str | None
+    description: str | None
 
 
 class ResumenReunion(BaseModel):
     id: str
-    fecha: date
+    meeting_date: date
     participantes: list[str]
     procesada_en: datetime | None
-    historias: list[str]
+    stories: list[str]
     tiene_video: bool
 
 
@@ -398,10 +398,10 @@ def listar_historias(conexion: Conexion) -> list[ResumenHistoria]:
         ORDER BY (substring(h.id FROM 4))::int
         """
     ).fetchall()
-    return [ResumenHistoria(id=f[0], titulo=f[1], reuniones=f[2], en_revision=f[3]) for f in filas]
+    return [ResumenHistoria(id=f[0], title=f[1], reuniones=f[2], in_review=f[3]) for f in filas]
 
 
-def obtener_registros(conexion: Conexion, historia_id: str) -> list[RegistroEnReunion]:
+def obtener_registros(conexion: Conexion, story_id: str) -> list[RegistroEnReunion]:
     """Historial de una historia: un registro por reunión, de la más antigua a la más reciente."""
     filas = conexion.execute(
         """
@@ -410,37 +410,37 @@ def obtener_registros(conexion: Conexion, historia_id: str) -> list[RegistroEnRe
         WHERE r.historia_id = %s
         ORDER BY m.fecha, r.reunion_id
         """,
-        (historia_id,),
+        (story_id,),
     ).fetchall()
     return [
         RegistroEnReunion(
-            reunion_id=f[0],
-            fecha=f[1],
-            revision=f[2],
-            registro=RegistroDeHistoria.model_validate(f[3]),
+            meeting_id=f[0],
+            meeting_date=f[1],
+            needs_review=f[2],
+            record=StoryRecord.model_validate(f[3]),
         )
         for f in filas
     ]
 
 
-def obtener_capturas(conexion: Conexion, historia_id: str) -> list[Captura]:
+def obtener_capturas(conexion: Conexion, story_id: str) -> list[Captura]:
     """Capturas clave de una historia, con su minuto y descripción tomados de ``eventos``."""
     filas = conexion.execute(
         """
-        SELECT r.reunion_id, m.fecha, captura.frame, e.t, e.datos ->> 'descripcion'
+        SELECT r.reunion_id, m.fecha, captura.frame, e.t, e.datos ->> 'description'
         FROM registros_historia r
         JOIN reuniones m ON m.id = r.reunion_id
-        CROSS JOIN LATERAL jsonb_array_elements_text(r.datos -> 'capturas_clave') AS captura(frame)
+        CROSS JOIN LATERAL jsonb_array_elements_text(r.datos -> 'key_screenshots') AS captura(frame)
         LEFT JOIN eventos e
-               ON e.reunion_id = r.reunion_id AND e.tipo = 'pantalla'
+               ON e.reunion_id = r.reunion_id AND e.tipo = 'screen'
               AND e.datos ->> 'frame' = captura.frame
         WHERE r.historia_id = %s
         ORDER BY m.fecha, r.reunion_id, e.t
         """,
-        (historia_id,),
+        (story_id,),
     ).fetchall()
     return [
-        Captura(reunion_id=f[0], fecha=f[1], frame=f[2], t=_tiempo(f[3]), descripcion=f[4])
+        Captura(meeting_id=f[0], meeting_date=f[1], frame=f[2], t=_tiempo(f[3]), description=f[4])
         for f in filas
     ]
 
@@ -460,10 +460,10 @@ def listar_reuniones(conexion: Conexion) -> list[ResumenReunion]:
     return [
         ResumenReunion(
             id=f[0],
-            fecha=f[1],
+            meeting_date=f[1],
             participantes=f[2],
             procesada_en=f[3],
-            historias=f[4],
+            stories=f[4],
             tiene_video=f[5],
         )
         for f in filas
@@ -479,7 +479,7 @@ class MarcasDelEntorno(BaseModel):
     """
 
     reuniones: list[ResumenReunion]
-    historias: list[ResumenHistoria]
+    stories: list[ResumenHistoria]
     tramos_sin_historia: int
     modelos_embedding: list[str]
 
@@ -495,15 +495,15 @@ def marcas_del_entorno(conexion: Conexion) -> MarcasDelEntorno:
     sin_historia, modelos = (0, []) if fila is None else (fila[0], fila[1])
     return MarcasDelEntorno(
         reuniones=listar_reuniones(conexion),
-        historias=listar_historias(conexion),
+        stories=listar_historias(conexion),
         tramos_sin_historia=sin_historia,
         modelos_embedding=[m for m in modelos if m],
     )
 
 
-def ruta_video(conexion: Conexion, reunion_id: str) -> str | None:
+def ruta_video(conexion: Conexion, meeting_id: str) -> str | None:
     fila = conexion.execute(
-        "SELECT ruta_video FROM reuniones WHERE id = %s", (reunion_id,)
+        "SELECT ruta_video FROM reuniones WHERE id = %s", (meeting_id,)
     ).fetchone()
     return None if fila is None else fila[0]
 
@@ -522,7 +522,7 @@ class HerramientaUsada(BaseModel):
 
 class MensajeConversacion(BaseModel):
     rol: Literal["usuario", "asistente"]
-    texto: str
+    text: str
     herramientas: list[HerramientaUsada] = []
     en: datetime
 
@@ -539,7 +539,7 @@ class ResumenConversacion(BaseModel):
     id: uuid.UUID
     creada_en: datetime
     actualizada_en: datetime
-    titulo: str
+    title: str
     mensajes: int
 
 
@@ -553,7 +553,7 @@ def listar_conversaciones(conexion: Conexion, limite: int = 50) -> list[ResumenC
         """
         SELECT id, creada_en,
                coalesce((mensajes -> -1 ->> 'en')::timestamptz, creada_en) AS actualizada_en,
-               mensajes -> 0 ->> 'texto',
+               mensajes -> 0 ->> 'text',
                jsonb_array_length(mensajes)
         FROM conversaciones_qa
         WHERE jsonb_array_length(mensajes) > 0
@@ -564,7 +564,7 @@ def listar_conversaciones(conexion: Conexion, limite: int = 50) -> list[ResumenC
     ).fetchall()
     return [
         ResumenConversacion(
-            id=f[0], creada_en=f[1], actualizada_en=f[2], titulo=f[3] or "", mensajes=f[4]
+            id=f[0], creada_en=f[1], actualizada_en=f[2], title=f[3] or "", mensajes=f[4]
         )
         for f in filas
     ]

@@ -25,7 +25,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
-from qa_stories.domain.models import EventoPantalla
+from qa_stories.domain.models import ScreenEvent
 from qa_stories.ingestion.meet_models import (
     ConferenceRecord,
     ListParticipantsResponse,
@@ -48,7 +48,7 @@ ARCHIVO_TRANSCRIPT = "transcript_entries.json"
 ARCHIVO_FRAMES = "frames.json"
 ARCHIVO_VIDEO = "video.mp4"
 
-_frames_json = TypeAdapter(list[EventoPantalla])
+_frames_json = TypeAdapter(list[ScreenEvent])
 
 
 class ReunionNoEncontrada(LookupError):
@@ -59,16 +59,16 @@ class IdDeReunionInvalido(ValueError):
     """El ID no tiene un formato seguro para usarlo como nombre de carpeta."""
 
 
-def id_corto(reunion_id: str) -> str:
+def id_corto(meeting_id: str) -> str:
     """``conferenceRecords/abc-123`` → ``abc-123``; ``sim-2611`` → ``sim-2611``.
 
     La API identifica la reunión con un nombre de recurso; en disco y en la CLI
     usamos solo el último segmento. Cualquier otra forma (rutas, ``..``,
     espacios) se rechaza en lugar de "arreglarse".
     """
-    corto = reunion_id.strip().rstrip("/").removeprefix(_PREFIJO_RECURSO)
+    corto = meeting_id.strip().rstrip("/").removeprefix(_PREFIJO_RECURSO)
     if not _PATRON_ID_CORTO.fullmatch(corto):
-        raise IdDeReunionInvalido(f"ID de reunión inválido: {reunion_id!r}")
+        raise IdDeReunionInvalido(f"ID de reunión inválido: {meeting_id!r}")
     return corto
 
 
@@ -84,11 +84,11 @@ class ReunionCruda(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    registro: ConferenceRecord
+    record: ConferenceRecord
     participantes: ListParticipantsResponse
     grabaciones: ListRecordingsResponse
     entradas_transcript: ListTranscriptEntriesResponse
-    frames: list[EventoPantalla] | None = None
+    frames: list[ScreenEvent] | None = None
 
 
 def leer_carpeta_reunion(carpeta: Path) -> ReunionCruda:
@@ -106,7 +106,7 @@ def leer_carpeta_reunion(carpeta: Path) -> ReunionCruda:
 
     ruta_frames = carpeta / ARCHIVO_FRAMES
     return ReunionCruda(
-        registro=ConferenceRecord.model_validate_json(leer(ARCHIVO_REGISTRO)),
+        record=ConferenceRecord.model_validate_json(leer(ARCHIVO_REGISTRO)),
         participantes=ListParticipantsResponse.model_validate_json(leer(ARCHIVO_PARTICIPANTES)),
         grabaciones=ListRecordingsResponse.model_validate_json(leer(ARCHIVO_GRABACIONES)),
         entradas_transcript=ListTranscriptEntriesResponse.model_validate_json(
@@ -124,7 +124,7 @@ class ReunionDeGrabacion(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    reunion_id: str
+    meeting_id: str
     datos: ReunionCruda
 
     @property
@@ -133,8 +133,8 @@ class ReunionDeGrabacion(BaseModel):
 
 
 class GrabacionOmitida(BaseModel):
-    reunion_id: str
-    motivo: str
+    meeting_id: str
+    reason: str
 
 
 class Division(BaseModel):
@@ -183,12 +183,12 @@ def dividir_por_grabacion(id_llamada: str, llamada: ReunionCruda) -> Division:
     for posicion, grabacion in enumerate(
         ordenar_grabaciones(llamada.grabaciones.recordings), start=1
     ):
-        reunion_id = id_de_grabacion(corto, posicion)
+        meeting_id = id_de_grabacion(corto, posicion)
         if grabacion.state != "FILE_GENERATED" or grabacion.end_time is None:
             omitidas.append(
                 GrabacionOmitida(
-                    reunion_id=reunion_id,
-                    motivo=f"la grabación aún no está lista (estado {grabacion.state})",
+                    meeting_id=meeting_id,
+                    reason=f"la grabación aún no está lista (estado {grabacion.state})",
                 )
             )
             continue
@@ -196,7 +196,7 @@ def dividir_por_grabacion(id_llamada: str, llamada: ReunionCruda) -> Division:
         asignadas.update(e.name for e in propias)
         reuniones.append(
             ReunionDeGrabacion(
-                reunion_id=reunion_id,
+                meeting_id=meeting_id,
                 datos=llamada.model_copy(
                     update={
                         "grabaciones": ListRecordingsResponse(recordings=[grabacion]),

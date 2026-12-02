@@ -39,7 +39,7 @@ from typing import Any, Literal
 from langchain_core.tools import BaseTool, tool
 from pydantic import BaseModel, ConfigDict, Field
 
-from qa_stories.domain.models import PATRON_HISTORIA_ID
+from qa_stories.domain.models import STORY_ID_PATTERN
 from qa_stories.persistence import repositories
 from qa_stories.persistence.embeddings import GeneradorEmbeddings
 from qa_stories.persistence.repositories import Conexion, HerramientaUsada, MarcasDelEntorno
@@ -71,16 +71,16 @@ class ArgsListarHistorias(_Args):
 
 
 class ArgsHistoria(_Args):
-    historia_id: str = Field(pattern=PATRON_HISTORIA_ID, description="ID como HU-20")
+    story_id: str = Field(pattern=STORY_ID_PATTERN, description="ID como HU-20")
 
 
 class ArgsBuscar(_Args):
-    texto: str = Field(min_length=1, description="Qué buscar, en lenguaje natural")
-    historia_id: str | None = Field(
-        default=None, pattern=PATRON_HISTORIA_ID, description="Limitar a una historia"
+    text: str = Field(min_length=1, description="Qué buscar, en lenguaje natural")
+    story_id: str | None = Field(
+        default=None, pattern=STORY_ID_PATTERN, description="Limitar a una historia"
     )
-    reunion_id: str | None = Field(default=None, description="Limitar a una reunión")
-    tipo: Literal["voz", "pantalla", "registro"] | None = Field(
+    meeting_id: str | None = Field(default=None, description="Limitar a una reunión")
+    fragment_type: Literal["voice", "screen", "record"] | None = Field(
         default=None,
         description="voz: lo dicho; pantalla: lo mostrado; registro: resumen y casos por historia",
     )
@@ -142,16 +142,16 @@ def crear_herramientas(fabrica: FabricaConexion, embeddings: GeneradorEmbeddings
         return _resultado("listar_historias", ArgsListarHistorias(), datos)
 
     @tool("obtener_historia", args_schema=ArgsHistoria, response_format="content_and_artifact")
-    def obtener_historia(historia_id: str) -> Resultado:
+    def obtener_historia(story_id: str) -> Resultado:
         """Devuelve el registro completo de una historia en cada reunión: segmentos, resumen,
         comportamiento esperado, casos de prueba con su minuto, casos borde, preguntas
         abiertas, confianza y si está marcado para revisión."""
-        args = ArgsHistoria(historia_id=historia_id)
+        args = ArgsHistoria(story_id=story_id)
         registros = en_solo_lectura(
-            fabrica, lambda c: repositories.obtener_registros(c, args.historia_id)
+            fabrica, lambda c: repositories.obtener_registros(c, args.story_id)
         )
         datos: dict[str, Any] = {
-            "historia_id": args.historia_id,
+            "historia_id": args.story_id,
             "registros": [r.model_dump(mode="json") for r in registros],
         }
         if not registros:
@@ -160,20 +160,24 @@ def crear_herramientas(fabrica: FabricaConexion, embeddings: GeneradorEmbeddings
 
     @tool("buscar", args_schema=ArgsBuscar, response_format="content_and_artifact")
     def buscar(
-        texto: str,
-        historia_id: str | None = None,
-        reunion_id: str | None = None,
-        tipo: Literal["voz", "pantalla", "registro"] | None = None,
+        text: str,
+        story_id: str | None = None,
+        meeting_id: str | None = None,
+        fragment_type: Literal["voice", "screen", "record"] | None = None,
         limite: int = 8,
     ) -> Resultado:
         """Búsqueda semántica en lo dicho y mostrado en las reuniones (y en los tramos que no
         se asignaron a ninguna historia). Devuelve fragmentos con reunión, fecha, minuto e
         historia (null si no se asignó a ninguna)."""
         args = ArgsBuscar(
-            texto=texto, historia_id=historia_id, reunion_id=reunion_id, tipo=tipo, limite=limite
+            text=text,
+            story_id=story_id,
+            meeting_id=meeting_id,
+            fragment_type=fragment_type,
+            limite=limite,
         )
         # El vector se calcula fuera de la transacción: es una llamada de red.
-        vector = embeddings.generar_consulta(args.texto)
+        vector = embeddings.generar_consulta(args.text)
         encontrados = en_solo_lectura(
             fabrica,
             lambda c: repositories.buscar(
@@ -181,20 +185,20 @@ def crear_herramientas(fabrica: FabricaConexion, embeddings: GeneradorEmbeddings
                 vector,
                 embeddings.modelo,
                 limite=args.limite,
-                historia_id=args.historia_id,
-                reunion_id=args.reunion_id,
-                tipo=args.tipo,
+                story_id=args.story_id,
+                meeting_id=args.meeting_id,
+                fragment_type=args.fragment_type,
             ),
         )
         return _resultado("buscar", args, [f.model_dump(mode="json") for f in encontrados])
 
     @tool("ver_capturas", args_schema=ArgsHistoria, response_format="content_and_artifact")
-    def ver_capturas(historia_id: str) -> Resultado:
+    def ver_capturas(story_id: str) -> Resultado:
         """Lista las capturas de pantalla clave de una historia, con reunión, minuto y
         descripción."""
-        args = ArgsHistoria(historia_id=historia_id)
+        args = ArgsHistoria(story_id=story_id)
         capturas = en_solo_lectura(
-            fabrica, lambda c: repositories.obtener_capturas(c, args.historia_id)
+            fabrica, lambda c: repositories.obtener_capturas(c, args.story_id)
         )
         return _resultado("ver_capturas", args, [c.model_dump(mode="json") for c in capturas])
 

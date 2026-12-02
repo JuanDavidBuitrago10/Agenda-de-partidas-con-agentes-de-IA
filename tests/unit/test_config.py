@@ -54,8 +54,8 @@ def test_requerir_falla_con_mensaje_claro() -> None:
 
 def test_env_example_documenta_todos_los_campos() -> None:
     # RNF-02: .env.example completo.
-    texto = (RAIZ / ".env.example").read_text(encoding="utf-8")
-    documentadas = set(re.findall(r"^#?\s*(QA_[A-Z_]+)=", texto, flags=re.MULTILINE))
+    text = (RAIZ / ".env.example").read_text(encoding="utf-8")
+    documentadas = set(re.findall(r"^#?\s*(QA_[A-Z_]+)=", text, flags=re.MULTILINE))
     esperadas = {f"QA_{campo.upper()}" for campo in Configuracion.model_fields}
     assert esperadas <= documentadas, f"Faltan en .env.example: {esperadas - documentadas}"
 
@@ -82,7 +82,7 @@ def test_activar_trazas_respeta_el_entorno(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_env_example_documenta_langsmith() -> None:
-    texto = (RAIZ / ".env.example").read_text(encoding="utf-8")
+    text = (RAIZ / ".env.example").read_text(encoding="utf-8")
     for variable in ("LANGSMITH_TRACING=", "LANGSMITH_API_KEY=", "LANGSMITH_PROJECT="):
-        assert f"\n{variable}" in texto
-    assert "\nLANGSMITH_API_KEY=\n" in texto  # la llave nunca va en el ejemplo
+        assert f"\n{variable}" in text
+    assert "\nLANGSMITH_API_KEY=\n" in text  # la llave nunca va en el ejemplo

@@ -108,9 +108,9 @@ class ModeloGuionado(BaseChatModel):
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
         mensaje = self._siguiente(messages, kwargs.get("herramientas", []))
-        texto = mensaje.text
-        for i in range(0, len(texto), 10):
-            trozo = ChatGenerationChunk(message=AIMessageChunk(content=texto[i : i + 10]))
+        text = mensaje.text
+        for i in range(0, len(text), 10):
+            trozo = ChatGenerationChunk(message=AIMessageChunk(content=text[i : i + 10]))
             if run_manager:
                 run_manager.on_llm_new_token(trozo.text, chunk=trozo)
             yield trozo

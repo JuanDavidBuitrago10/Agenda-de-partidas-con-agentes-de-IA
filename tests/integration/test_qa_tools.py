@@ -50,7 +50,7 @@ def ejecutar(
 def test_esquemas_pydantic_para_el_modelo(herramientas: dict[str, BaseTool]) -> None:
     assert list(herramientas) == ["listar_historias", "obtener_historia", "buscar", "ver_capturas"]
     esquema = herramientas["buscar"].tool_call_schema.model_json_schema()
-    assert esquema["required"] == ["texto"]
+    assert esquema["required"] == ["text"]
     assert herramientas["buscar"].args_schema is not None
     completo = herramientas["buscar"].args_schema.model_json_schema()  # type: ignore[union-attr]
     assert completo["additionalProperties"] is False
@@ -58,62 +58,65 @@ def test_esquemas_pydantic_para_el_modelo(herramientas: dict[str, BaseTool]) -> 
 
 
 def test_listar_historias(herramientas: dict[str, BaseTool]) -> None:
-    datos, registro = ejecutar(herramientas, "listar_historias")
+    datos, record = ejecutar(herramientas, "listar_historias")
     assert [h["id"] for h in datos] == ["HU-18", "HU-20", "HU-21"]
     assert datos[0]["reuniones"] == ["sim-2611"]
-    assert registro.resultados == 3
+    assert record.resultados == 3
 
 
 def test_obtener_historia(herramientas: dict[str, BaseTool]) -> None:
-    datos, registro = ejecutar(herramientas, "obtener_historia", historia_id="HU-18")
+    datos, record = ejecutar(herramientas, "obtener_historia", story_id="HU-18")
     [unico] = datos["registros"]
-    assert unico["reunion_id"] == "sim-2611"
-    assert unico["revision"] is False
-    minutos = [c["minuto"] for c in unico["registro"]["casos_de_prueba"]]
+    assert unico["meeting_id"] == "sim-2611"
+    assert unico["needs_review"] is False
+    minutos = [c["minute"] for c in unico["record"]["test_cases"]]
     assert "00:09:05" in minutos
-    assert registro.resultados == 1
+    assert record.resultados == 1
 
 
 def test_obtener_historia_inexistente(herramientas: dict[str, BaseTool]) -> None:
-    datos, registro = ejecutar(herramientas, "obtener_historia", historia_id="HU-99")
+    datos, record = ejecutar(herramientas, "obtener_historia", story_id="HU-99")
     assert datos["registros"] == []
     assert "no está" in datos["nota"]
-    assert registro.resultados == 0
+    assert record.resultados == 0
 
 
 def test_buscar_con_filtros(herramientas: dict[str, BaseTool]) -> None:
-    datos, registro = ejecutar(
-        herramientas, "buscar", texto="límite de filas", historia_id="HU-21", limite=3
+    datos, record = ejecutar(
+        herramientas, "buscar", text="límite de filas", story_id="HU-21", limite=3
     )
     assert len(datos) == 3
-    assert {d["historia_id"] for d in datos} == {"HU-21"}
-    assert all("minuto_inicio" in d and d["reunion_id"] == "sim-2611" for d in datos)
-    assert registro.argumentos == {"texto": "límite de filas", "historia_id": "HU-21", "limite": 3}
+    assert {d["story_id"] for d in datos} == {"HU-21"}
+    assert all("minuto_inicio" in d and d["meeting_id"] == "sim-2611" for d in datos)
+    assert record.argumentos == {"text": "límite de filas", "story_id": "HU-21", "limite": 3}
 
 
 def test_buscar_encuentra_tramos_sin_asignar(herramientas: dict[str, BaseTool]) -> None:
     datos, _ = ejecutar(
-        herramientas, "buscar", texto="tramo sin asignar pendiente de revisar", tipo="registro"
+        herramientas,
+        "buscar",
+        text="tramo sin asignar pendiente de revisar",
+        fragment_type="record",
     )
-    assert datos[0]["historia_id"] is None
+    assert datos[0]["story_id"] is None
 
 
 def test_ver_capturas(herramientas: dict[str, BaseTool]) -> None:
-    datos, _ = ejecutar(herramientas, "ver_capturas", historia_id="HU-21")
+    datos, _ = ejecutar(herramientas, "ver_capturas", story_id="HU-21")
     assert [(c["frame"], c["t"]) for c in datos] == [
         ("frames/sim-2611/1030.png", "00:10:30"),
         ("frames/sim-2611/1310.png", "00:13:10"),
     ]
-    assert "límite de 50.000 filas" in datos[1]["descripcion"]
+    assert "límite de 50.000 filas" in datos[1]["description"]
 
 
 @pytest.mark.parametrize(
     ("nombre", "argumentos"),
     [
         ("buscar", {}),
-        ("obtener_historia", {"historia_id": "18"}),
-        ("buscar", {"texto": "x", "limite": 500}),
-        ("buscar", {"texto": "x", "tipo": "otro"}),
+        ("obtener_historia", {"story_id": "18"}),
+        ("buscar", {"text": "x", "limite": 500}),
+        ("buscar", {"text": "x", "fragment_type": "otro"}),
     ],
 )
 def test_argumentos_invalidos_los_rechaza_pydantic(
@@ -128,7 +131,7 @@ def test_argumentos_invalidos_los_rechaza_pydantic(
 def test_marcas_del_entorno(conexion: Conexion, base_con_sim_2611: Path) -> None:
     marcas = leer_marcas(lambda: nullcontext(conexion))
     assert [r.id for r in marcas.reuniones] == ["sim-2611"]
-    assert [h.id for h in marcas.historias] == ["HU-18", "HU-20", "HU-21"]
+    assert [h.id for h in marcas.stories] == ["HU-18", "HU-20", "HU-21"]
     assert marcas.tramos_sin_historia > 0
     assert marcas.modelos_embedding == ["falso-v1"]
 
@@ -160,9 +163,9 @@ def test_herramientas_en_paralelo_sobre_una_conexion_compartida(
 
     fabrica = conexion_compartida(conexion)
     llamadas = [
-        pedir("obtener_historia", {"historia_id": h}, f"c{i}")
+        pedir("obtener_historia", {"story_id": h}, f"c{i}")
         for i, h in enumerate(["HU-18", "HU-20", "HU-21", "HU-18", "HU-20", "HU-21"])
-    ] + [pedir("buscar", {"texto": "límite de filas"}, "b"), pedir("listar_historias", {}, "l")]
+    ] + [pedir("buscar", {"text": "límite de filas"}, "b"), pedir("listar_historias", {}, "l")]
     for _ in range(5):  # una carrera no siempre se da a la primera
         agente = qa.construir_agente(
             ModeloGuionado(llamadas, "Listo."),
@@ -172,8 +175,8 @@ def test_herramientas_en_paralelo_sobre_una_conexion_compartida(
             6,
             0,
         )
-        eventos = list(qa.responder("¿Todo?", [], agente))
-        fin = eventos[-1]
-        assert isinstance(fin, qa.EventoFin)
-        assert len(fin.herramientas) == 8
-        assert all(h.error is None for h in fin.herramientas)
+        events = list(qa.responder("¿Todo?", [], agente))
+        end = events[-1]
+        assert isinstance(end, qa.EventoFin)
+        assert len(end.herramientas) == 8
+        assert all(h.error is None for h in end.herramientas)

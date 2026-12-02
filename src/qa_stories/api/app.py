@@ -126,7 +126,7 @@ ServiciosDep = Annotated[Servicios, Depends(_servicios)]
 
 class HistoriaDetalle(BaseModel):
     id: str
-    titulo: str
+    title: str
     registros: list[RegistroEnReunion]  # uno por reunión, de la más antigua a la más reciente
     capturas: list[Captura]
 
@@ -161,32 +161,32 @@ def crear_app(servicios: Servicios | None = None) -> FastAPI:
     def listar_historias(conexion: ConexionDep) -> list[ResumenHistoria]:
         return repositories.listar_historias(conexion)
 
-    @app.get("/historias/{historia_id}", response_model=HistoriaDetalle, tags=["historias"])
-    def obtener_historia(historia_id: str, conexion: ConexionDep) -> HistoriaDetalle:
-        registros = repositories.obtener_registros(conexion, historia_id)
+    @app.get("/historias/{story_id}", response_model=HistoriaDetalle, tags=["historias"])
+    def obtener_historia(story_id: str, conexion: ConexionDep) -> HistoriaDetalle:
+        registros = repositories.obtener_registros(conexion, story_id)
         if not registros:
-            raise HTTPException(404, f"No existe la historia {historia_id}")
+            raise HTTPException(404, f"No existe la historia {story_id}")
         return HistoriaDetalle(
-            id=historia_id,
-            titulo=registros[-1].registro.titulo,
+            id=story_id,
+            title=registros[-1].record.title,
             registros=registros,
-            capturas=repositories.obtener_capturas(conexion, historia_id),
+            capturas=repositories.obtener_capturas(conexion, story_id),
         )
 
     @app.get("/reuniones", response_model=list[ResumenReunion], tags=["reuniones"])
     def listar_reuniones(conexion: ConexionDep) -> list[ResumenReunion]:
         return repositories.listar_reuniones(conexion)
 
-    @app.get("/reuniones/{reunion_id}/video", tags=["reuniones"])
-    def video(reunion_id: str, conexion: ConexionDep, servicios: ServiciosDep) -> FileResponse:
+    @app.get("/reuniones/{meeting_id}/video", tags=["reuniones"])
+    def video(meeting_id: str, conexion: ConexionDep, servicios: ServiciosDep) -> FileResponse:
         """El MP4 de la reunión. La web enlaza ``/reuniones/<id>/video#t=<segundos>``."""
-        relativa = repositories.ruta_video(conexion, reunion_id)
+        relativa = repositories.ruta_video(conexion, meeting_id)
         if relativa is None:
-            raise HTTPException(404, f"La reunión {reunion_id} no tiene video")
+            raise HTTPException(404, f"La reunión {meeting_id} no tiene video")
         base = servicios.config.dir_datos.resolve()
         ruta = (base / relativa).resolve()
         if not ruta.is_relative_to(base) or not ruta.is_file():
-            raise HTTPException(404, f"No se encontró el video de {reunion_id}")
+            raise HTTPException(404, f"No se encontró el video de {meeting_id}")
         return FileResponse(ruta, media_type="video/mp4")
 
     @app.get("/conversaciones", response_model=list[ResumenConversacion], tags=["chat"])
@@ -250,7 +250,7 @@ def _flujo_chat(
     """Corre el agente, reenvía sus eventos y al final guarda pregunta y respuesta."""
     yield _sse("conversacion", {"id": str(conversacion_id)})
     config = servicios.config
-    pregunta_registrada = MensajeConversacion(rol="usuario", texto=pregunta, en=datetime.now(UTC))
+    pregunta_registrada = MensajeConversacion(rol="usuario", text=pregunta, en=datetime.now(UTC))
     with servicios.conexion() as conexion:
         try:
             embeddings = servicios.embeddings
@@ -269,13 +269,13 @@ def _flujo_chat(
                 pregunta, previos, agente, {"conversacion_id": str(conversacion_id)}
             ):
                 if isinstance(evento, agente_qa.EventoTexto):
-                    yield _sse("texto", {"texto": evento.texto})
+                    yield _sse("texto", {"texto": evento.text})
                 elif isinstance(evento, agente_qa.EventoHerramienta):
                     yield _sse("herramienta", evento.herramienta.model_dump(mode="json"))
                 else:
                     respuesta = MensajeConversacion(
                         rol="asistente",
-                        texto=evento.texto,
+                        text=evento.text,
                         herramientas=evento.herramientas,
                         en=datetime.now(UTC),
                     )
@@ -285,7 +285,7 @@ def _flujo_chat(
                     yield _sse(
                         "fin",
                         {
-                            "texto": evento.texto,
+                            "texto": evento.text,
                             "herramientas": [
                                 h.model_dump(mode="json") for h in evento.herramientas
                             ],
@@ -304,7 +304,7 @@ def _flujo_chat(
                 [
                     pregunta_registrada,
                     MensajeConversacion(
-                        rol="asistente", texto=f"[Error] {mensaje}", en=datetime.now(UTC)
+                        rol="asistente", text=f"[Error] {mensaje}", en=datetime.now(UTC)
                     ),
                 ],
             )

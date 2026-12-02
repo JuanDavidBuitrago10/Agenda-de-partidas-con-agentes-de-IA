@@ -51,8 +51,8 @@ def test_un_mp4_del_servicio_termina_en_la_tabla_eventos(
             "SELECT t::text, tipo, datos FROM eventos WHERE reunion_id = %s ORDER BY t", (ID,)
         ).fetchall()
         reunion = lectura.execute("SELECT fecha FROM reuniones WHERE id = %s", (ID,)).fetchone()
-    assert [(t, tipo, d["hablante"], d["texto"]) for t, tipo, d in filas] == [
-        ("00:00:02", "voz", "Desconocido", "La historia veinte."),
-        ("00:01:05", "voz", "Desconocido", "El botón de pagar."),
+    assert [(t, kind, d["speaker"], d["text"]) for t, kind, d in filas] == [
+        ("00:00:02", "voice", "Desconocido", "La historia veinte."),
+        ("00:01:05", "voice", "Desconocido", "El botón de pagar."),
     ]
     assert reunion is not None and str(reunion[0]) == "2026-11-26"

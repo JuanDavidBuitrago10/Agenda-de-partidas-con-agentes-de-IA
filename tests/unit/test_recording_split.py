@@ -21,14 +21,14 @@ from qa_stories.ingestion.meet_models import ListTranscriptEntriesResponse
 from qa_stories.ingestion.simulated import FuenteSimulada
 
 
-def grabacion(nombre: str, inicio: str, fin: str | None, estado: str = "FILE_GENERATED") -> Any:
+def grabacion(nombre: str, start: str, end: str | None, estado: str = "FILE_GENERATED") -> Any:
     datos: dict[str, Any] = {
         "name": f"conferenceRecords/sim-2611/recordings/{nombre}",
         "state": estado,
-        "startTime": f"2026-11-26T15:{inicio}.000Z",
+        "startTime": f"2026-11-26T15:{start}.000Z",
     }
-    if fin is not None:
-        datos["endTime"] = f"2026-11-26T15:{fin}.000Z"
+    if end is not None:
+        datos["endTime"] = f"2026-11-26T15:{end}.000Z"
     return datos
 
 
@@ -52,7 +52,7 @@ def test_ids_de_grabacion_estables() -> None:
 
 def test_una_grabacion_conserva_todo(dir_sim_2611: Path) -> None:
     division = dividir_por_grabacion("sim-2611", leer_carpeta_reunion(dir_sim_2611))
-    assert [r.reunion_id for r in division.reuniones] == ["sim-2611"]
+    assert [r.meeting_id for r in division.reuniones] == ["sim-2611"]
     unica = division.reuniones[0].datos
     assert len(unica.entradas_transcript.transcript_entries) == 30
     assert unica.frames is not None and len(unica.frames) == 10
@@ -69,7 +69,7 @@ def test_dos_grabaciones_reparten_el_transcript(fixtures: Path) -> None:
     division = dividir_por_grabacion("sim-2611", leer_carpeta_reunion(fixtures / "sim-2611"))
 
     primera, segunda = division.reuniones
-    assert (primera.reunion_id, segunda.reunion_id) == ("sim-2611", "sim-2611-rec-2")
+    assert (primera.meeting_id, segunda.meeting_id) == ("sim-2611", "sim-2611-rec-2")
     assert primera.grabacion.name.endswith("rec-a")
     entradas_1 = primera.datos.entradas_transcript.transcript_entries
     entradas_2 = segunda.datos.entradas_transcript.transcript_entries
@@ -99,9 +99,9 @@ def test_grabacion_no_lista_se_omite_sin_cambiar_la_numeracion(fixtures: Path) -
         grabacion("rec-b", "10:10", "18:40"),
     )
     division = dividir_por_grabacion("sim-2611", leer_carpeta_reunion(fixtures / "sim-2611"))
-    assert [r.reunion_id for r in division.reuniones] == ["sim-2611-rec-2"]
-    assert [o.reunion_id for o in division.omitidas] == ["sim-2611"]
-    assert "STARTED" in division.omitidas[0].motivo
+    assert [r.meeting_id for r in division.reuniones] == ["sim-2611-rec-2"]
+    assert [o.meeting_id for o in division.omitidas] == ["sim-2611"]
+    assert "STARTED" in division.omitidas[0].reason
 
 
 def test_ingesta_crea_una_carpeta_por_grabacion(fixtures: Path, tmp_path: Path) -> None:
@@ -115,7 +115,7 @@ def test_ingesta_crea_una_carpeta_por_grabacion(fixtures: Path, tmp_path: Path) 
 
     resultado = pipeline.ingerir(FuenteSimulada(fixtures), "sim-2611", dir_datos)
 
-    assert [r.reunion_id for r in resultado.reuniones] == ["sim-2611", "sim-2611-rec-2"]
+    assert [r.meeting_id for r in resultado.reuniones] == ["sim-2611", "sim-2611-rec-2"]
     primera = dir_datos / "reuniones" / "sim-2611"
     segunda = dir_datos / "reuniones" / "sim-2611-rec-2"
     assert (primera / ARCHIVO_VIDEO).is_file()

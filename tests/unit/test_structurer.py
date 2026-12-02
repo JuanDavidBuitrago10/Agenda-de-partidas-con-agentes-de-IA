@@ -17,7 +17,7 @@ from qa_stories.agents.structurer import (
     cargar_prompt,
     extraer_json,
 )
-from qa_stories.domain.models import LineaDeTiempo
+from qa_stories.domain.models import Timeline
 from qa_stories.ingestion.base import leer_carpeta_reunion
 from qa_stories.preprocessing.timeline import construir_linea_de_tiempo
 
@@ -25,14 +25,14 @@ JSON_VALIDO = json.dumps(reference_output(), ensure_ascii=False)
 
 
 @pytest.fixture
-def linea(dir_sim_2611: Path) -> LineaDeTiempo:
+def linea(dir_sim_2611: Path) -> Timeline:
     reunion = leer_carpeta_reunion(dir_sim_2611)
     assert reunion.frames is not None
     return construir_linea_de_tiempo("sim-2611", reunion, reunion.frames, ZoneInfo("UTC"))
 
 
 def correr(
-    linea: LineaDeTiempo, modelo: ModeloGuionado, max_intentos: int = 2
+    linea: Timeline, modelo: ModeloGuionado, max_intentos: int = 2
 ) -> structurer.SalidaCrudaEstructurador:
     return structurer.estructurar(linea, modelo, max_intentos)
 
@@ -47,7 +47,7 @@ def test_prompt_vive_en_su_archivo() -> None:
 
 def test_prompt_incluye_el_esquema_del_contrato() -> None:
     prompt = cargar_prompt()
-    for campo in ("historia_id", "segmentos", "casos_de_prueba", "sin_asignar", "confianza_id"):
+    for campo in ("story_id", "segments", "test_cases", "unassigned", "id_confidence"):
         assert campo in prompt
     assert '"additionalProperties": false' in prompt  # extra="forbid" llega al modelo
 
@@ -59,7 +59,7 @@ def test_prompt_no_filtra_respuestas_de_la_reunion_de_prueba() -> None:
         assert pista not in prompt
 
 
-def test_envia_la_linea_de_tiempo_completa(linea: LineaDeTiempo) -> None:
+def test_envia_la_linea_de_tiempo_completa(linea: Timeline) -> None:
     modelo = ModeloGuionado(JSON_VALIDO)
     correr(linea, modelo)
     sistema, usuario = modelo.llamadas[0]
@@ -71,7 +71,7 @@ def test_envia_la_linea_de_tiempo_completa(linea: LineaDeTiempo) -> None:
 # --- Respuesta ---------------------------------------------------------------------------
 
 
-def test_devuelve_el_json_sin_validar(linea: LineaDeTiempo) -> None:
+def test_devuelve_el_json_sin_validar(linea: Timeline) -> None:
     salida = correr(linea, ModeloGuionado(JSON_VALIDO))
     assert json.loads(salida.json_texto) == reference_output()
     assert salida.intentos == 1
@@ -81,12 +81,12 @@ def test_devuelve_el_json_sin_validar(linea: LineaDeTiempo) -> None:
     assert (salida.consumo[0].tokens_entrada, salida.consumo[0].tokens_salida) == (100, 50)
 
 
-def test_acepta_json_envuelto_en_bloque_de_codigo(linea: LineaDeTiempo) -> None:
+def test_acepta_json_envuelto_en_bloque_de_codigo(linea: Timeline) -> None:
     salida = correr(linea, ModeloGuionado(f"```json\n{JSON_VALIDO}\n```"))
     assert json.loads(salida.json_texto) == reference_output()
 
 
-def test_reintenta_una_vez_si_no_es_json(linea: LineaDeTiempo) -> None:
+def test_reintenta_una_vez_si_no_es_json(linea: Timeline) -> None:
     modelo = ModeloGuionado("Claro, aquí está el resultado: {", JSON_VALIDO)
     salida = correr(linea, modelo)
     assert salida.intentos == 2
@@ -97,32 +97,32 @@ def test_reintenta_una_vez_si_no_es_json(linea: LineaDeTiempo) -> None:
     assert "no es JSON válido" in str(reintento[-1].content)
 
 
-def test_falla_con_error_claro_tras_dos_respuestas_invalidas(linea: LineaDeTiempo) -> None:
+def test_falla_con_error_claro_tras_dos_respuestas_invalidas(linea: Timeline) -> None:
     modelo = ModeloGuionado("no es json", "tampoco")
     with pytest.raises(RespuestaNoJson, match="2 intentos"):
         correr(linea, modelo)
     assert len(modelo.llamadas) == 2  # no hay tercer intento
 
 
-def test_los_intentos_son_configurables(linea: LineaDeTiempo) -> None:
+def test_los_intentos_son_configurables(linea: Timeline) -> None:
     modelo = ModeloGuionado("uno", "dos", JSON_VALIDO)
     assert correr(linea, modelo, max_intentos=3).intentos == 3
     with pytest.raises(RespuestaNoJson, match="1 intentos"):
         correr(linea, ModeloGuionado("nada"), max_intentos=1)
 
 
-def test_reintenta_fallos_transitorios_del_proveedor(linea: LineaDeTiempo) -> None:
+def test_reintenta_fallos_transitorios_del_proveedor(linea: Timeline) -> None:
     modelo = ModeloGuionado(_caida(), JSON_VALIDO)
     salida = structurer.estructurar(linea, modelo, 2, max_reintentos_llm=1)
     assert salida.intentos == 1  # el reintento transitorio no cuenta como intento de JSON
 
 
-def test_error_del_proveedor_sin_reintentos(linea: LineaDeTiempo) -> None:
+def test_error_del_proveedor_sin_reintentos(linea: Timeline) -> None:
     with pytest.raises(ErrorDelModelo, match="estructurador"):
         correr(linea, ModeloGuionado(_caida()))
 
 
-def test_respuesta_vacia_es_error_del_modelo(linea: LineaDeTiempo) -> None:
+def test_respuesta_vacia_es_error_del_modelo(linea: Timeline) -> None:
     with pytest.raises(ErrorDelModelo, match="vacía"):
         correr(linea, ModeloGuionado("   "))
 
@@ -135,7 +135,7 @@ def _caida() -> Exception:
 
 
 @pytest.mark.parametrize(
-    ("texto", "esperado"),
+    ("text", "esperado"),
     [
         ('{"a": 1}', '{"a": 1}'),
         ('  {"a": 1}\n', '{"a": 1}'),
@@ -143,14 +143,14 @@ def _caida() -> Exception:
         ('```json\n{"a": 1}\n```', '{"a": 1}'),
     ],
 )
-def test_extraer_json(texto: str, esperado: str) -> None:
-    assert extraer_json(texto) == esperado
+def test_extraer_json(text: str, esperado: str) -> None:
+    assert extraer_json(text) == esperado
 
 
-@pytest.mark.parametrize("texto", ["", "Aquí tienes: {}", '{"a": 1} y algo más'])
-def test_extraer_json_rechaza(texto: str) -> None:
+@pytest.mark.parametrize("text", ["", "Aquí tienes: {}", '{"a": 1} y algo más'])
+def test_extraer_json_rechaza(text: str) -> None:
     with pytest.raises(ValueError):
-        extraer_json(texto)
+        extraer_json(text)
 
 
 # --- Frontera agente / código ----------------------------------------------------------------

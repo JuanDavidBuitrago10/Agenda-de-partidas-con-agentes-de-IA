@@ -59,7 +59,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 from pydantic import BaseModel, Field, ValidationError
 
-from qa_stories.domain.models import PATRON_HISTORIA_ID
+from qa_stories.domain.models import STORY_ID_PATTERN
 from qa_stories.persistence.repositories import HerramientaUsada, MarcasDelEntorno
 
 log = logging.getLogger(__name__)
@@ -72,10 +72,10 @@ NombreHerramienta = Literal["listar_historias", "obtener_historia", "buscar", "v
 
 # El patrón del dominio está anclado (^…$) para validar un ID completo; aquí se
 # buscan IDs dentro de un texto libre.
-_ID_HISTORIA = re.compile(PATRON_HISTORIA_ID.removeprefix("^").removesuffix("$"), re.IGNORECASE)
+_ID_HISTORIA = re.compile(STORY_ID_PATTERN.removeprefix("^").removesuffix("$"), re.IGNORECASE)
 _PISTAS_TIPO: dict[str, re.Pattern[str]] = {
-    "pantalla": re.compile(r"pantalla|mostr|captura|vista|se ve", re.IGNORECASE),
-    "voz": re.compile(r"dij|habl|coment|mencion|explic", re.IGNORECASE),
+    "screen": re.compile(r"pantalla|mostr|captura|vista|se ve", re.IGNORECASE),
+    "voice": re.compile(r"dij|habl|coment|mencion|explic", re.IGNORECASE),
 }
 
 
@@ -134,9 +134,9 @@ def texto_de(mensaje: BaseMessage) -> str:
 
 def _inicio_turno(mensajes: list[AnyMessage]) -> int:
     """Índice de la última pregunta del usuario: ahí empieza el turno actual."""
-    for indice in range(len(mensajes) - 1, -1, -1):
-        if isinstance(mensajes[indice], HumanMessage):
-            return indice
+    for index in range(len(mensajes) - 1, -1, -1):
+        if isinstance(mensajes[index], HumanMessage):
+            return index
     return 0
 
 
@@ -147,13 +147,13 @@ def _rondas_del_turno(mensajes: list[AnyMessage]) -> int:
 
 def resumir_marcas(marcas: MarcasDelEntorno) -> str:
     lineas = [
-        f"- Reunión {r.id} ({r.fecha}): historias {', '.join(r.historias) or 'ninguna'}"
+        f"- Reunión {r.id} ({r.meeting_date}): historias {', '.join(r.stories) or 'ninguna'}"
         for r in marcas.reuniones
     ]
     lineas += [
-        f"- {h.id}: {h.titulo} (reuniones: {', '.join(h.reuniones)})"
-        + (" [revisión]" if h.en_revision else "")
-        for h in marcas.historias
+        f"- {h.id}: {h.title} (reuniones: {', '.join(h.reuniones)})"
+        + (" [revisión]" if h.in_review else "")
+        for h in marcas.stories
     ]
     lineas.append(f"- Tramos sin historia asignada: {marcas.tramos_sin_historia}")
     return "\n".join(lineas)
@@ -182,14 +182,14 @@ class Memoria(AgentMiddleware[EstadoQA, Any]):
     @staticmethod
     def _recordar(request: ModelRequest[Any]) -> ModelRequest[Any]:
         mensajes = request.messages
-        inicio = _inicio_turno(mensajes)
+        start = _inicio_turno(mensajes)
         previos = [
             m
-            for m in mensajes[:inicio]
+            for m in mensajes[:start]
             if isinstance(m, HumanMessage)
             or (isinstance(m, AIMessage) and not m.tool_calls and texto_de(m))
         ]
-        return request.override(messages=[*previos, *mensajes[inicio:]])
+        return request.override(messages=[*previos, *mensajes[start:]])
 
     def wrap_model_call(
         self,
@@ -274,7 +274,7 @@ class Coordinacion(AgentMiddleware[EstadoQA, Any]):
                 f"búsqueda usa {self._modelo_embeddings}: `buscar` no encontrará resultados. "
                 "Usa listar_historias y obtener_historia."
             )
-        if any(h.en_revision for h in marcas.historias):
+        if any(h.in_review for h in marcas.stories):
             alertas.append("Hay historias con registros marcados para revisión.")
         return {"marcas": marcas, "alertas": alertas}
 
@@ -499,11 +499,11 @@ class Accion(AgentMiddleware[EstadoQA, Any]):
             return respuesta
         llamada = request.tool_call
         if isinstance(respuesta.artifact, HerramientaUsada):
-            registro = respuesta.artifact
+            record = respuesta.artifact
         else:
-            registro = HerramientaUsada(
+            record = HerramientaUsada(
                 nombre=llamada["name"],
                 argumentos=dict(llamada["args"]),
                 error=texto_de(respuesta) if respuesta.status == "error" else None,
             )
-        return Command(update={"messages": [respuesta], "herramientas_usadas": [registro]})
+        return Command(update={"messages": [respuesta], "herramientas_usadas": [record]})

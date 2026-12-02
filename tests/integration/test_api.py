@@ -43,12 +43,12 @@ def http(url_pruebas: str, base_con_sim_2611: Path) -> TestClient:
     return crear_cliente_http(url_pruebas, base_con_sim_2611)
 
 
-def eventos_sse(texto: str) -> list[tuple[str, Any]]:
-    eventos = []
-    for bloque in texto.strip().split("\n\n"):
+def eventos_sse(text: str) -> list[tuple[str, Any]]:
+    events = []
+    for bloque in text.strip().split("\n\n"):
         lineas = dict(linea.split(": ", 1) for linea in bloque.splitlines())
-        eventos.append((lineas["event"], json.loads(lineas["data"])))
-    return eventos
+        events.append((lineas["event"], json.loads(lineas["data"])))
+    return events
 
 
 # --- Historias y reuniones ---------------------------------------------------------------------
@@ -62,10 +62,10 @@ def test_listar_historias(http: TestClient) -> None:
 
 def test_detalle_de_historia(http: TestClient) -> None:
     detalle = http.get("/historias/HU-18").json()
-    assert detalle["titulo"] == "Recuperar contraseña"
-    [registro] = detalle["registros"]
-    assert registro["reunion_id"] == "sim-2611"
-    assert len(registro["registro"]["segmentos"]) == 2
+    assert detalle["title"] == "Recuperar contraseña"
+    [record] = detalle["registros"]
+    assert record["meeting_id"] == "sim-2611"
+    assert len(record["record"]["segments"]) == 2
     assert {c["frame"] for c in detalle["capturas"]} == {
         "frames/sim-2611/0105.png",
         "frames/sim-2611/0220.png",
@@ -79,7 +79,7 @@ def test_historia_inexistente(http: TestClient) -> None:
 def test_listar_reuniones(http: TestClient) -> None:
     [reunion] = http.get("/reuniones").json()
     assert reunion["id"] == "sim-2611"
-    assert reunion["historias"] == ["HU-18", "HU-20", "HU-21"]
+    assert reunion["stories"] == ["HU-18", "HU-20", "HU-21"]
     assert reunion["participantes"] == ["Andrés", "Camila", "Laura"]
     assert reunion["tiene_video"] is False
 
@@ -120,7 +120,7 @@ def test_chat_en_streaming_y_conversacion_guardada(
     url_pruebas: str, base_con_sim_2611: Path
 ) -> None:
     modelo = ModeloGuionado(
-        [pedir("obtener_historia", {"historia_id": "HU-21"})],
+        [pedir("obtener_historia", {"story_id": "HU-21"})],
         "Hasta 50.000 filas (reunión sim-2611, min 13:05).",
     )
     http = crear_cliente_http(url_pruebas, base_con_sim_2611, modelo)
@@ -128,21 +128,21 @@ def test_chat_en_streaming_y_conversacion_guardada(
     respuesta = http.post("/chat", json={"mensaje": "¿Límite de filas?"})
     assert respuesta.status_code == 200
     assert respuesta.headers["content-type"].startswith("text/event-stream")
-    eventos = eventos_sse(respuesta.text)
-    tipos = [e[0] for e in eventos]
+    events = eventos_sse(respuesta.text)
+    tipos = [e[0] for e in events]
     assert tipos[0] == "conversacion"
     assert "herramienta" in tipos
     assert tipos.count("texto") > 1  # llegó en trozos
     assert tipos[-1] == "fin"
-    fin = eventos[-1][1]
-    assert fin["texto"] == "Hasta 50.000 filas (reunión sim-2611, min 13:05)."
-    assert fin["herramientas"][0]["nombre"] == "obtener_historia"
+    end = events[-1][1]
+    assert end["texto"] == "Hasta 50.000 filas (reunión sim-2611, min 13:05)."
+    assert end["herramientas"][0]["nombre"] == "obtener_historia"
 
     # La conversación quedó guardada, con las herramientas junto a la respuesta.
-    conversacion_id = eventos[0][1]["id"]
+    conversacion_id = events[0][1]["id"]
     guardada = http.get(f"/conversaciones/{conversacion_id}").json()
     assert [m["rol"] for m in guardada["mensajes"]] == ["usuario", "asistente"]
-    assert guardada["mensajes"][1]["herramientas"][0]["argumentos"] == {"historia_id": "HU-21"}
+    assert guardada["mensajes"][1]["herramientas"][0]["argumentos"] == {"story_id": "HU-21"}
     assert guardada["mensajes"][1]["herramientas"][0]["resultados"] == 1
 
 
@@ -158,7 +158,7 @@ def test_chat_continua_una_conversacion(url_pruebas: str, base_con_sim_2611: Pat
     contenidos = [m.content for m in modelo.llamadas[1][1:]]
     assert contenidos == ["uno", "Primera.", "dos"]
     guardada = http.get(f"/conversaciones/{conversacion_id}").json()
-    assert [m["texto"] for m in guardada["mensajes"]] == ["uno", "Primera.", "dos", "Segunda."]
+    assert [m["text"] for m in guardada["mensajes"]] == ["uno", "Primera.", "dos", "Segunda."]
 
 
 def test_lista_de_conversaciones_para_retomarlas(
@@ -178,7 +178,7 @@ def test_lista_de_conversaciones_para_retomarlas(
     lista = http.get("/conversaciones").json()
     assert [c["id"] for c in lista] == [primera[0][1]["id"], segunda[0][1]["id"]]
     assert str(vacia) not in {c["id"] for c in lista}
-    assert lista[0]["titulo"] == "¿Primera pregunta?"  # el título es la primera pregunta
+    assert lista[0]["title"] == "¿Primera pregunta?"  # el título es la primera pregunta
     assert (lista[0]["mensajes"], lista[1]["mensajes"]) == (4, 2)
     assert lista[0]["actualizada_en"] >= lista[1]["actualizada_en"]
     assert http.get("/conversaciones", params={"limite": 1}).json()[0]["id"] == lista[0]["id"]
@@ -203,11 +203,11 @@ def test_chat_error_del_modelo_viaja_como_evento(url_pruebas: str, base_con_sim_
 
     caido = openai.APIConnectionError(request=httpx.Request("POST", "http://x"))
     http = crear_cliente_http(url_pruebas, base_con_sim_2611, ModeloGuionado(caido))
-    eventos = eventos_sse(http.post("/chat", json={"mensaje": "hola"}).text)
-    assert eventos[-1][0] == "error"
-    assert eventos[-1][1]["mensaje"].startswith("Falló la llamada al modelo del agente de QA")
-    guardada = http.get(f"/conversaciones/{eventos[0][1]['id']}").json()
-    assert guardada["mensajes"][1]["texto"].startswith("[Error]")
+    events = eventos_sse(http.post("/chat", json={"mensaje": "hola"}).text)
+    assert events[-1][0] == "error"
+    assert events[-1][1]["mensaje"].startswith("Falló la llamada al modelo del agente de QA")
+    guardada = http.get(f"/conversaciones/{events[0][1]['id']}").json()
+    assert guardada["mensajes"][1]["text"].startswith("[Error]")
 
 
 def test_conversacion_inexistente(http: TestClient) -> None:
@@ -222,7 +222,7 @@ def test_documentacion_openapi(http: TestClient) -> None:
     rutas = http.get("/openapi.json").json()["paths"]
     for ruta in [
         "/historias",
-        "/historias/{historia_id}",
+        "/historias/{story_id}",
         "/reuniones",
         "/conversaciones",
         "/chat",
@@ -232,8 +232,8 @@ def test_documentacion_openapi(http: TestClient) -> None:
 
 
 def test_sirve_la_web(http: TestClient) -> None:
-    inicio = http.get("/")
-    assert inicio.status_code == 200
-    assert "QA de historias" in inicio.text
+    start = http.get("/")
+    assert start.status_code == 200
+    assert "QA de historias" in start.text
     assert http.get("/app.js").status_code == 200
     assert http.get("/styles.css").status_code == 200

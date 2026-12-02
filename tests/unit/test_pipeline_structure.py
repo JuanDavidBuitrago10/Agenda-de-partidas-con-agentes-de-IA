@@ -31,8 +31,8 @@ def archivos(carpeta: Path) -> dict[str, bytes]:
 
 def test_estructura_y_valida(dir_datos: Path) -> None:
     resultado = pipeline.estructurar("sim-2611", dir_datos, ModeloGuionado(JSON_VALIDO), 2)
-    validos = [v.registro.historia_id for v in resultado.validacion.validos]
-    assert validos == ["HU-18", "HU-20", "HU-21"]
+    valid = [v.record.story_id for v in resultado.validacion.valid]
+    assert valid == ["HU-18", "HU-20", "HU-21"]
     assert resultado.intentos == 1
 
 
@@ -52,10 +52,10 @@ def test_solo_deja_estructura_json_en_disco(dir_datos: Path) -> None:
 
 def test_rechazos_se_reportan_sin_tumbar_el_resto(dir_datos: Path) -> None:
     salida = reference_output()
-    salida["historias"][2]["historia_id"] = "HU-99"
+    salida["stories"][2]["story_id"] = "HU-99"
     resultado = pipeline.estructurar("sim-2611", dir_datos, ModeloGuionado(json.dumps(salida)), 2)
-    assert len(resultado.validacion.validos) == 2
-    assert resultado.validacion.rechazados[0].historia_id == "HU-99"
+    assert len(resultado.validacion.valid) == 2
+    assert resultado.validacion.rejected[0].story_id == "HU-99"
 
 
 def test_sin_linea_de_tiempo(tmp_path: Path) -> None:
@@ -88,8 +88,8 @@ def test_cli_imprime_json_y_resumen(monkeypatch: pytest.MonkeyPatch) -> None:
     resultado = runner.invoke(cli.app, ["estructurar", "--reunion", "sim-2611"])
     assert resultado.exit_code == 0, resultado.output
     impreso = json.loads(resultado.stdout)
-    assert impreso["reunion_id"] == "sim-2611"
-    assert len(impreso["validacion"]["validos"]) == 3
+    assert impreso["meeting_id"] == "sim-2611"
+    assert len(impreso["validacion"]["valid"]) == 3
     assert "HU-18: Recuperar contraseña (00:00:42-00:04:30, 00:09:05-00:10:20)" in resultado.stderr
     assert "Sin asignar 00:15:20-00:16:20" in resultado.stderr
 
@@ -97,13 +97,13 @@ def test_cli_imprime_json_y_resumen(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.usefixtures("entorno_cli")
 def test_cli_muestra_rechazos_y_revision(monkeypatch: pytest.MonkeyPatch) -> None:
     salida = reference_output()
-    salida["historias"][0]["confianza_id"] = 0.5
-    salida["historias"][1]["capturas_clave"] = ["inventada.png"]
+    salida["stories"][0]["id_confidence"] = 0.5
+    salida["stories"][1]["key_screenshots"] = ["inventada.png"]
     usar_cliente(monkeypatch, json.dumps(salida))
     resultado = runner.invoke(cli.app, ["estructurar", "--reunion", "sim-2611"])
     assert resultado.exit_code == 0
     assert "[revisión]" in resultado.stderr
-    assert "RECHAZADO historias[1] HU-20" in resultado.stderr
+    assert "RECHAZADO stories[1] HU-20" in resultado.stderr
 
 
 @pytest.mark.usefixtures("entorno_cli")

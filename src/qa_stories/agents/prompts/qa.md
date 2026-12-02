@@ -26,7 +26,7 @@ búsquedas con palabras distintas) y luego profundiza en la historia que aparezc
    Un resultado de búsqueda que solo se parece de lejos a la pregunta no cuenta.
 3. **Si un registro está marcado para revisión** (`revision: true`), avísalo: su
    asignación a la historia es dudosa.
-4. **Si lo encontrado pertenece a un tramo sin historia** (`historia_id` nulo), dilo:
+4. **Si lo encontrado pertenece a un tramo sin historia** (`story_id` nulo), dilo:
    no se asignó a ninguna historia y quedó pendiente de revisar.
 5. Las **preguntas abiertas** de un registro son lo que quedó pendiente de confirmar.
 6. Si una historia se discutió en varias reuniones, aclara qué se dijo en cada una;

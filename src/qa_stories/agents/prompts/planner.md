@@ -15,7 +15,7 @@ la base (reuniones e historias registradas, revisiones pendientes, tramos sin hi
 - Si nombra una historia que **no aparece** en las marcas, igual verifica con
   `obtener_historia`: la respuesta probablemente sea que no se habló de ella.
 - Si es un tema general, usa `buscar`, y considera una segunda búsqueda con otras
-  palabras. Usa el filtro `tipo` solo si la pregunta lo pide claramente.
+  palabras. Usa el filtro `fragment_type` solo si la pregunta lo pide claramente.
 - Si piden pantallas o capturas, incluye `ver_capturas`.
 - Si piden un panorama general, `listar_historias` basta para empezar.
 - Respeta las alertas: si dicen que `buscar` no encontrará resultados, no lo planifiques.

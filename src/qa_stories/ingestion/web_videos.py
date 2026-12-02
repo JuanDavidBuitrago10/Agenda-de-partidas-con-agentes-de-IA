@@ -98,22 +98,22 @@ class CabeceraMp4(BaseModel):
     duracion_s: float | None
 
 
-def _cajas(archivo: BinaryIO, fin: int) -> list[tuple[bytes, int, int]]:
+def _cajas(archivo: BinaryIO, end: int) -> list[tuple[bytes, int, int]]:
     """``(tipo, inicio del contenido, fin)`` de cada caja entre la posición actual y ``fin``."""
     cajas = []
-    while archivo.tell() + 8 <= fin:
-        inicio = archivo.tell()
-        tamano, tipo = struct.unpack(">I4s", archivo.read(8))
+    while archivo.tell() + 8 <= end:
+        start = archivo.tell()
+        tamano, type = struct.unpack(">I4s", archivo.read(8))
         cabecera = 8
         if tamano == 1:
             (tamano,) = struct.unpack(">Q", archivo.read(8))
             cabecera = 16
         elif tamano == 0:
-            tamano = fin - inicio
-        if tamano < cabecera or inicio + tamano > fin:
+            tamano = end - start
+        if tamano < cabecera or start + tamano > end:
             break  # caja corrupta o archivo truncado: se usa lo leído hasta aquí
-        cajas.append((tipo, inicio + cabecera, inicio + tamano))
-        archivo.seek(inicio + tamano)
+        cajas.append((type, start + cabecera, start + tamano))
+        archivo.seek(start + tamano)
     return cajas
 
 
@@ -125,8 +125,8 @@ def leer_cabecera_mp4(ruta: Path) -> CabeceraMp4:
     """
     vacia = CabeceraMp4(creado=None, duracion_s=None)
     with ruta.open("rb") as archivo:
-        fin = ruta.stat().st_size
-        moov = next((c for c in _cajas(archivo, fin) if c[0] == b"moov"), None)
+        end = ruta.stat().st_size
+        moov = next((c for c in _cajas(archivo, end) if c[0] == b"moov"), None)
         if moov is None:
             return vacia
         archivo.seek(moov[1])
@@ -285,17 +285,17 @@ class FuenteWebVideos(FuenteDeReunion):
         id_llamada = id_corto(id_llamada)
         video = self._buscar(id_llamada)
         cabecera = leer_cabecera_mp4(self._en_cache(id_llamada, video))
-        inicio = cabecera.creado or video.modificado
+        start = cabecera.creado or video.modificado
         if cabecera.creado is None:
             log.warning(
                 "el MP4 no trae fecha de grabación: se usa la fecha de subida",
                 extra={"video": video.nombre},
             )
-        fin = inicio + timedelta(seconds=cabecera.duracion_s or 0)
+        end = start + timedelta(seconds=cabecera.duracion_s or 0)
         recurso = f"conferenceRecords/{id_llamada}"
         return ReunionCruda(
-            registro=ConferenceRecord(
-                name=recurso, start_time=inicio, end_time=fin, space=f"{ESPACIO}/{video.nombre}"
+            record=ConferenceRecord(
+                name=recurso, start_time=start, end_time=end, space=f"{ESPACIO}/{video.nombre}"
             ),
             participantes=ListParticipantsResponse(),
             grabaciones=ListRecordingsResponse(
@@ -303,8 +303,8 @@ class FuenteWebVideos(FuenteDeReunion):
                     Recording(
                         name=f"{recurso}/recordings/{ESPACIO}",
                         state="FILE_GENERATED",
-                        start_time=inicio,
-                        end_time=fin,
+                        start_time=start,
+                        end_time=end,
                     )
                 ]
             ),

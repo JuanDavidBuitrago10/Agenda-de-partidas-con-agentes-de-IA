@@ -70,18 +70,18 @@ AgenteQA = CompiledStateGraph[Any, Any, Any, Any]
 
 
 class EventoTexto(BaseModel):
-    tipo: Literal["texto"] = "texto"
-    texto: str
+    type: Literal["texto"] = "texto"
+    text: str
 
 
 class EventoHerramienta(BaseModel):
-    tipo: Literal["herramienta"] = "herramienta"
+    type: Literal["herramienta"] = "herramienta"
     herramienta: HerramientaUsada
 
 
 class EventoFin(BaseModel):
-    tipo: Literal["fin"] = "fin"
-    texto: str
+    type: Literal["fin"] = "fin"
+    text: str
     herramientas: list[HerramientaUsada]
     consumo: list[ConsumoLLM]
     rondas: int
@@ -145,7 +145,7 @@ def construir_agente(
 def _historial(previos: list[MensajeConversacion]) -> list[BaseMessage]:
     """Solo el texto de los turnos anteriores (la API guarda pregunta y respuesta)."""
     return [
-        HumanMessage(content=m.texto) if m.rol == "usuario" else AIMessage(content=m.texto)
+        HumanMessage(content=m.text) if m.rol == "usuario" else AIMessage(content=m.text)
         for m in previos
     ]
 
@@ -156,9 +156,9 @@ def responder(
     agente: AgenteQA,
     metadatos: dict[str, Any] | None = None,
 ) -> Iterator[EventoAgente]:
-    registro = RegistroConsumo(NOMBRE_AGENTE)
+    record = RegistroConsumo(NOMBRE_AGENTE)
     config = RunnableConfig(
-        callbacks=[registro],
+        callbacks=[record],
         run_name="agente_qa",
         tags=[f"agente:{NOMBRE_AGENTE}"],
         metadata=metadatos or {},
@@ -177,10 +177,10 @@ def responder(
                 # Solo el texto del nodo del modelo: el planificador también llama al
                 # modelo, pero su salida no es parte de la respuesta.
                 if meta.get("langgraph_node") == NODO_MODELO and isinstance(trozo, AIMessageChunk):
-                    texto = texto_de(trozo)
-                    if texto:
-                        texto_total.append(texto)
-                        yield EventoTexto(texto=texto)
+                    text = texto_de(trozo)
+                    if text:
+                        texto_total.append(text)
+                        yield EventoTexto(text=text)
                 continue
             for nodo, cambios in dato.items():
                 if not isinstance(cambios, dict):
@@ -199,9 +199,9 @@ def responder(
         raise ErrorDelModelo(f"Falló la llamada al modelo del agente de QA: {error}") from error
 
     yield EventoFin(
-        texto="".join(texto_total),
+        text="".join(texto_total),
         herramientas=usadas,
-        consumo=registro.consumos,
+        consumo=record.consumos,
         rondas=rondas,
     )
 

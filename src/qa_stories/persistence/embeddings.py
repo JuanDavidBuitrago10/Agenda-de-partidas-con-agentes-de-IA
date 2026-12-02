@@ -69,14 +69,14 @@ class GeneradorEmbeddings(ABC):
     def generar(self, textos: list[str]) -> list[list[float]]:
         """Un vector de ``dimension`` floats por texto **a indexar**, en el mismo orden."""
 
-    def generar_consulta(self, texto: str) -> list[float]:
+    def generar_consulta(self, text: str) -> list[float]:
         """El vector de un texto **de búsqueda**. Por defecto, igual que un documento."""
-        [vector] = self.generar([texto])
+        [vector] = self.generar([text])
         return vector
 
 
-def estimar_tokens(texto: str) -> int:
-    return math.ceil(len(texto) / CARACTERES_POR_TOKEN)
+def estimar_tokens(text: str) -> int:
+    return math.ceil(len(text) / CARACTERES_POR_TOKEN)
 
 
 class EmbeddingsRemotos(GeneradorEmbeddings):
@@ -95,7 +95,7 @@ class EmbeddingsRemotos(GeneradorEmbeddings):
         self._dimension = dimension
         self._max_tokens = max_tokens
 
-        def crear(tipo: TipoEntrada) -> Any:
+        def crear(input_type: TipoEntrada) -> Any:
             # ``cliente`` permite inyectar un doble en las pruebas (sin red). Se tipa
             # como Any: basta con que tenga ``embed_documents``.
             if cliente is not None:
@@ -109,7 +109,7 @@ class EmbeddingsRemotos(GeneradorEmbeddings):
                 check_embedding_ctx_length=False,
                 chunk_size=TAMANO_LOTE,
                 # ``input_type`` no es un parámetro del SDK de OpenAI: va en el cuerpo.
-                model_kwargs={"extra_body": {"input_type": tipo}},
+                model_kwargs={"extra_body": {"input_type": input_type}},
             )
 
         self._clientes: dict[TipoEntrada, Any] = {t: crear(t) for t in ("document", "query")}
@@ -136,22 +136,22 @@ class EmbeddingsRemotos(GeneradorEmbeddings):
     def generar(self, textos: list[str]) -> list[list[float]]:
         return self._generar(textos, "document")
 
-    def generar_consulta(self, texto: str) -> list[float]:
-        [vector] = self._generar([texto], "query")
+    def generar_consulta(self, text: str) -> list[float]:
+        [vector] = self._generar([text], "query")
         return vector
 
-    def _generar(self, textos: list[str], tipo: TipoEntrada) -> list[list[float]]:
+    def _generar(self, textos: list[str], input_type: TipoEntrada) -> list[list[float]]:
         if not textos:
             return []
-        for indice, texto in enumerate(textos):
-            tokens = estimar_tokens(texto)
+        for index, text in enumerate(textos):
+            tokens = estimar_tokens(text)
             if tokens > self._max_tokens:
                 raise TextoDemasiadoLargo(
-                    f"El texto {indice} tiene unos {tokens} tokens; el tope es "
+                    f"El texto {index} tiene unos {tokens} tokens; el tope es "
                     f"{self._max_tokens} (QA_MAX_TOKENS_EMBEDDINGS). Divide el fragmento."
                 )
         try:
-            vectores: list[list[float]] = self._clientes[tipo].embed_documents(textos)
+            vectores: list[list[float]] = self._clientes[input_type].embed_documents(textos)
         except Exception as error:  # el SDK tiene muchas excepciones; todas son "falló"
             raise ErrorDeEmbeddings(
                 f"Falló la llamada al modelo de embeddings {self._nombre}: {error}"

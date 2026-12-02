@@ -27,20 +27,20 @@ from qa_stories.persistence.repositories import (
 # --- Dobles ------------------------------------------------------------------------------
 
 
-def marcas(modelos: list[str] | None = None, revision: bool = False) -> MarcasDelEntorno:
+def marcas(modelos: list[str] | None = None, needs_review: bool = False) -> MarcasDelEntorno:
     return MarcasDelEntorno(
         reuniones=[
             ResumenReunion(
                 id="r1",
-                fecha=date(2026, 1, 5),
+                meeting_date=date(2026, 1, 5),
                 participantes=["Ana"],
                 procesada_en=None,
-                historias=["HU-7"],
+                stories=["HU-7"],
                 tiene_video=False,
             )
         ],
-        historias=[
-            ResumenHistoria(id="HU-7", titulo="Pagos", reuniones=["r1"], en_revision=revision)
+        stories=[
+            ResumenHistoria(id="HU-7", title="Pagos", reuniones=["r1"], in_review=needs_review)
         ],
         tramos_sin_historia=1,
         modelos_embedding=modelos or [],
@@ -54,7 +54,7 @@ def herramientas_falsas(ejecutadas: list[tuple[str, dict[str, Any]]]) -> list[Ba
         datos = args.model_dump(exclude_none=True)
         ejecutadas.append((nombre, datos))
         return (
-            json.dumps([{"texto": f"resultado de {nombre}"}]),
+            json.dumps([{"text": f"resultado de {nombre}"}]),
             HerramientaUsada(nombre=nombre, argumentos=datos, resultados=1),
         )
 
@@ -66,19 +66,19 @@ def herramientas_falsas(ejecutadas: list[tuple[str, dict[str, Any]]]) -> list[Ba
         return responder("listar_historias", ArgsListarHistorias())
 
     @tool("obtener_historia", args_schema=ArgsHistoria, response_format="content_and_artifact")
-    def obtener_historia(historia_id: str) -> tuple[str, HerramientaUsada]:
+    def obtener_historia(story_id: str) -> tuple[str, HerramientaUsada]:
         """Obtiene una historia."""
-        return responder("obtener_historia", ArgsHistoria(historia_id=historia_id))
+        return responder("obtener_historia", ArgsHistoria(story_id=story_id))
 
     @tool("buscar", args_schema=ArgsBuscar, response_format="content_and_artifact")
-    def buscar(texto: str, limite: int = 8, **filtros: Any) -> tuple[str, HerramientaUsada]:
+    def buscar(text: str, limite: int = 8, **filtros: Any) -> tuple[str, HerramientaUsada]:
         """Busca."""
-        return responder("buscar", ArgsBuscar(texto=texto, limite=limite, **filtros))
+        return responder("buscar", ArgsBuscar(text=text, limite=limite, **filtros))
 
     @tool("ver_capturas", args_schema=ArgsHistoria, response_format="content_and_artifact")
-    def ver_capturas(historia_id: str) -> tuple[str, HerramientaUsada]:
+    def ver_capturas(story_id: str) -> tuple[str, HerramientaUsada]:
         """Capturas."""
-        return responder("ver_capturas", ArgsHistoria(historia_id=historia_id))
+        return responder("ver_capturas", ArgsHistoria(story_id=story_id))
 
     return [listar_historias, obtener_historia, buscar, ver_capturas]
 
@@ -116,40 +116,40 @@ NOMBRES = list(qa_tools.NOMBRES_HERRAMIENTAS)
 
 
 def test_respuesta_directa_en_streaming() -> None:
-    eventos = correr(ModeloGuionado("No se habló de eso en las reuniones registradas."))
-    textos = [e for e in eventos if isinstance(e, qa.EventoTexto)]
+    events = correr(ModeloGuionado("No se habló de eso en las reuniones registradas."))
+    textos = [e for e in events if isinstance(e, qa.EventoTexto)]
     assert len(textos) > 1  # llegó en trozos
-    fin = eventos[-1]
-    assert isinstance(fin, qa.EventoFin)
-    assert fin.texto == "No se habló de eso en las reuniones registradas."
-    assert fin.herramientas == []
-    assert fin.rondas == 1
+    end = events[-1]
+    assert isinstance(end, qa.EventoFin)
+    assert end.text == "No se habló de eso en las reuniones registradas."
+    assert end.herramientas == []
+    assert end.rondas == 1
 
 
 def test_ejecuta_las_herramientas_que_pide_el_modelo() -> None:
     ejecutadas: list[tuple[str, dict[str, Any]]] = []
     modelo = ModeloGuionado(
         [
-            pedir("obtener_historia", {"historia_id": "HU-7"}, "a"),
-            pedir("buscar", {"texto": "x"}, "b"),
+            pedir("obtener_historia", {"story_id": "HU-7"}, "a"),
+            pedir("buscar", {"text": "x"}, "b"),
         ],
         "La HU-7 tiene un caso (reunión r1, min 02:40).",
     )
-    eventos = correr(modelo, ejecutadas)
+    events = correr(modelo, ejecutadas)
 
     assert ejecutadas == [
-        ("obtener_historia", {"historia_id": "HU-7"}),
-        ("buscar", {"texto": "x", "limite": 8}),
+        ("obtener_historia", {"story_id": "HU-7"}),
+        ("buscar", {"text": "x", "limite": 8}),
     ]
-    usadas = [e.herramienta.nombre for e in eventos if isinstance(e, qa.EventoHerramienta)]
+    usadas = [e.herramienta.nombre for e in events if isinstance(e, qa.EventoHerramienta)]
     assert usadas == ["obtener_historia", "buscar"]
-    fin = eventos[-1]
-    assert isinstance(fin, qa.EventoFin)
-    assert [h.nombre for h in fin.herramientas] == ["obtener_historia", "buscar"]
-    assert fin.rondas == 2
+    end = events[-1]
+    assert isinstance(end, qa.EventoFin)
+    assert [h.nombre for h in end.herramientas] == ["obtener_historia", "buscar"]
+    assert end.rondas == 2
     # Consumo: el plan + dos rondas del razonamiento (RNF-09).
-    assert len(fin.consumo) == 3
-    assert all(c.agente == "qa" and c.tokens_entrada == 100 for c in fin.consumo)
+    assert len(end.consumo) == 3
+    assert all(c.agente == "qa" and c.tokens_entrada == 100 for c in end.consumo)
 
     # La segunda llamada lleva el pedido y los resultados, enlazados por id.
     segunda = modelo.llamadas[1]
@@ -161,37 +161,37 @@ def test_ejecuta_las_herramientas_que_pide_el_modelo() -> None:
 
 def test_la_ultima_ronda_no_ofrece_herramientas() -> None:
     modelo = ModeloGuionado(
-        [pedir("buscar", {"texto": "x"})],
-        [pedir("buscar", {"texto": "y"}, "c2")],
+        [pedir("buscar", {"text": "x"})],
+        [pedir("buscar", {"text": "y"}, "c2")],
         "Respuesta con lo que hay.",
     )
-    eventos = correr(modelo, max_rondas=3)
+    events = correr(modelo, max_rondas=3)
     assert modelo.herramientas_ofrecidas[0] == NOMBRES
     assert modelo.herramientas_ofrecidas[-1] == []
     assert "Última ronda" in str(modelo.llamadas[-1][0].content)
-    fin = eventos[-1]
-    assert isinstance(fin, qa.EventoFin) and fin.rondas == 3
+    end = events[-1]
+    assert isinstance(end, qa.EventoFin) and end.rondas == 3
 
 
 def test_argumentos_invalidos_vuelven_al_modelo_como_error() -> None:
     modelo = ModeloGuionado(
-        [pedir("obtener_historia", {"historia_id": "no-es-id"})],
+        [pedir("obtener_historia", {"story_id": "no-es-id"})],
         [pedir("no_existe", {}, "c2")],
         "No pude consultar.",
     )
-    eventos = correr(modelo)
-    usadas = [e.herramienta for e in eventos if isinstance(e, qa.EventoHerramienta)]
+    events = correr(modelo)
+    usadas = [e.herramienta for e in events if isinstance(e, qa.EventoHerramienta)]
     assert [u.nombre for u in usadas] == ["obtener_historia", "no_existe"]
     assert all(u.error for u in usadas)
-    assert usadas[0].argumentos == {"historia_id": "no-es-id"}
-    assert isinstance(eventos[-1], qa.EventoFin)
+    assert usadas[0].argumentos == {"story_id": "no-es-id"}
+    assert isinstance(events[-1], qa.EventoFin)
 
 
 def test_incluye_el_historial_de_la_conversacion() -> None:
     ahora = datetime.now(UTC)
     previos = [
-        MensajeConversacion(rol="usuario", texto="¿Y la HU-3?", en=ahora),
-        MensajeConversacion(rol="asistente", texto="La HU-3 trata de pagos.", en=ahora),
+        MensajeConversacion(rol="usuario", text="¿Y la HU-3?", en=ahora),
+        MensajeConversacion(rol="asistente", text="La HU-3 trata de pagos.", en=ahora),
     ]
     modelo = ModeloGuionado("Ok.")
     correr(modelo, previos=previos)
@@ -235,14 +235,14 @@ def test_el_prompt_lleva_objetivo_plan_y_alertas() -> None:
         "Ok.",
         plan={"pasos": [{"herramienta": "obtener_historia", "proposito": "ver la HU-7"}]},
     )
-    correr(modelo, lector=marcas(modelos=["otro-modelo"], revision=True))
+    correr(modelo, lector=marcas(modelos=["otro-modelo"], needs_review=True))
     sistema = modelo.llamadas[0][0]
     assert isinstance(sistema, SystemMessage)
-    texto = str(sistema.content)
-    assert "## Objetivo" in texto and "No se habló de eso" in texto
-    assert "1. `obtener_historia`: ver la HU-7" in texto
-    assert "`buscar` no encontrará resultados" in texto  # Coordinate: otro modelo de embeddings
-    assert "marcados para revisión" in texto
+    text = str(sistema.content)
+    assert "## Objetivo" in text and "No se habló de eso" in text
+    assert "1. `obtener_historia`: ver la HU-7" in text
+    assert "`buscar` no encontrará resultados" in text  # Coordinate: otro modelo de embeddings
+    assert "marcados para revisión" in text
     assert modelo.planes_pedidos == 1
 
 
@@ -257,25 +257,25 @@ def test_el_plan_ve_la_percepcion_y_las_marcas() -> None:
     percepcion = estado["percepcion"]
     assert percepcion.historias_mencionadas == ["HU-7"]
     assert percepcion.reuniones_mencionadas == ["r1"]
-    assert percepcion.pistas_tipo == ["pantalla"]
+    assert percepcion.pistas_tipo == ["screen"]
     assert estado["objetivo"].pregunta.startswith("¿Qué se mostró")
     assert estado["marcas"].tramos_sin_historia == 1
 
 
 def test_un_plan_invalido_no_detiene_al_agente() -> None:
     modelo = ModeloGuionado("Ok.", plan={"pasos": [{"herramienta": "borrar_todo"}]})
-    eventos = correr(modelo)
-    fin = eventos[-1]
-    assert isinstance(fin, qa.EventoFin) and fin.texto == "Ok."
+    events = correr(modelo)
+    end = events[-1]
+    assert isinstance(end, qa.EventoFin) and end.text == "Ok."
     assert "Plan sugerido" not in str(modelo.llamadas[0][0].content)
 
 
 def test_la_percepcion_resume_lo_observado() -> None:
-    modelo = ModeloGuionado([pedir("buscar", {"texto": "pagos"})], "Listo.")
+    modelo = ModeloGuionado([pedir("buscar", {"text": "pagos"})], "Listo.")
     correr(modelo)
     sistema = str(modelo.llamadas[1][0].content)
     assert "## Lo observado hasta ahora" in sistema
-    assert 'buscar({"texto": "pagos", "limite": 8}): 1 resultado(s)' in sistema
+    assert 'buscar({"text": "pagos", "limite": 8}): 1 resultado(s)' in sistema
 
 
 def test_la_memoria_no_reenvia_herramientas_de_turnos_pasados() -> None:
@@ -382,7 +382,7 @@ def correr_async(modelo: ModeloGuionado, max_rondas: int = 6, reintentos: int = 
 def test_en_modo_asincrono_corre_los_siete_componentes(reintentos: int) -> None:
     # Regresión: sin awrap_model_call/awrap_tool_call, Studio fallaba con NotImplementedError.
     modelo = ModeloGuionado(
-        [pedir("obtener_historia", {"historia_id": "HU-7"}, "a"), pedir("no_existe", {}, "b")],
+        [pedir("obtener_historia", {"story_id": "HU-7"}, "a"), pedir("no_existe", {}, "b")],
         "Listo.",
         plan={"pasos": [{"herramienta": "obtener_historia", "proposito": "ver la HU-7"}]},
     )
@@ -402,7 +402,7 @@ def test_en_modo_asincrono_corre_los_siete_componentes(reintentos: int) -> None:
 
 
 def test_en_modo_asincrono_la_ultima_ronda_no_ofrece_herramientas() -> None:
-    modelo = ModeloGuionado([pedir("buscar", {"texto": "x"})], "Con lo que hay.")
+    modelo = ModeloGuionado([pedir("buscar", {"text": "x"})], "Con lo que hay.")
     estado = correr_async(modelo, max_rondas=2)
     assert modelo.herramientas_ofrecidas == [NOMBRES, []]
     assert estado["rondas"] == 2

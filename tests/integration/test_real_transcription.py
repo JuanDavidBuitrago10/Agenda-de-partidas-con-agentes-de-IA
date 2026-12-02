@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from qa_stories.config import Configuracion
-from qa_stories.domain.models import tiempo_a_segundos
+from qa_stories.domain.models import time_to_seconds
 from qa_stories.preprocessing.audio import LimitesBloque, preparar_audio
 from qa_stories.preprocessing.local_transcription import TranscriptorLocal
 from qa_stories.preprocessing.transcription import transcribir_bloques
@@ -31,8 +31,8 @@ FRASE_1 = "La historia veinte trata del inicio de sesión con correo."
 FRASE_2 = "El botón de pagar debe quedar deshabilitado si el carrito está vacío."
 
 
-def _voz(texto: str, ruta: Path) -> Path:
-    subprocess.run(["espeak-ng", "-v", "es", "-s", "140", "-w", str(ruta), texto], check=True)
+def _voz(text: str, ruta: Path) -> Path:
+    subprocess.run(["espeak-ng", "-v", "es", "-s", "140", "-w", str(ruta), text], check=True)
     return ruta
 
 
@@ -68,15 +68,15 @@ def transcriptor() -> TranscriptorLocal:
     )
 
 
-def _palabras(texto: str) -> set[str]:
-    return {p.strip(".,").lower() for p in texto.split()}
+def _palabras(text: str) -> set[str]:
+    return {p.strip(".,").lower() for p in text.split()}
 
 
 # La voz de espeak-ng es robótica y un modelo pequeño confunde algunas palabras
 # ("carrito" → "cabito"). Por eso se exige la mayoría de las palabras clave de
 # cada frase, no todas: lo que se prueba aquí es el recorrido (tiempos, bloques,
 # solape), no la calidad de Whisper con voces sintéticas.
-CLAVES_1 = {"historia", "inicio", "sesión", "correo"}
+CLAVES_1 = {"historia", "start", "sesión", "correo"}
 CLAVES_2 = {"botón", "carrito", "está", "vacío"}
 
 
@@ -94,17 +94,17 @@ def test_transcribe_las_dos_frases_en_su_minuto(
 ) -> None:
     bloques = preparar_audio(_mp4_con_dos_frases(tmp_path), tmp_path, limites)
 
-    eventos = transcribir_bloques(bloques, transcriptor)
+    events = transcribir_bloques(bloques, transcriptor)
 
-    for evento in eventos:
-        print(evento.t, evento.texto)
+    for evento in events:
+        print(evento.t, evento.text)
     # La frase 1 suena en 0-4 s; la frase 2, desde el segundo ~33. Entre ellas hay
     # silencio: cada frase debe salir una sola vez (el solape no la repite).
-    primera = [e for e in eventos if tiempo_a_segundos(e.t) < 10]
-    segunda = [e for e in eventos if 30 <= tiempo_a_segundos(e.t) <= 42]
+    primera = [e for e in events if time_to_seconds(e.t) < 10]
+    segunda = [e for e in events if 30 <= time_to_seconds(e.t) <= 42]
     assert len(primera) == 1, primera
     assert len(segunda) == 1, segunda
-    assert len(eventos) == 2, eventos
+    assert len(events) == 2, events
 
-    assert len(_palabras(primera[0].texto) & CLAVES_1) >= 3
-    assert len(_palabras(segunda[0].texto) & CLAVES_2) >= 3
+    assert len(_palabras(primera[0].text) & CLAVES_1) >= 3
+    assert len(_palabras(segunda[0].text) & CLAVES_2) >= 3

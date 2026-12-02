@@ -23,7 +23,7 @@ from qa_stories.agents.client import ErrorDelModelo, NombreAgente, crear_modelo_
 from qa_stories.agents.qa_tools import conexion_compartida, crear_herramientas
 from qa_stories.agents.structurer import RespuestaNoJson
 from qa_stories.config import Configuracion, ConfiguracionIncompleta, activar_trazas
-from qa_stories.domain.validation import SalidaInvalida
+from qa_stories.domain.validation import InvalidOutput
 from qa_stories.ingestion import ModoNoDisponible, crear_fuente
 from qa_stories.ingestion.base import IdDeReunionInvalido, ReunionNoEncontrada
 from qa_stories.ingestion.web_videos import ErrorWebVideos, FuenteWebVideos, id_desde_nombre
@@ -97,15 +97,15 @@ def ingest(
     for parte in resultado.reuniones:
         if parte.sin_cambios:
             typer.echo(
-                f"Reunión {parte.reunion_id}: sin cambios, ya estaba ingerida en {parte.carpeta}."
+                f"Reunión {parte.meeting_id}: sin cambios, ya estaba ingerida en {parte.carpeta}."
             )
         else:
             typer.echo(
-                f"Reunión {parte.reunion_id}: {len(parte.archivos_escritos)} archivo(s) "
+                f"Reunión {parte.meeting_id}: {len(parte.archivos_escritos)} archivo(s) "
                 f"escrito(s) en {parte.carpeta}: {', '.join(parte.archivos_escritos)}"
             )
     for omitida in resultado.omitidas:
-        typer.echo(f"Reunión {omitida.reunion_id}: omitida, {omitida.motivo}.")
+        typer.echo(f"Reunión {omitida.meeting_id}: omitida, {omitida.reason}.")
     if resultado.entradas_fuera_de_grabacion:
         typer.echo(
             f"Aviso: {resultado.entradas_fuera_de_grabacion} entrada(s) del transcript "
@@ -193,7 +193,7 @@ def preprocesar(
 
     estado = "sin cambios" if resultado.sin_cambios else "guardada"
     typer.echo(
-        f"Línea de tiempo de {resultado.reunion_id} {estado}: {resultado.eventos} eventos "
+        f"Línea de tiempo de {resultado.meeting_id} {estado}: {resultado.events} eventos "
         f"({resultado.eventos_voz} de voz, {resultado.eventos_pantalla} de pantalla) "
         f"en {resultado.ruta}"
     )
@@ -201,8 +201,8 @@ def preprocesar(
     # RF-06: la línea de tiempo también va a la tabla eventos, antes del agente.
     if config.database_url:
         with _abrir_base(config) as conexion:
-            pipeline.registrar_eventos(resultado.reunion_id, config.dir_datos, conexion)
-        typer.echo(f"Eventos de {resultado.reunion_id} guardados en la base.")
+            pipeline.registrar_eventos(resultado.meeting_id, config.dir_datos, conexion)
+        typer.echo(f"Eventos de {resultado.meeting_id} guardados en la base.")
     else:
         typer.echo(
             "Aviso: QA_DATABASE_URL no está configurada; los eventos no se guardaron en la base."
@@ -236,7 +236,7 @@ def estructurar(
         ReunionNoEncontrada,
         IdDeReunionInvalido,
         RespuestaNoJson,
-        SalidaInvalida,
+        InvalidOutput,
         ErrorDelModelo,
     ) as error:
         typer.echo(f"Error: {error}", err=True)
@@ -246,17 +246,17 @@ def estructurar(
 
     # Resumen legible por stderr, para no ensuciar el JSON de stdout.
     validacion = resultado.validacion
-    for valido in validacion.validos:
-        r = valido.registro
-        tramos = ", ".join(f"{s.inicio}-{s.fin}" for s in r.segmentos)
-        marca = "  [revisión]" if valido.revision else ""
-        typer.echo(f"{r.historia_id}: {r.titulo} ({tramos}){marca}", err=True)
-    for tramo in validacion.sin_asignar:
-        typer.echo(f"Sin asignar {tramo.inicio}-{tramo.fin}: {tramo.motivo}", err=True)
-    for rechazo in validacion.rechazados:
+    for valido in validacion.valid:
+        r = valido.record
+        tramos = ", ".join(f"{s.start}-{s.end}" for s in r.segments)
+        marca = "  [revisión]" if valido.needs_review else ""
+        typer.echo(f"{r.story_id}: {r.title} ({tramos}){marca}", err=True)
+    for tramo in validacion.unassigned:
+        typer.echo(f"Sin asignar {tramo.start}-{tramo.end}: {tramo.reason}", err=True)
+    for rechazo in validacion.rejected:
         typer.echo(
-            f"RECHAZADO {rechazo.seccion}[{rechazo.indice}] {rechazo.historia_id or ''}: "
-            + "; ".join(rechazo.motivos),
+            f"RECHAZADO {rechazo.section}[{rechazo.index}] {rechazo.story_id or ''}: "
+            + "; ".join(rechazo.reasons),
             err=True,
         )
     tokens = sum(c.tokens_entrada + c.tokens_salida for c in resultado.consumo)
@@ -305,7 +305,7 @@ def guardar(
         # Primero la base: sin ella no hay dónde guardar, y es el error más útil.
         with _abrir_base(config) as conexion:
             embeddings = crear_embeddings(config)
-            resumen = pipeline.guardar(reunion, config.dir_datos, conexion, embeddings)
+            summary = pipeline.guardar(reunion, config.dir_datos, conexion, embeddings)
     except ConfiguracionIncompleta as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
@@ -314,9 +314,9 @@ def guardar(
         raise typer.Exit(code=1) from error
 
     typer.echo(
-        f"Reunión {resumen.reunion_id} guardada: {resumen.registros} registro(s) "
-        f"({resumen.en_revision} para revisión), {resumen.eventos} eventos, "
-        f"{resumen.fragmentos} fragmentos."
+        f"Reunión {summary.meeting_id} guardada: {summary.registros} registro(s) "
+        f"({summary.in_review} para revisión), {summary.events} eventos, "
+        f"{summary.fragmentos} fragmentos."
     )
 
 
@@ -344,7 +344,7 @@ def run(
             if not llamada.reuniones:
                 typer.echo(f"La llamada {llamada.id_llamada} no tiene grabaciones listas.")
             for parte in llamada.reuniones:
-                rid = parte.reunion_id
+                rid = parte.meeting_id
                 linea = pipeline.preprocesar(
                     rid,
                     config.dir_datos,
@@ -360,13 +360,13 @@ def run(
                     config.max_intentos_estructurador,
                     config.max_reintentos_llm,
                 )
-                resumen = pipeline.guardar(rid, config.dir_datos, conexion, embeddings)
+                summary = pipeline.guardar(rid, config.dir_datos, conexion, embeddings)
                 typer.echo(
-                    f"Reunión {rid}: {linea.eventos} eventos, "
-                    f"{resumen.registros} historia(s) guardada(s) "
-                    f"({resumen.en_revision} para revisión), "
-                    f"{len(estructura.validacion.rechazados)} rechazada(s), "
-                    f"{resumen.fragmentos} fragmentos."
+                    f"Reunión {rid}: {linea.events} eventos, "
+                    f"{summary.registros} historia(s) guardada(s) "
+                    f"({summary.in_review} para revisión), "
+                    f"{len(estructura.validacion.rejected)} rechazada(s), "
+                    f"{summary.fragmentos} fragmentos."
                 )
     except (ModoNoDisponible, ConfiguracionIncompleta, ErrorWebVideos) as error:
         typer.echo(f"Error: {error}", err=True)
@@ -375,7 +375,7 @@ def run(
         ReunionNoEncontrada,
         IdDeReunionInvalido,
         RespuestaNoJson,
-        SalidaInvalida,
+        InvalidOutput,
         ErrorDelModelo,
         DimensionIncorrecta,
         TextoDemasiadoLargo,
@@ -413,7 +413,7 @@ def ask(
             )
             for evento in agente_qa.responder(pregunta, [], agente):
                 if isinstance(evento, agente_qa.EventoTexto):
-                    typer.echo(evento.texto, nl=False)
+                    typer.echo(evento.text, nl=False)
                 elif isinstance(evento, agente_qa.EventoHerramienta):
                     h = evento.herramienta
                     detalle = f"error: {h.error}" if h.error else f"{h.resultados} resultado(s)"

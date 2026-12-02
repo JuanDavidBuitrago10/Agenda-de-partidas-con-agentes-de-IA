@@ -116,13 +116,13 @@ def planear_bloques(
     largo = duracion_s / cantidad
     tramos = []
     for i in range(cantidad):
-        inicio = i * largo
-        fin = (
+        start = i * largo
+        end = (
             duracion_s
             if i == cantidad - 1
             else min(duracion_s, (i + 1) * largo + limites.solape_segundos)
         )
-        tramos.append(TramoPlaneado(inicio_s=inicio, fin_s=fin))
+        tramos.append(TramoPlaneado(inicio_s=start, fin_s=end))
     return tramos
 
 
@@ -135,8 +135,8 @@ def _ejecutar_bytes(comando: list[str]) -> bytes:
     try:
         resultado = subprocess.run(comando, capture_output=True, check=True)
     except subprocess.CalledProcessError as error:
-        texto = (error.stderr or b"").decode("utf-8", errors="replace")
-        detalle = texto.strip().splitlines()[-1:] or ["sin detalle"]
+        text = (error.stderr or b"").decode("utf-8", errors="replace")
+        detalle = text.strip().splitlines()[-1:] or ["sin detalle"]
         raise ErrorDeAudio(f"{comando[0]} falló: {detalle[0]}") from error
     return resultado.stdout
 

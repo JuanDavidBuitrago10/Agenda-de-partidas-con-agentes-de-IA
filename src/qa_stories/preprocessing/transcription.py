@@ -33,9 +33,9 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from qa_stories.domain.models import EventoVoz, segundos_a_tiempo
+from qa_stories.domain.models import VoiceEvent, seconds_to_time
 from qa_stories.preprocessing.audio import BloqueAudio
-from qa_stories.preprocessing.timeline import HABLANTE_DESCONOCIDO
+from qa_stories.preprocessing.timeline import UNKNOWN_SPEAKER
 
 log = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ class Palabra(BaseModel):
 
     inicio_s: float = Field(ge=0)
     fin_s: float = Field(ge=0)
-    texto: str
+    text: str
 
 
 class SegmentoTranscrito(BaseModel):
@@ -56,7 +56,7 @@ class SegmentoTranscrito(BaseModel):
 
     inicio_s: float = Field(ge=0)
     fin_s: float = Field(ge=0)
-    texto: str
+    text: str
     palabras: list[Palabra] = []
 
 
@@ -80,12 +80,12 @@ def _desplazar(segmento: SegmentoTranscrito, desplazamiento: float) -> SegmentoT
     return SegmentoTranscrito(
         inicio_s=segmento.inicio_s + desplazamiento,
         fin_s=segmento.fin_s + desplazamiento,
-        texto=segmento.texto,
+        text=segmento.text,
         palabras=[
             Palabra(
                 inicio_s=p.inicio_s + desplazamiento,
                 fin_s=p.fin_s + desplazamiento,
-                texto=p.texto,
+                text=p.text,
             )
             for p in segmento.palabras
         ],
@@ -98,13 +98,13 @@ def _de_palabras(palabras: list[Palabra]) -> SegmentoTranscrito:
     return SegmentoTranscrito(
         inicio_s=palabras[0].inicio_s,
         fin_s=palabras[-1].fin_s,
-        texto="".join(p.texto for p in palabras).strip(),
+        text="".join(p.text for p in palabras).strip(),
         palabras=palabras,
     )
 
 
 def _recortar(
-    segmentos: list[SegmentoTranscrito], desde: float | None, hasta: float | None
+    segments: list[SegmentoTranscrito], desde: float | None, hasta: float | None
 ) -> list[SegmentoTranscrito]:
     """Lo que empieza en ``[desde, hasta)``. Un segmento que cruza un límite se
     parte por palabras si las trae; si no, cuenta su inicio."""
@@ -113,7 +113,7 @@ def _recortar(
         return (desde is None or t >= desde) and (hasta is None or t < hasta)
 
     resultado = []
-    for segmento in segmentos:
+    for segmento in segments:
         if segmento.palabras:
             palabras = [p for p in segmento.palabras if dentro(p.inicio_s)]
             if palabras:
@@ -138,46 +138,46 @@ def unir_bloques(
         for (actual, _), (siguiente, _) in zip(transcritos, transcritos[1:], strict=False)
     ]
     unidos: list[SegmentoTranscrito] = []
-    for i, (bloque, segmentos) in enumerate(transcritos):
-        absolutos = [_desplazar(s, bloque.inicio_s) for s in segmentos]
+    for i, (bloque, segments) in enumerate(transcritos):
+        absolutos = [_desplazar(s, bloque.inicio_s) for s in segments]
         desde = cortes[i - 1] if i > 0 else None
         hasta = cortes[i] if i < len(cortes) else None
         unidos.extend(_recortar(absolutos, desde, hasta))
     return unidos
 
 
-def a_eventos_voz(segmentos: list[SegmentoTranscrito]) -> list[EventoVoz]:
+def a_eventos_voz(segments: list[SegmentoTranscrito]) -> list[VoiceEvent]:
     """``EventoVoz`` por segmento con texto. Whisper no identifica a quien habla.
 
     El segundo se trunca (09:05.9 → 09:05), con la misma regla que el
     transcript de Meet en ``linea_tiempo.py``.
     """
     return [
-        EventoVoz(
-            t=segundos_a_tiempo(int(s.inicio_s)),
-            hablante=HABLANTE_DESCONOCIDO,
-            texto=s.texto.strip(),
+        VoiceEvent(
+            t=seconds_to_time(int(s.inicio_s)),
+            speaker=UNKNOWN_SPEAKER,
+            text=s.text.strip(),
         )
-        for s in sorted(segmentos, key=lambda s: s.inicio_s)
-        if s.texto.strip()
+        for s in sorted(segments, key=lambda s: s.inicio_s)
+        if s.text.strip()
     ]
 
 
-def transcribir_bloques(bloques: list[BloqueAudio], transcriptor: Transcriptor) -> list[EventoVoz]:
+def transcribir_bloques(bloques: list[BloqueAudio], transcriptor: Transcriptor) -> list[VoiceEvent]:
     """Transcribe cada bloque y devuelve la voz de todo el video, en orden."""
     transcritos = []
     for i, bloque in enumerate(bloques, start=1):
-        inicio = time.monotonic()
-        segmentos = transcriptor.transcribir(bloque.ruta)
+        start = time.monotonic()
+        segments = transcriptor.transcribir(bloque.ruta)
         log.info(
             "bloque transcrito",
             extra={
                 "bloque": f"{i}/{len(bloques)}",
                 "modelo": transcriptor.modelo,
-                "segmentos": len(segmentos),
+                "segmentos": len(segments),
                 "audio_s": round(bloque.duracion_s, 1),
-                "tardo_s": round(time.monotonic() - inicio, 1),
+                "tardo_s": round(time.monotonic() - start, 1),
             },
         )
-        transcritos.append((bloque, segmentos))
+        transcritos.append((bloque, segments))
     return a_eventos_voz(unir_bloques(transcritos))

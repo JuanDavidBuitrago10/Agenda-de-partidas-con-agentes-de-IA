@@ -64,7 +64,7 @@ def test_buscar_devuelve_fragmentos_relevantes(
 
     print(f"\n{pregunta}")
     for r in resultados:
-        print(f"  {r.distancia:.3f} {r.historia_id} {r.minuto_inicio} {r.texto[:70]}")
+        print(f"  {r.distancia:.3f} {r.story_id} {r.minuto_inicio} {r.text[:70]}")
 
-    assert resultados[0].historia_id == historia
-    assert any(debe_contener.lower() in r.texto.lower() for r in resultados[:3])
+    assert resultados[0].story_id == historia
+    assert any(debe_contener.lower() in r.text.lower() for r in resultados[:3])

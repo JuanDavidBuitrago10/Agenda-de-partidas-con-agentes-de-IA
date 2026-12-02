@@ -29,9 +29,9 @@ _ATRIBUTOS_ESTANDAR = set(vars(logging.makeLogRecord({}))) | {"message", "asctim
 
 
 @contextmanager
-def contexto_reunion(reunion_id: str) -> Iterator[None]:
+def contexto_reunion(meeting_id: str) -> Iterator[None]:
     """Marca con ``reunion_id`` todas las líneas de log emitidas dentro del bloque."""
-    token = _reunion_actual.set(reunion_id)
+    token = _reunion_actual.set(meeting_id)
     try:
         yield
     finally:

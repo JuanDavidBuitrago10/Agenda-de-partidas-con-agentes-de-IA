@@ -19,7 +19,7 @@ def fuente(dir_sim_2611: Path) -> FuenteSimulada:
 
 def test_obtiene_la_reunion_completa(fuente: FuenteSimulada) -> None:
     reunion = fuente.obtener("sim-2611")
-    assert reunion.registro.name == "conferenceRecords/sim-2611"
+    assert reunion.record.name == "conferenceRecords/sim-2611"
     assert len(reunion.participantes.participants) == 3
     assert len(reunion.grabaciones.recordings) == 1
     assert len(reunion.entradas_transcript.transcript_entries) == 30
@@ -27,7 +27,7 @@ def test_obtiene_la_reunion_completa(fuente: FuenteSimulada) -> None:
 
 
 def test_acepta_el_nombre_de_recurso_completo(fuente: FuenteSimulada) -> None:
-    assert fuente.obtener("conferenceRecords/sim-2611").registro.name.endswith("sim-2611")
+    assert fuente.obtener("conferenceRecords/sim-2611").record.name.endswith("sim-2611")
 
 
 def test_reunion_inexistente(fuente: FuenteSimulada) -> None:

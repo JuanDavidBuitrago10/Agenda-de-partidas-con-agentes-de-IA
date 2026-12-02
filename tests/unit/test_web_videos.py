@@ -33,8 +33,8 @@ SUBIDO = datetime(2026, 11, 28, 9, 30, 0, tzinfo=UTC)
 _EPOCA = datetime(1904, 1, 1, tzinfo=UTC)
 
 
-def _caja(tipo: bytes, contenido: bytes) -> bytes:
-    return struct.pack(">I", 8 + len(contenido)) + tipo + contenido
+def _caja(box_type: bytes, contenido: bytes) -> bytes:
+    return struct.pack(">I", 8 + len(contenido)) + box_type + contenido
 
 
 def mp4(creado: datetime | None, segundos: int, version: int = 0) -> bytes:
@@ -160,8 +160,8 @@ ID = "reunion-qa-1"
 def test_obtener_arma_una_reunion_con_una_grabacion_y_sin_transcript(tmp_path: Path) -> None:
     reunion = fuente(tmp_path, ServicioFalso({NOMBRE: mp4(GRABADO, 1800)})).obtener(ID)
 
-    assert reunion.registro.name == f"conferenceRecords/{ID}"
-    assert reunion.registro.space == f"web-videos/{NOMBRE}"
+    assert reunion.record.name == f"conferenceRecords/{ID}"
+    assert reunion.record.space == f"web-videos/{NOMBRE}"
     (grabacion,) = reunion.grabaciones.recordings
     assert grabacion.state == "FILE_GENERATED"
     assert grabacion.start_time == GRABADO

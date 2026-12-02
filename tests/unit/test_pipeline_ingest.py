@@ -78,7 +78,7 @@ def test_segunda_ingesta_no_cambia_nada(fixtures: Path, dir_datos: Path) -> None
 def test_estado_registra_huellas_y_paso(fixtures: Path, dir_datos: Path) -> None:
     ingerir(fixtures, dir_datos)
     estado = pipeline.leer_estado(dir_datos / "reuniones" / "sim-2611", "sim-2611")
-    assert estado.reunion_id == "sim-2611"
+    assert estado.meeting_id == "sim-2611"
     assert set(estado.archivos) == ARCHIVOS_JSON
     assert all(len(h) == 64 for h in estado.archivos.values())
     assert "ingesta" in estado.pasos
@@ -88,7 +88,7 @@ def test_cambio_en_la_fuente_se_reingiere(fixtures: Path, dir_datos: Path) -> No
     ingerir(fixtures, dir_datos)
     ruta = fixtures / "sim-2611" / ARCHIVO_FRAMES
     frames = json.loads(ruta.read_text(encoding="utf-8"))
-    frames[0]["descripcion"] = "Descripción corregida"
+    frames[0]["description"] = "Descripción corregida"
     ruta.write_text(json.dumps(frames, ensure_ascii=False), encoding="utf-8")
 
     resultado = ingerir(fixtures, dir_datos)
@@ -108,9 +108,9 @@ def test_archivo_borrado_en_datos_se_repone(fixtures: Path, dir_datos: Path) -> 
 def test_campos_desconocidos_de_la_api_se_conservan(fixtures: Path, dir_datos: Path) -> None:
     # RF-03: lo descargado se retiene completo, aunque no lo usemos todavía.
     ruta = fixtures / "sim-2611" / ARCHIVO_REGISTRO
-    registro = json.loads(ruta.read_text(encoding="utf-8"))
-    registro["campoNuevoDeGoogle"] = {"valor": 1}
-    ruta.write_text(json.dumps(registro), encoding="utf-8")
+    record = json.loads(ruta.read_text(encoding="utf-8"))
+    record["campoNuevoDeGoogle"] = {"valor": 1}
+    ruta.write_text(json.dumps(record), encoding="utf-8")
 
     ingerir(fixtures, dir_datos)
 

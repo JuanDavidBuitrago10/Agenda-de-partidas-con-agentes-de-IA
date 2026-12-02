@@ -10,7 +10,7 @@ El agente propone; este módulo decide qué entra al sistema. Reglas:
 3. Cada ``minuto`` de ``casos_de_prueba`` es el ``t`` exacto de un evento.
 4. Cada ruta de ``capturas_clave`` es el ``frame`` de un evento de pantalla.
 5. Cada segmento (y cada tramo sin asignar) tiene ``inicio <= fin``.
-6. Un ``historia_id`` aparece una sola vez: varios tramos van como segmentos
+6. Un ``story_id`` aparece una sola vez: varios tramos van como segmentos
    del mismo registro (RF-07). Un duplicado se rechaza.
 7. ``confianza_id < 0.7`` no rechaza: marca el registro para revisión.
 
@@ -28,177 +28,175 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from qa_stories.domain.models import (
-    EventoPantalla,
-    EventoVoz,
-    LineaDeTiempo,
-    RegistroDeHistoria,
-    TramoSinAsignar,
-    tiempo_a_segundos,
+    ScreenEvent,
+    StoryRecord,
+    Timeline,
+    UnassignedSpan,
+    VoiceEvent,
+    time_to_seconds,
 )
 
-UMBRAL_REVISION = 0.7  # RF-08
+REVIEW_THRESHOLD = 0.7  # RF-08
 
 
-class SalidaInvalida(ValueError):
-    """La salida no tiene la forma ``{"historias": [...], "sin_asignar": [...]}``."""
+class InvalidOutput(ValueError):
+    """La salida no tiene la forma ``{"stories": [...], "unassigned": [...]}``."""
 
 
-class RegistroValidado(BaseModel):
-    registro: RegistroDeHistoria
-    revision: bool  # True si confianza_id < UMBRAL_REVISION
+class ValidatedRecord(BaseModel):
+    record: StoryRecord
+    needs_review: bool  # True si confianza_id < UMBRAL_REVISION
 
 
-class Rechazo(BaseModel):
+class Rejection(BaseModel):
     """Un elemento de la salida que no entra al sistema, y por qué."""
 
-    seccion: str  # "historias" | "sin_asignar"
-    indice: int
-    historia_id: str | None
-    motivos: list[str]
+    section: str  # "historias" | "sin_asignar"
+    index: int
+    story_id: str | None
+    reasons: list[str]
 
 
-class ResultadoValidacion(BaseModel):
-    validos: list[RegistroValidado]
-    sin_asignar: list[TramoSinAsignar]
-    rechazados: list[Rechazo]
+class ValidationResult(BaseModel):
+    valid: list[ValidatedRecord]
+    unassigned: list[UnassignedSpan]
+    rejected: list[Rejection]
 
     @property
-    def en_revision(self) -> list[str]:
-        return [v.registro.historia_id for v in self.validos if v.revision]
+    def in_review(self) -> list[str]:
+        return [v.record.story_id for v in self.valid if v.needs_review]
 
 
 # --- Reglas individuales ---------------------------------------------------------------
 
 
-def id_mencionado(historia_id: str, linea: LineaDeTiempo) -> bool:
+def id_mentioned(story_id: str, linea: Timeline) -> bool:
     """Regla 2: ¿el ID se ve en pantalla o se dice en la reunión?"""
-    numero = historia_id.removeprefix("HU-")
+    numero = story_id.removeprefix("HU-")
     # "HU-20", "HU 20", "hu-20"... o el número suelto. El número no puede ser parte
     # de otro número: "50" no cuenta dentro de "50.000" ni de "150".
     patron = re.compile(
         rf"(?:\bHU[-\s]?{numero}\b)|(?<![\w.,]){numero}(?![\w]|[.,]\d)", re.IGNORECASE
     )
-    for evento in linea.eventos:
-        if isinstance(evento, EventoPantalla) and historia_id in evento.ids_visibles:
+    for evento in linea.events:
+        if isinstance(evento, ScreenEvent) and story_id in evento.visible_ids:
             return True
-        if isinstance(evento, EventoVoz) and patron.search(evento.texto):
+        if isinstance(evento, VoiceEvent) and patron.search(evento.text):
             return True
     return False
 
 
-def _motivos_de_reglas(registro: RegistroDeHistoria, linea: LineaDeTiempo) -> list[str]:
-    tiempos = {e.t for e in linea.eventos}
-    frames = {e.frame for e in linea.eventos if isinstance(e, EventoPantalla)}
-    motivos: list[str] = []
+def _rule_violations(record: StoryRecord, linea: Timeline) -> list[str]:
+    tiempos = {e.t for e in linea.events}
+    frames = {e.frame for e in linea.events if isinstance(e, ScreenEvent)}
+    reasons: list[str] = []
 
-    if not id_mencionado(registro.historia_id, linea):
-        motivos.append(f"{registro.historia_id} no se dice ni se ve en la reunión")
-    for caso in registro.casos_de_prueba:
-        if caso.minuto not in tiempos:
-            motivos.append(
-                f"el caso de prueba {caso.descripcion!r} cita el minuto {caso.minuto}, "
+    if not id_mentioned(record.story_id, linea):
+        reasons.append(f"{record.story_id} no se dice ni se ve en la reunión")
+    for caso in record.test_cases:
+        if caso.minute not in tiempos:
+            reasons.append(
+                f"el caso de prueba {caso.description!r} cita el minuto {caso.minute}, "
                 "que no es el de ningún evento"
             )
-    for captura in registro.capturas_clave:
+    for captura in record.key_screenshots:
         if captura not in frames:
-            motivos.append(f"la captura {captura!r} no existe en la línea de tiempo")
-    for segmento in registro.segmentos:
-        if tiempo_a_segundos(segmento.inicio) > tiempo_a_segundos(segmento.fin):
-            motivos.append(f"el segmento {segmento.inicio}–{segmento.fin} termina antes de empezar")
-    return motivos
+            reasons.append(f"la captura {captura!r} no existe en la línea de tiempo")
+    for segmento in record.segments:
+        if time_to_seconds(segmento.start) > time_to_seconds(segmento.end):
+            reasons.append(f"el segmento {segmento.start}–{segmento.end} termina antes de empezar")
+    return reasons
 
 
-def _errores_pydantic(error: ValidationError) -> list[str]:
-    return [
-        f"{'.'.join(str(p) for p in e['loc']) or 'registro'}: {e['msg']}" for e in error.errors()
-    ]
+def _pydantic_errors(error: ValidationError) -> list[str]:
+    return [f"{'.'.join(str(p) for p in e['loc']) or 'record'}: {e['msg']}" for e in error.errors()]
 
 
 # --- Validación completa ------------------------------------------------------------------
 
 
-def _leer_raiz(json_texto: str) -> tuple[list[Any], list[Any]]:
+def _read_root(json_texto: str) -> tuple[list[Any], list[Any]]:
     try:
         raiz = json.loads(json_texto)
     except json.JSONDecodeError as error:
-        raise SalidaInvalida(f"La salida no es JSON: {error}") from error
+        raise InvalidOutput(f"La salida no es JSON: {error}") from error
     if not isinstance(raiz, dict):
-        raise SalidaInvalida("La salida debe ser un objeto JSON")
+        raise InvalidOutput("La salida debe ser un objeto JSON")
     claves = set(raiz)
-    if claves != {"historias", "sin_asignar"}:
-        raise SalidaInvalida(
+    if claves != {"stories", "unassigned"}:
+        raise InvalidOutput(
             f"La salida debe tener exactamente 'historias' y 'sin_asignar'; tiene {sorted(claves)}"
         )
-    historias, sin_asignar = raiz["historias"], raiz["sin_asignar"]
-    if not isinstance(historias, list) or not isinstance(sin_asignar, list):
-        raise SalidaInvalida("'historias' y 'sin_asignar' deben ser listas")
-    return historias, sin_asignar
+    stories, unassigned = raiz["stories"], raiz["unassigned"]
+    if not isinstance(stories, list) or not isinstance(unassigned, list):
+        raise InvalidOutput("'stories' y 'unassigned' deben ser listas")
+    return stories, unassigned
 
 
-def validar_salida(json_texto: str, linea: LineaDeTiempo) -> ResultadoValidacion:
-    historias, tramos = _leer_raiz(json_texto)
-    validos: list[RegistroValidado] = []
-    rechazados: list[Rechazo] = []
+def validate_output(json_texto: str, linea: Timeline) -> ValidationResult:
+    stories, tramos = _read_root(json_texto)
+    valid: list[ValidatedRecord] = []
+    rejected: list[Rejection] = []
     vistos: set[str] = set()
 
-    for indice, elemento in enumerate(historias):
-        historia_id = elemento.get("historia_id") if isinstance(elemento, dict) else None
+    for index, elemento in enumerate(stories):
+        story_id = elemento.get("story_id") if isinstance(elemento, dict) else None
         try:
-            registro = RegistroDeHistoria.model_validate(elemento)
+            record = StoryRecord.model_validate(elemento)
         except ValidationError as error:
-            rechazados.append(
-                Rechazo(
-                    seccion="historias",
-                    indice=indice,
-                    historia_id=historia_id if isinstance(historia_id, str) else None,
-                    motivos=_errores_pydantic(error),
+            rejected.append(
+                Rejection(
+                    section="stories",
+                    index=index,
+                    story_id=story_id if isinstance(story_id, str) else None,
+                    reasons=_pydantic_errors(error),
                 )
             )
             continue
 
-        motivos = _motivos_de_reglas(registro, linea)
-        if registro.historia_id in vistos:
-            motivos.append(f"{registro.historia_id} está repetida; debe ser un solo registro")
-        if motivos:
-            rechazados.append(
-                Rechazo(
-                    seccion="historias",
-                    indice=indice,
-                    historia_id=registro.historia_id,
-                    motivos=motivos,
+        reasons = _rule_violations(record, linea)
+        if record.story_id in vistos:
+            reasons.append(f"{record.story_id} está repetida; debe ser un solo registro")
+        if reasons:
+            rejected.append(
+                Rejection(
+                    section="stories",
+                    index=index,
+                    story_id=record.story_id,
+                    reasons=reasons,
                 )
             )
             continue
 
-        vistos.add(registro.historia_id)
-        validos.append(
-            RegistroValidado(registro=registro, revision=registro.confianza_id < UMBRAL_REVISION)
+        vistos.add(record.story_id)
+        valid.append(
+            ValidatedRecord(record=record, needs_review=record.id_confidence < REVIEW_THRESHOLD)
         )
 
-    sin_asignar: list[TramoSinAsignar] = []
-    for indice, elemento in enumerate(tramos):
+    unassigned: list[UnassignedSpan] = []
+    for index, elemento in enumerate(tramos):
         try:
-            tramo = TramoSinAsignar.model_validate(elemento)
+            tramo = UnassignedSpan.model_validate(elemento)
         except ValidationError as error:
-            rechazados.append(
-                Rechazo(
-                    seccion="sin_asignar",
-                    indice=indice,
-                    historia_id=None,
-                    motivos=_errores_pydantic(error),
+            rejected.append(
+                Rejection(
+                    section="unassigned",
+                    index=index,
+                    story_id=None,
+                    reasons=_pydantic_errors(error),
                 )
             )
             continue
-        if tiempo_a_segundos(tramo.inicio) > tiempo_a_segundos(tramo.fin):
-            rechazados.append(
-                Rechazo(
-                    seccion="sin_asignar",
-                    indice=indice,
-                    historia_id=None,
-                    motivos=[f"el tramo {tramo.inicio}–{tramo.fin} termina antes de empezar"],
+        if time_to_seconds(tramo.start) > time_to_seconds(tramo.end):
+            rejected.append(
+                Rejection(
+                    section="unassigned",
+                    index=index,
+                    story_id=None,
+                    reasons=[f"el tramo {tramo.start}–{tramo.end} termina antes de empezar"],
                 )
             )
             continue
-        sin_asignar.append(tramo)
+        unassigned.append(tramo)
 
-    return ResultadoValidacion(validos=validos, sin_asignar=sin_asignar, rechazados=rechazados)
+    return ValidationResult(valid=valid, unassigned=unassigned, rejected=rejected)

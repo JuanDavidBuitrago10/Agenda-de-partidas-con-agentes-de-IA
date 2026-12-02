@@ -44,7 +44,7 @@ from qa_stories.agents.client import (
     ErrorDelModelo,
     RegistroConsumo,
 )
-from qa_stories.domain.models import LineaDeTiempo, SalidaEstructurador
+from qa_stories.domain.models import StructurerOutput, Timeline
 
 NOMBRE_AGENTE = "estructurador"
 RUTA_PROMPT = Path(__file__).parent / "prompts" / "structurer.md"
@@ -72,14 +72,14 @@ def cargar_prompt() -> str:
     El esquema se genera de ``SalidaEstructurador``: el contrato de la sección 6
     es la única fuente de verdad. Si el contrato cambia, el prompt cambia solo.
     """
-    esquema = json.dumps(SalidaEstructurador.model_json_schema(), ensure_ascii=False, indent=2)
+    esquema = json.dumps(StructurerOutput.model_json_schema(), ensure_ascii=False, indent=2)
     return f"{RUTA_PROMPT.read_text(encoding='utf-8').rstrip()}\n\n```json\n{esquema}\n```\n"
 
 
-def extraer_json(texto: str) -> str:
+def extraer_json(text: str) -> str:
     """Devuelve el JSON de la respuesta o lanza ``ValueError`` explicando por qué no lo es."""
-    coincidencia = _BLOQUE_DE_CODIGO.match(texto)
-    candidato = coincidencia.group(1) if coincidencia else texto.strip()
+    coincidencia = _BLOQUE_DE_CODIGO.match(text)
+    candidato = coincidencia.group(1) if coincidencia else text.strip()
     json.loads(candidato)  # lanza json.JSONDecodeError (subclase de ValueError)
     return candidato
 
@@ -96,7 +96,7 @@ def _texto(respuesta: BaseMessage) -> str:
 
 @traceable(name="estructurador", run_type="chain", tags=["agente:estructurador"])
 def estructurar(
-    linea: LineaDeTiempo,
+    linea: Timeline,
     modelo: BaseChatModel,
     max_intentos: int,
     max_reintentos_llm: int = 0,
@@ -115,14 +115,14 @@ def estructurar(
         if max_reintentos_llm > 0
         else modelo
     )
-    registro = RegistroConsumo(NOMBRE_AGENTE)
+    record = RegistroConsumo(NOMBRE_AGENTE)
     ultimo_error = ""
 
     for intento in range(1, max_intentos + 1):
         config = RunnableConfig(
-            callbacks=[registro],
+            callbacks=[record],
             run_name=f"{NOMBRE_AGENTE}:intento-{intento}",
-            metadata={"intento": intento, "reunion_id": linea.reunion_id},
+            metadata={"intento": intento, "reunion_id": linea.meeting_id},
         )
         try:
             respuesta = cadena.invoke(mensajes, config=config)
@@ -130,17 +130,17 @@ def estructurar(
             raise ErrorDelModelo(
                 f"Falló la llamada al modelo del estructurador: {error}"
             ) from error
-        texto = _texto(respuesta)
-        if not texto.strip():
+        text = _texto(respuesta)
+        if not text.strip():
             raise ErrorDelModelo("El modelo del estructurador devolvió una respuesta vacía")
         try:
             return SalidaCrudaEstructurador(
-                json_texto=extraer_json(texto), intentos=intento, consumo=registro.consumos
+                json_texto=extraer_json(text), intentos=intento, consumo=record.consumos
             )
         except ValueError as error:
             ultimo_error = str(error)
             mensajes += [
-                AIMessage(content=texto),
+                AIMessage(content=text),
                 HumanMessage(
                     content=(
                         f"Tu respuesta no es JSON válido ({ultimo_error}). Responde de nuevo "

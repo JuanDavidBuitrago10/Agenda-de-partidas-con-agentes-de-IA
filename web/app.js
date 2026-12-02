@@ -65,9 +65,9 @@ async function mostrarLista() {
   }
   const filas = historias.map((h) => `
     <li><a href="#/historias/${encodeURIComponent(h.id)}">
-      <span><span class="id">${escapar(h.id)}</span>${escapar(h.titulo)}</span>
+      <span><span class="id">${escapar(h.id)}</span>${escapar(h.title)}</span>
       <span>
-        ${h.en_revision ? '<span class="etiqueta revision">revisión</span>' : ""}
+        ${h.in_review ? '<span class="etiqueta revision">revisión</span>' : ""}
         <span class="etiqueta">${h.reuniones.length} reunión${h.reuniones.length === 1 ? "" : "es"}</span>
       </span>
     </a></li>`).join("");
@@ -82,23 +82,23 @@ function lista(titulo, elementos, formato = escapar) {
 }
 
 function seccionReunion(r, capturas) {
-  const reg = r.registro;
-  const segmentos = reg.segmentos.map((s) => `${minuto(r.reunion_id, s.inicio)}–${minuto(r.reunion_id, s.fin)}`).join(", ");
-  const casos = reg.casos_de_prueba.map((c) => ({ ...c }));
-  const mias = capturas.filter((c) => c.reunion_id === r.reunion_id);
+  const reg = r.record;
+  const segmentos = reg.segments.map((s) => `${minuto(r.meeting_id, s.start)}–${minuto(r.meeting_id, s.end)}`).join(", ");
+  const casos = reg.test_cases.map((c) => ({ ...c }));
+  const mias = capturas.filter((c) => c.meeting_id === r.meeting_id);
   return `
     <article class="reunion">
       <div class="reunion-cabecera">
-        <strong>Reunión ${escapar(r.reunion_id)} · ${escapar(r.fecha)}</strong>
+        <strong>Reunión ${escapar(r.meeting_id)} · ${escapar(r.meeting_date)}</strong>
         <span class="muted">Segmentos: ${segmentos}</span>
       </div>
-      ${r.revision ? `<div class="aviso">Marcado para revisión (confianza ${reg.confianza_id}): ${escapar(reg.motivo_confianza)}</div>` : ""}
-      <p>${escapar(reg.resumen)}</p>
-      ${lista("Casos de prueba", casos, (c) => `${escapar(c.descripcion)} ${minuto(r.reunion_id, c.minuto)}`)}
-      ${lista("Comportamiento esperado", reg.comportamiento_esperado)}
-      ${lista("Casos borde", reg.casos_borde)}
-      ${lista("Preguntas abiertas", reg.preguntas_abiertas)}
-      ${lista("Capturas clave", mias, (c) => `${escapar(c.descripcion || c.frame)} ${c.t ? minuto(r.reunion_id, c.t) : ""}`)}
+      ${r.needs_review ? `<div class="aviso">Marcado para revisión (confianza ${reg.id_confidence}): ${escapar(reg.confidence_reason)}</div>` : ""}
+      <p>${escapar(reg.summary)}</p>
+      ${lista("Casos de prueba", casos, (c) => `${escapar(c.description)} ${minuto(r.meeting_id, c.minute)}`)}
+      ${lista("Comportamiento esperado", reg.expected_behavior)}
+      ${lista("Casos borde", reg.edge_cases)}
+      ${lista("Preguntas abiertas", reg.open_questions)}
+      ${lista("Capturas clave", mias, (c) => `${escapar(c.description || c.frame)} ${c.t ? minuto(r.meeting_id, c.t) : ""}`)}
     </article>`;
 }
 
@@ -109,7 +109,7 @@ async function mostrarHistoria(id) {
     const reunionesHtml = [...h.registros].reverse().map((r) => seccionReunion(r, h.capturas)).join("");
     vista.innerHTML = `
       <p><a href="#/">← Todas las historias</a></p>
-      <h1><span class="id">${escapar(h.id)}</span>${escapar(h.titulo)}</h1>
+      <h1><span class="id">${escapar(h.id)}</span>${escapar(h.title)}</h1>
       <p class="muted">Discutida en ${h.registros.length} reunión${h.registros.length === 1 ? "" : "es"}; la más reciente primero.</p>
       ${reunionesHtml}`;
   } catch (error) {
@@ -192,8 +192,8 @@ async function cargarListaConversaciones() {
       return;
     }
     listaConversaciones.innerHTML = conversaciones.map((c) => `
-      <li><button type="button" data-id="${escapar(c.id)}" title="${escapar(c.titulo)}">
-        <span class="titulo">${escapar(c.titulo)}</span>
+      <li><button type="button" data-id="${escapar(c.id)}" title="${escapar(c.title)}">
+        <span class="titulo">${escapar(c.title)}</span>
         <span class="detalle">${fecha(c.actualizada_en)} · ${c.mensajes} mensaje${c.mensajes === 1 ? "" : "s"}</span>
       </button></li>`).join("");
     marcarActual();
@@ -224,7 +224,7 @@ async function cargarConversacion() {
     const conversacion = await api(`/conversaciones/${id}`);
     contenedor.innerHTML = "";
     if (!conversacion.mensajes.length) chatVacio();
-    for (const m of conversacion.mensajes) agregarMensaje(m.rol, m.texto, m.herramientas);
+    for (const m of conversacion.mensajes) agregarMensaje(m.rol, m.text, m.herramientas);
   } catch {
     localStorage.removeItem(CLAVE_CONVERSACION); // ya no existe en el servidor
     chatVacio();

@@ -14,11 +14,11 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from qa_stories.domain.models import Tiempo
+from qa_stories.domain.models import Time
 
 
 class FrameExtraido(BaseModel):
-    t: Tiempo  # desde el inicio de la grabación
+    t: Time  # desde el inicio de la grabación
     frame: str  # ruta relativa del PNG
 
 

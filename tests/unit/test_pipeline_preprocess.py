@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 
 from qa_stories import pipeline
 from qa_stories.cli import app
-from qa_stories.domain.models import EventoPantalla, LineaDeTiempo
+from qa_stories.domain.models import ScreenEvent, Timeline
 from qa_stories.ingestion.base import ARCHIVO_FRAMES, ARCHIVO_VIDEO, ReunionNoEncontrada
 from qa_stories.ingestion.simulated import FuenteSimulada
 from qa_stories.preprocessing.frames import ExtractorDeFrames, FrameExtraido
@@ -31,9 +31,9 @@ def carpeta(dir_datos: Path) -> Path:
 def test_guarda_la_linea_de_tiempo_en_disco(dir_datos: Path) -> None:
     resultado = pipeline.preprocesar("sim-2611", dir_datos, UTC)
 
-    assert (resultado.eventos, resultado.eventos_voz, resultado.eventos_pantalla) == (40, 30, 10)
-    linea = LineaDeTiempo.model_validate_json(resultado.ruta.read_text(encoding="utf-8"))
-    assert len(linea.eventos) == 40
+    assert (resultado.events, resultado.eventos_voz, resultado.eventos_pantalla) == (40, 30, 10)
+    linea = Timeline.model_validate_json(resultado.ruta.read_text(encoding="utf-8"))
+    assert len(linea.events) == 40
 
 
 def test_actualiza_el_estado(dir_datos: Path) -> None:
@@ -58,7 +58,7 @@ class ExtractorQueFalla(ExtractorDeFrames):
 
 
 class DescriptorQueFalla(DescriptorDeFrames):
-    def describir(self, frame: FrameExtraido, carpeta_reunion: Path) -> EventoPantalla:
+    def describir(self, frame: FrameExtraido, carpeta_reunion: Path) -> ScreenEvent:
         raise AssertionError("con frames.json no se debe llamar a visión")
 
 
@@ -76,8 +76,8 @@ class ExtractorFalso(ExtractorDeFrames):
 
 
 class DescriptorFalso(DescriptorDeFrames):
-    def describir(self, frame: FrameExtraido, carpeta_reunion: Path) -> EventoPantalla:
-        return EventoPantalla(t=frame.t, frame=frame.frame, descripcion="Jira", ids_visibles=[])
+    def describir(self, frame: FrameExtraido, carpeta_reunion: Path) -> ScreenEvent:
+        return ScreenEvent(t=frame.t, frame=frame.frame, description="Jira", visible_ids=[])
 
 
 def test_sin_frames_json_usa_extractor_y_vision(dir_datos: Path) -> None:

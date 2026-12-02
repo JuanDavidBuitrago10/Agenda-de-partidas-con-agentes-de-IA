@@ -19,15 +19,15 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from qa_stories.domain.models import (
-    EventoPantalla,
-    EventoVoz,
-    LineaDeTiempo,
-    segundos_a_tiempo,
-    tiempo_a_segundos,
+    ScreenEvent,
+    Timeline,
+    VoiceEvent,
+    seconds_to_time,
+    time_to_seconds,
 )
 from qa_stories.ingestion.base import ReunionCruda
 
-HABLANTE_DESCONOCIDO = "Desconocido"
+UNKNOWN_SPEAKER = "Desconocido"
 
 
 class LineaDeTiempoInvalida(ValueError):
@@ -42,20 +42,20 @@ def desplazamiento(instante: datetime, inicio_grabacion: datetime) -> str:
             f"El instante {instante.isoformat()} es anterior al inicio de la grabación "
             f"({inicio_grabacion.isoformat()})"
         )
-    return segundos_a_tiempo(segundos)
+    return seconds_to_time(segundos)
 
 
-def _orden(evento: EventoVoz | EventoPantalla) -> tuple[int, int]:
-    return (tiempo_a_segundos(evento.t), 0 if evento.tipo == "pantalla" else 1)
+def _orden(evento: VoiceEvent | ScreenEvent) -> tuple[int, int]:
+    return (time_to_seconds(evento.t), 0 if evento.type == "screen" else 1)
 
 
 def construir_linea_de_tiempo(
-    reunion_id: str,
+    meeting_id: str,
     reunion: ReunionCruda,
-    eventos_pantalla: list[EventoPantalla],
+    eventos_pantalla: list[ScreenEvent],
     zona_horaria: ZoneInfo,
-    eventos_voz: list[EventoVoz] | None = None,
-) -> LineaDeTiempo:
+    eventos_voz: list[VoiceEvent] | None = None,
+) -> Timeline:
     """Arma la ``LineaDeTiempo`` de una reunión (una grabación).
 
     ``eventos_pantalla`` ya vienen con ``t`` relativo al video (así los produce
@@ -76,7 +76,7 @@ def construir_linea_de_tiempo(
             f"Se esperaba una grabación por reunión y hay {len(grabaciones)}. "
             "¿La reunión pasó por dividir_por_grabacion?"
         )
-    inicio = grabaciones[0].start_time
+    start = grabaciones[0].start_time
 
     nombres = {p.name: p.nombre_visible for p in reunion.participantes.participants}
 
@@ -84,19 +84,19 @@ def construir_linea_de_tiempo(
         eventos_voz
         if eventos_voz is not None
         else [
-            EventoVoz(
-                t=desplazamiento(entrada.start_time, inicio),
-                hablante=nombres.get(entrada.participant, HABLANTE_DESCONOCIDO),
-                texto=entrada.text,
+            VoiceEvent(
+                t=desplazamiento(entrada.start_time, start),
+                speaker=nombres.get(entrada.participant, UNKNOWN_SPEAKER),
+                text=entrada.text,
             )
             for entrada in reunion.entradas_transcript.transcript_entries
         ]
     )
-    eventos: list[EventoVoz | EventoPantalla] = [*voces, *eventos_pantalla]
-    eventos.sort(key=_orden)
+    events: list[VoiceEvent | ScreenEvent] = [*voces, *eventos_pantalla]
+    events.sort(key=_orden)
 
-    return LineaDeTiempo(
-        reunion_id=reunion_id,
-        fecha=inicio.astimezone(zona_horaria).date(),
-        eventos=eventos,
+    return Timeline(
+        meeting_id=meeting_id,
+        meeting_date=start.astimezone(zona_horaria).date(),
+        events=events,
     )

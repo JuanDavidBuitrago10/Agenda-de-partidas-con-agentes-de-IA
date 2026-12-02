@@ -52,7 +52,7 @@ class _SegmentoWhisper(Protocol):
     words: list[_PalabraWhisper] | None
 
 
-def a_segmentos(segmentos: Iterable[_SegmentoWhisper]) -> list[SegmentoTranscrito]:
+def a_segmentos(segments: Iterable[_SegmentoWhisper]) -> list[SegmentoTranscrito]:
     """Convierte los segmentos de faster-whisper al contrato del proyecto.
 
     Separada de la clase para probar la conversión sin cargar un modelo.
@@ -60,18 +60,18 @@ def a_segmentos(segmentos: Iterable[_SegmentoWhisper]) -> list[SegmentoTranscrit
     inicio en silencios: se acotan a 0 y al inicio, en vez de rechazar el bloque.
     """
     resultado = []
-    for s in segmentos:
-        inicio = max(0.0, s.start)
+    for s in segments:
+        start = max(0.0, s.start)
         resultado.append(
             SegmentoTranscrito(
-                inicio_s=inicio,
-                fin_s=max(inicio, s.end),
-                texto=s.text.strip(),
+                inicio_s=start,
+                fin_s=max(start, s.end),
+                text=s.text.strip(),
                 palabras=[
                     Palabra(
                         inicio_s=max(0.0, p.start),
                         fin_s=max(0.0, p.start, p.end),
-                        texto=p.word,
+                        text=p.word,
                     )
                     for p in (s.words or [])
                 ],
@@ -97,12 +97,14 @@ class TranscriptorLocal(Transcriptor):
         if self._whisper is None:
             from faster_whisper import WhisperModel
 
-            tipo = "float16" if self._dispositivo == "cuda" else "int8"
-            self._whisper = WhisperModel(self._nombre, device=self._dispositivo, compute_type=tipo)
+            compute_type = "float16" if self._dispositivo == "cuda" else "int8"
+            self._whisper = WhisperModel(
+                self._nombre, device=self._dispositivo, compute_type=compute_type
+            )
         return self._whisper
 
     def transcribir(self, audio: Path) -> list[SegmentoTranscrito]:
-        segmentos, _info = self._cargar().transcribe(
+        segments, _info = self._cargar().transcribe(
             leer_muestras(audio),
             language=self._idioma,
             vad_filter=True,
@@ -110,4 +112,4 @@ class TranscriptorLocal(Transcriptor):
         )
         # ``transcribe`` devuelve un generador perezoso: el trabajo real ocurre
         # al recorrerlo, dentro de a_segmentos.
-        return a_segmentos(segmentos)
+        return a_segmentos(segments)

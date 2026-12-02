@@ -8,10 +8,10 @@ devuelve segmentos fijos por archivo.
 from pathlib import Path
 from types import SimpleNamespace
 
-from qa_stories.domain.models import EventoVoz
+from qa_stories.domain.models import VoiceEvent
 from qa_stories.preprocessing.audio import BloqueAudio
 from qa_stories.preprocessing.local_transcription import TranscriptorLocal, a_segmentos
-from qa_stories.preprocessing.timeline import HABLANTE_DESCONOCIDO
+from qa_stories.preprocessing.timeline import UNKNOWN_SPEAKER
 from qa_stories.preprocessing.transcription import (
     Palabra,
     SegmentoTranscrito,
@@ -22,25 +22,25 @@ from qa_stories.preprocessing.transcription import (
 )
 
 
-def seg(inicio: float, fin: float, texto: str, palabras: bool = False) -> SegmentoTranscrito:
+def seg(start: float, end: float, text: str, palabras: bool = False) -> SegmentoTranscrito:
     """Segmento; con ``palabras=True`` reparte el tiempo por igual entre sus palabras."""
     lista: list[Palabra] = []
     if palabras:
-        trozos = texto.split()
-        paso = (fin - inicio) / len(trozos)
+        trozos = text.split()
+        paso = (end - start) / len(trozos)
         lista = [
-            Palabra(inicio_s=inicio + i * paso, fin_s=inicio + (i + 1) * paso, texto=f" {t}")
+            Palabra(inicio_s=start + i * paso, fin_s=start + (i + 1) * paso, text=f" {t}")
             for i, t in enumerate(trozos)
         ]
-    return SegmentoTranscrito(inicio_s=inicio, fin_s=fin, texto=texto, palabras=lista)
+    return SegmentoTranscrito(inicio_s=start, fin_s=end, text=text, palabras=lista)
 
 
-def bloque(nombre: str, inicio: float, fin: float) -> BloqueAudio:
-    return BloqueAudio(ruta=Path(nombre), inicio_s=inicio, fin_s=fin)
+def bloque(nombre: str, start: float, end: float) -> BloqueAudio:
+    return BloqueAudio(ruta=Path(nombre), inicio_s=start, fin_s=end)
 
 
-def textos(segmentos: list[SegmentoTranscrito]) -> list[str]:
-    return [s.texto for s in segmentos]
+def textos(segments: list[SegmentoTranscrito]) -> list[str]:
+    return [s.text for s in segments]
 
 
 class TranscriptorGuionado(Transcriptor):
@@ -61,9 +61,9 @@ class TranscriptorGuionado(Transcriptor):
 
 
 def test_un_solo_bloque_conserva_segmentos_y_tiempos() -> None:
-    segmentos = [seg(0, 2, "hola"), seg(5, 8, "chao")]
+    segments = [seg(0, 2, "hola"), seg(5, 8, "chao")]
 
-    assert unir_bloques([(bloque("a", 0, 10), segmentos)]) == segmentos
+    assert unir_bloques([(bloque("a", 0, 10), segments)]) == segments
 
 
 def test_los_tiempos_de_cada_bloque_se_desplazan_al_video() -> None:
@@ -75,7 +75,7 @@ def test_los_tiempos_de_cada_bloque_se_desplazan_al_video() -> None:
         ]
     )
 
-    assert [(s.inicio_s, s.texto) for s in unidos] == [(30, "uno"), (140, "dos")]
+    assert [(s.inicio_s, s.text) for s in unidos] == [(30, "uno"), (140, "dos")]
 
 
 def test_lo_dicho_en_el_solape_no_se_repite() -> None:
@@ -151,15 +151,15 @@ def test_sin_bloques_no_hay_segmentos() -> None:
 
 
 def test_eventos_de_voz_con_tiempo_truncado_y_hablante_desconocido() -> None:
-    eventos = a_eventos_voz([seg(545.9, 550, " Buenos días ")])
+    events = a_eventos_voz([seg(545.9, 550, " Buenos días ")])
 
-    assert eventos == [EventoVoz(t="00:09:05", hablante=HABLANTE_DESCONOCIDO, texto="Buenos días")]
+    assert events == [VoiceEvent(t="00:09:05", speaker=UNKNOWN_SPEAKER, text="Buenos días")]
 
 
 def test_segmentos_vacios_se_descartan_y_el_resto_queda_en_orden() -> None:
-    eventos = a_eventos_voz([seg(20, 21, "segundo"), seg(5, 6, "  "), seg(10, 11, "primero")])
+    events = a_eventos_voz([seg(20, 21, "segundo"), seg(5, 6, "  "), seg(10, 11, "primero")])
 
-    assert [e.texto for e in eventos] == ["primero", "segundo"]
+    assert [e.text for e in events] == ["primero", "segundo"]
 
 
 def test_transcribir_bloques_transcribe_cada_bloque_una_vez_y_une() -> None:
@@ -171,10 +171,10 @@ def test_transcribir_bloques_transcribe_cada_bloque_una_vez_y_une() -> None:
     )
     bloques = [bloque("b0.ogg", 0, 110), bloque("b1.ogg", 100, 200)]
 
-    eventos = transcribir_bloques(bloques, transcriptor)
+    events = transcribir_bloques(bloques, transcriptor)
 
     assert transcriptor.pedidos == [Path("b0.ogg"), Path("b1.ogg")]
-    assert [(e.t, e.texto) for e in eventos] == [
+    assert [(e.t, e.text) for e in events] == [
         ("00:00:10", "hola"),
         ("00:01:41", "repetida"),
         ("00:02:30", "chao"),
@@ -198,11 +198,11 @@ def test_a_segmentos_convierte_la_salida_de_faster_whisper() -> None:
         SimpleNamespace(start=3.0, end=4.0, text=" Sin palabras", words=None),
     ]
 
-    segmentos = a_segmentos(crudos)
+    segments = a_segmentos(crudos)
 
-    assert segmentos[0].texto == "Hola equipo."
-    assert [p.texto for p in segmentos[0].palabras] == [" Hola", " equipo."]
-    assert segmentos[1].palabras == []
+    assert segments[0].text == "Hola equipo."
+    assert [p.text for p in segments[0].palabras] == [" Hola", " equipo."]
+    assert segments[1].palabras == []
 
 
 def test_a_segmentos_acota_tiempos_negativos_o_invertidos() -> None:

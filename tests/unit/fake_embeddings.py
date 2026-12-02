@@ -33,10 +33,10 @@ class EmbeddingsFalsos(GeneradorEmbeddings):
         return [self._vector(t) for t in textos]
 
     @staticmethod
-    def _vector(texto: str) -> list[float]:
+    def _vector(text: str) -> list[float]:
         vector = [0.0] * DIMENSION
-        for palabra in re.findall(r"\w+", texto.lower()):
-            indice = int(hashlib.md5(palabra.encode()).hexdigest(), 16) % DIMENSION
-            vector[indice] += 1.0
+        for palabra in re.findall(r"\w+", text.lower()):
+            index = int(hashlib.md5(palabra.encode()).hexdigest(), 16) % DIMENSION
+            vector[index] += 1.0
         norma = math.sqrt(sum(x * x for x in vector)) or 1.0
         return [x / norma for x in vector]

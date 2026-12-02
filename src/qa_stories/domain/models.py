@@ -26,13 +26,13 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 # "hh:mm:ss". Horas de dos dígitos; minutos y segundos entre 00 y 59.
-PATRON_TIEMPO = r"^\d{2}:[0-5]\d:[0-5]\d$"
-Tiempo = Annotated[str, Field(pattern=PATRON_TIEMPO)]
+TIME_PATTERN = r"^\d{2}:[0-5]\d:[0-5]\d$"
+Time = Annotated[str, Field(pattern=TIME_PATTERN)]
 
-PATRON_HISTORIA_ID = r"^HU-\d+$"
+STORY_ID_PATTERN = r"^HU-\d+$"
 
 
-def segundos_a_tiempo(segundos: int) -> str:
+def seconds_to_time(segundos: int) -> str:
     """``545`` → ``"00:09:05"``."""
     if segundos < 0:
         raise ValueError(f"Un tiempo no puede ser negativo: {segundos}")
@@ -43,13 +43,13 @@ def segundos_a_tiempo(segundos: int) -> str:
     return f"{horas:02d}:{minutos:02d}:{seg:02d}"
 
 
-def tiempo_a_segundos(t: str) -> int:
+def time_to_seconds(t: str) -> int:
     """``"00:09:05"`` → ``545``. Útil para ordenar y comparar tiempos."""
     horas, minutos, segundos = (int(parte) for parte in t.split(":"))
     return horas * 3600 + minutos * 60 + segundos
 
 
-class Contrato(BaseModel):
+class Contract(BaseModel):
     """Base de todos los contratos del dominio.
 
     ``extra="forbid"``: un campo que no está en el contrato es un error, no se
@@ -64,64 +64,64 @@ class Contrato(BaseModel):
 # --- Línea de tiempo (salida del preprocesamiento, entrada del agente) --------
 
 
-class EventoVoz(Contrato):
-    t: Tiempo
-    tipo: Literal["voz"] = "voz"
-    hablante: str
-    texto: str
+class VoiceEvent(Contract):
+    t: Time
+    type: Literal["voice"] = "voice"
+    speaker: str
+    text: str
 
 
-class EventoPantalla(Contrato):
-    t: Tiempo
-    tipo: Literal["pantalla"] = "pantalla"
+class ScreenEvent(Contract):
+    t: Time
+    type: Literal["screen"] = "screen"
     frame: str  # ruta relativa del PNG
-    descripcion: str
-    ids_visibles: list[str] = []
+    description: str
+    visible_ids: list[str] = []
 
 
-Evento = Annotated[EventoVoz | EventoPantalla, Field(discriminator="tipo")]
+Event = Annotated[VoiceEvent | ScreenEvent, Field(discriminator="type")]
 
 
-class LineaDeTiempo(Contrato):
-    reunion_id: str
-    fecha: date
-    eventos: list[Evento]
+class Timeline(Contract):
+    meeting_id: str
+    meeting_date: date
+    events: list[Event]
 
 
 # --- Salida del agente estructurador -----------------------------------------
 
 
-class Segmento(Contrato):
-    inicio: Tiempo
-    fin: Tiempo
+class Segment(Contract):
+    start: Time
+    end: Time
 
 
-class CasoDePrueba(Contrato):
-    descripcion: str
-    minuto: Tiempo
+class StoryTestCase(Contract):
+    description: str
+    minute: Time
 
 
-class RegistroDeHistoria(Contrato):
-    historia_id: str = Field(pattern=PATRON_HISTORIA_ID)
-    titulo: str
+class StoryRecord(Contract):
+    story_id: str = Field(pattern=STORY_ID_PATTERN)
+    title: str
     # Una historia puede tener varios segmentos no contiguos (RF-07).
-    segmentos: list[Segmento] = Field(min_length=1)
-    resumen: str
-    comportamiento_esperado: list[str]
-    casos_de_prueba: list[CasoDePrueba]
-    casos_borde: list[str]
-    preguntas_abiertas: list[str]
-    capturas_clave: list[str]
-    confianza_id: float = Field(ge=0, le=1)
-    motivo_confianza: str
+    segments: list[Segment] = Field(min_length=1)
+    summary: str
+    expected_behavior: list[str]
+    test_cases: list[StoryTestCase]
+    edge_cases: list[str]
+    open_questions: list[str]
+    key_screenshots: list[str]
+    id_confidence: float = Field(ge=0, le=1)
+    confidence_reason: str
 
 
-class TramoSinAsignar(Contrato):
-    inicio: Tiempo
-    fin: Tiempo
-    motivo: str
+class UnassignedSpan(Contract):
+    start: Time
+    end: Time
+    reason: str
 
 
-class SalidaEstructurador(Contrato):
-    historias: list[RegistroDeHistoria]
-    sin_asignar: list[TramoSinAsignar]
+class StructurerOutput(Contract):
+    stories: list[StoryRecord]
+    unassigned: list[UnassignedSpan]

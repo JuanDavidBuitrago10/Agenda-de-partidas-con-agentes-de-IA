@@ -15,12 +15,12 @@ from typer.testing import CliRunner
 from qa_stories import cli, pipeline
 from qa_stories.cli import app
 from qa_stories.config import Configuracion
-from qa_stories.domain.models import LineaDeTiempo
+from qa_stories.domain.models import Timeline
 from qa_stories.ingestion.base import ARCHIVO_FRAMES, ARCHIVO_TRANSCRIPT, ARCHIVO_VIDEO
 from qa_stories.ingestion.simulated import FuenteSimulada
 from qa_stories.preprocessing.audio import BloqueAudio, LimitesBloque
 from qa_stories.preprocessing.local_transcription import TranscriptorLocal
-from qa_stories.preprocessing.timeline import HABLANTE_DESCONOCIDO
+from qa_stories.preprocessing.timeline import UNKNOWN_SPEAKER
 from qa_stories.preprocessing.transcription import SegmentoTranscrito, Transcriptor
 
 UTC = ZoneInfo("UTC")
@@ -41,8 +41,8 @@ class TranscriptorFalso(Transcriptor):
     def transcribir(self, audio: Path) -> list[SegmentoTranscrito]:
         self.llamadas += 1
         return [
-            SegmentoTranscrito(inicio_s=2.4, fin_s=5, texto=" La historia veinte."),
-            SegmentoTranscrito(inicio_s=65.9, fin_s=70, texto="El botón de pagar."),
+            SegmentoTranscrito(inicio_s=2.4, fin_s=5, text=" La historia veinte."),
+            SegmentoTranscrito(inicio_s=65.9, fin_s=70, text="El botón de pagar."),
         ]
 
 
@@ -69,19 +69,19 @@ def carpeta(dir_datos: Path) -> Path:
     return dir_datos / "reuniones" / "sim-2611"
 
 
-def _preprocesar(dir_datos: Path, transcriptor: Transcriptor | None) -> LineaDeTiempo:
+def _preprocesar(dir_datos: Path, transcriptor: Transcriptor | None) -> Timeline:
     resultado = pipeline.preprocesar(
         "sim-2611", dir_datos, UTC, transcriptor=transcriptor, limites=LIMITES
     )
-    return LineaDeTiempo.model_validate_json(resultado.ruta.read_text(encoding="utf-8"))
+    return Timeline.model_validate_json(resultado.ruta.read_text(encoding="utf-8"))
 
 
 def test_sin_transcript_transcribe_el_video(dir_datos: Path) -> None:
     linea = _preprocesar(dir_datos, TranscriptorFalso())
 
-    assert [(e.t, e.tipo, e.hablante, e.texto) for e in linea.eventos] == [  # type: ignore[union-attr]
-        ("00:00:02", "voz", HABLANTE_DESCONOCIDO, "La historia veinte."),
-        ("00:01:05", "voz", HABLANTE_DESCONOCIDO, "El botón de pagar."),
+    assert [(e.t, e.type, e.speaker, e.text) for e in linea.events] == [  # type: ignore[union-attr]
+        ("00:00:02", "voice", UNKNOWN_SPEAKER, "La historia veinte."),
+        ("00:01:05", "voice", UNKNOWN_SPEAKER, "El botón de pagar."),
     ]
     assert (carpeta(dir_datos) / pipeline.ARCHIVO_TRANSCRIPCION).is_file()
     estado = pipeline.leer_estado(carpeta(dir_datos), "sim-2611")
@@ -97,7 +97,7 @@ def test_con_transcript_de_meet_no_transcribe(dir_datos: Path, dir_sim_2611: Pat
     linea = _preprocesar(dir_datos, transcriptor)
 
     assert transcriptor.llamadas == 0
-    assert len(linea.eventos) == 30
+    assert len(linea.events) == 30
 
 
 def test_la_segunda_vez_reutiliza_la_transcripcion(dir_datos: Path) -> None:
@@ -137,7 +137,7 @@ def test_sin_transcriptor_explica_que_variable_falta(dir_datos: Path) -> None:
 def test_sin_transcript_ni_video_queda_sin_voz(dir_datos: Path) -> None:
     (carpeta(dir_datos) / ARCHIVO_VIDEO).unlink()
 
-    assert _preprocesar(dir_datos, TranscriptorFalso()).eventos == []
+    assert _preprocesar(dir_datos, TranscriptorFalso()).events == []
 
 
 # --- CLI -----------------------------------------------------------------------------

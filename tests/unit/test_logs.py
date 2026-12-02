@@ -10,10 +10,10 @@ from qa_stories.logs import FormateadorJson, configurar_logs, contexto_reunion
 
 
 def formatear(mensaje: str, **extra: object) -> dict[str, object]:
-    registro = logging.makeLogRecord({"name": "qa_stories.x", "levelname": "INFO", "msg": mensaje})
+    record = logging.makeLogRecord({"name": "qa_stories.x", "levelname": "INFO", "msg": mensaje})
     for clave, valor in extra.items():
-        setattr(registro, clave, valor)
-    linea: dict[str, object] = json.loads(FormateadorJson().format(registro))
+        setattr(record, clave, valor)
+    linea: dict[str, object] = json.loads(FormateadorJson().format(record))
     return linea
 
 
@@ -57,6 +57,6 @@ def test_ingesta_emite_lineas_json(
     pipeline.ingerir(FuenteSimulada(dir_sim_2611.parent), "sim-2611", tmp_path)
 
     salida = capsys.readouterr().err.splitlines()
-    lineas = [json.loads(texto) for texto in salida if texto.strip()]
+    lineas = [json.loads(text) for text in salida if text.strip()]
     assert lineas, "la ingesta debería registrar al menos una línea"
     assert all(linea["reunion_id"] == "sim-2611" for linea in lineas)

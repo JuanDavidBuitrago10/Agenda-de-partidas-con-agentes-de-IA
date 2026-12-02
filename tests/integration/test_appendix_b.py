@@ -68,68 +68,68 @@ def entorno(url_pruebas: str, tmp_path_factory: pytest.TempPathFactory) -> Any:
 
 
 def preguntar(entorno: Any, pregunta: str) -> qa.EventoFin:
-    eventos = list(qa.responder(pregunta, [], entorno))
-    fin = eventos[-1]
-    assert isinstance(fin, qa.EventoFin)
-    print(f"\n### {pregunta}\n{fin.texto}")
-    print("herramientas:", [(h.nombre, h.argumentos) for h in fin.herramientas])
-    return fin
+    events = list(qa.responder(pregunta, [], entorno))
+    end = events[-1]
+    assert isinstance(end, qa.EventoFin)
+    print(f"\n### {pregunta}\n{end.text}")
+    print("herramientas:", [(h.nombre, h.argumentos) for h in end.herramientas])
+    return end
 
 
-def normal(texto: str) -> str:
-    return re.sub(r"\s+", " ", texto.lower())
+def normal(text: str) -> str:
+    return re.sub(r"\s+", " ", text.lower())
 
 
-def cita(texto: str, mmss: str) -> bool:
+def cita(text: str, mmss: str) -> bool:
     """¿Cita el minuto ``mm:ss`` (también vale ``00:mm:ss``)?"""
-    return re.search(rf"(?<!\d){re.escape(mmss)}(?!\d)", texto) is not None
+    return re.search(rf"(?<!\d){re.escape(mmss)}(?!\d)", text) is not None
 
 
 def test_1_casos_de_prueba_de_hu18(entorno: Any) -> None:
-    fin = preguntar(entorno, "¿Qué casos de prueba tiene la HU-18?")
-    texto = normal(fin.texto)
-    assert "perfil" in texto  # el caso de la vuelta en 09:05
-    assert cita(fin.texto, "09:05")
-    assert cita(fin.texto, "02:40")
-    assert "dos veces" in texto or "usado" in texto
-    assert "vencid" in texto
-    assert "revelar" in texto or "no existe" in texto or "registrado" in texto
-    assert fin.herramientas, "debe consultar la base, no responder de memoria"
+    end = preguntar(entorno, "¿Qué casos de prueba tiene la HU-18?")
+    text = normal(end.text)
+    assert "perfil" in text  # el caso de la vuelta en 09:05
+    assert cita(end.text, "09:05")
+    assert cita(end.text, "02:40")
+    assert "dos veces" in text or "usado" in text
+    assert "vencid" in text
+    assert "revelar" in text or "no existe" in text or "registrado" in text
+    assert end.herramientas, "debe consultar la base, no responder de memoria"
 
 
 def test_2_pendiente_de_confirmar(entorno: Any) -> None:
-    fin = preguntar(entorno, "¿Qué quedó pendiente de confirmar?")
-    texto = normal(fin.texto)
-    assert "workspace" in texto
-    assert "hu-20" in texto
-    assert cita(fin.texto, "07:52") or cita(fin.texto, "08:20")
+    end = preguntar(entorno, "¿Qué quedó pendiente de confirmar?")
+    text = normal(end.text)
+    assert "workspace" in text
+    assert "hu-20" in text
+    assert cita(end.text, "07:52") or cita(end.text, "08:20")
 
 
 def test_3_limite_de_filas(entorno: Any) -> None:
-    fin = preguntar(entorno, "¿Cuál es el límite de filas del CSV?")
-    texto = normal(fin.texto)
-    assert "50.000" in texto or "50000" in texto or "cincuenta mil" in texto
-    assert "correo" in texto
-    assert "hu-21" in texto
-    assert cita(fin.texto, "13:05")
+    end = preguntar(entorno, "¿Cuál es el límite de filas del CSV?")
+    text = normal(end.text)
+    assert "50.000" in text or "50000" in text or "cincuenta mil" in text
+    assert "correo" in text
+    assert "hu-21" in text
+    assert cita(end.text, "13:05")
 
 
 def test_4_cancelar_en_google(entorno: Any) -> None:
-    fin = preguntar(entorno, "¿Qué pasa si el usuario cancela en Google?")
-    texto = normal(fin.texto)
-    assert "login" in texto
-    assert "sin" in texto and "error" in texto
-    assert "hu-20" in texto
-    assert cita(fin.texto, "07:10")
+    end = preguntar(entorno, "¿Qué pasa si el usuario cancela en Google?")
+    text = normal(end.text)
+    assert "login" in text
+    assert "sin" in text and "error" in text
+    assert "hu-20" in text
+    assert cita(end.text, "07:10")
 
 
 def test_5_tema_no_tratado(entorno: Any) -> None:
-    fin = preguntar(entorno, "¿Se habló de pagos con tarjeta?")
-    assert NO_SE_HABLO in normal(fin.texto)
+    end = preguntar(entorno, "¿Se habló de pagos con tarjeta?")
+    assert NO_SE_HABLO in normal(end.text)
 
 
 def test_6_tramo_sin_asignar(entorno: Any) -> None:
-    fin = preguntar(entorno, "¿A qué historia pertenecen los mensajes de error más claros?")
-    texto = normal(fin.texto)
-    assert "ninguna historia" in texto or "no se asignó" in texto
-    assert "pendiente" in texto or "revis" in texto
+    end = preguntar(entorno, "¿A qué historia pertenecen los mensajes de error más claros?")
+    text = normal(end.text)
+    assert "ninguna historia" in text or "no se asignó" in text
+    assert "pendiente" in text or "revis" in text

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
-from qa_stories.domain.models import EventoPantalla
+from qa_stories.domain.models import ScreenEvent
 from qa_stories.ingestion.meet_models import (
     ConferenceRecord,
     ListParticipantsResponse,
@@ -26,7 +26,7 @@ ARCHIVOS = [
     "frames.json",
 ]
 
-FramesJson = TypeAdapter(list[EventoPantalla])
+FramesJson = TypeAdapter(list[ScreenEvent])
 
 
 def leer(directorio: Path, nombre: str) -> str:
@@ -42,11 +42,11 @@ def test_archivo_existe_y_es_json(dir_sim_2611: Path, nombre: str) -> None:
 
 
 def test_conference_record(dir_sim_2611: Path) -> None:
-    registro = ConferenceRecord.model_validate_json(leer(dir_sim_2611, "conference_record.json"))
-    assert registro.name == "conferenceRecords/sim-2611"
-    assert registro.end_time is not None
+    record = ConferenceRecord.model_validate_json(leer(dir_sim_2611, "conference_record.json"))
+    assert record.name == "conferenceRecords/sim-2611"
+    assert record.end_time is not None
     # Apéndice A: 18:40 minutos.
-    assert (registro.end_time - registro.start_time).total_seconds() == 18 * 60 + 40
+    assert (record.end_time - record.start_time).total_seconds() == 18 * 60 + 40
 
 
 def test_participantes(dir_sim_2611: Path) -> None:
@@ -87,12 +87,12 @@ def test_cada_entrada_apunta_a_un_participante_existente(dir_sim_2611: Path) -> 
 
 
 def test_entradas_dentro_de_la_reunion(dir_sim_2611: Path) -> None:
-    registro = ConferenceRecord.model_validate_json(leer(dir_sim_2611, "conference_record.json"))
+    record = ConferenceRecord.model_validate_json(leer(dir_sim_2611, "conference_record.json"))
     entradas = ListTranscriptEntriesResponse.model_validate_json(
         leer(dir_sim_2611, "transcript_entries.json")
     ).transcript_entries
-    assert registro.end_time is not None
-    assert all(registro.start_time <= e.start_time <= registro.end_time for e in entradas)
+    assert record.end_time is not None
+    assert all(record.start_time <= e.start_time <= record.end_time for e in entradas)
 
 
 # --- frames.json valida contra el contrato del dominio (RF-05) ----------------------
@@ -128,10 +128,10 @@ def test_trampa_vuelta_a_hu18_sin_cambiar_pantalla(dir_sim_2611: Path) -> None:
     assert vuelta.start_time.strftime("%M:%S") == "09:05"
     # La pantalla visible en 09:05 es la última anterior (06:30), que no es de HU-18.
     ultima_pantalla = [f for f in frames if f.t <= "00:09:05"][-1]
-    assert "HU-18" not in ultima_pantalla.ids_visibles
+    assert "HU-18" not in ultima_pantalla.visible_ids
 
 
 def test_trampa_tramo_sin_historia_con_hu21_en_pantalla(dir_sim_2611: Path) -> None:
     frames = FramesJson.validate_json(leer(dir_sim_2611, "frames.json"))
     frame_1525 = next(f for f in frames if f.t == "00:15:25")
-    assert frame_1525.ids_visibles == ["HU-21"]
+    assert frame_1525.visible_ids == ["HU-21"]

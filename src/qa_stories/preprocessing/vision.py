@@ -13,11 +13,11 @@ modo simulado. Así el resto del pipeline no distingue de dónde vino.
 from abc import ABC, abstractmethod
 from pathlib import Path
 
-from qa_stories.domain.models import EventoPantalla
+from qa_stories.domain.models import ScreenEvent
 from qa_stories.preprocessing.frames import FrameExtraido
 
 
 class DescriptorDeFrames(ABC):
     @abstractmethod
-    def describir(self, frame: FrameExtraido, carpeta_reunion: Path) -> EventoPantalla:
+    def describir(self, frame: FrameExtraido, carpeta_reunion: Path) -> ScreenEvent:
         """Describe un frame. No escribe nada salvo su propia caché."""
