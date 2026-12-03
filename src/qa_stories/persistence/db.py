@@ -53,9 +53,12 @@ def _rename_legacy_tracking_table(connection: psycopg.Connection[tuple[object, .
     Without the rename, an existing database would look empty and 001 would run
     again (and fail, because its tables already exist).
     """
+    # Looked up in the current schema only: an unqualified name follows the
+    # search_path, and with "pruebas,public" it would find public's table and
+    # treat the test schema as already renamed.
     row = connection.execute(
-        "SELECT to_regclass('migraciones_aplicadas') IS NOT NULL,"
-        " to_regclass('applied_migrations') IS NOT NULL"
+        "SELECT to_regclass(format('%I.migraciones_aplicadas', current_schema())) IS NOT NULL,"
+        " to_regclass(format('%I.applied_migrations', current_schema())) IS NOT NULL"
     ).fetchone()
     if row is None or not row[0] or row[1]:
         return
