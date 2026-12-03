@@ -328,6 +328,20 @@ uv run pytest -m integration -k apendice -s   # las 6 preguntas del apéndice B 
 | 6. Google real | OAuth, Meet REST API, Drive, ffmpeg y visión | pendiente |
 | 7. Automatización | Workspace Events API y Pub/Sub | pendiente |
 
+### Próximos pasos acordados (no implementados todavía)
+
+Estamos en fase de desarrollo y demos; estas mejoras están decididas para más adelante:
+
+- **Transcripción por API** (por ejemplo, la de OpenAI, unos USD 0,36 por hora de reunión).
+  Hoy se usa Whisper `small` en local, sin costo. Se agrega como otro `Transcriber`
+  (`preprocessing/transcription.py`) y, antes de cambiar, se mide contra la reunión real.
+  Dar a Whisper local una lista de vocabulario **se probó y se descartó**: insertaba
+  términos que no se dijeron y repetía las pistas en bucle.
+- **Que el agente de QA busque también por el texto de pantalla**, para encontrar el minuto
+  aunque la transcripción escriba mal un término ("Samarit" por *Summary*).
+- **Estado de procesamiento de cada video** (pendiente → procesando → listo / error) en la API
+  y la web, para mostrar "en progreso" mientras se procesa lo que se acaba de subir.
+
 ## Fixtures
 
 `fixtures/meetings/sim-2611/` contiene la reunión de ejemplo del apéndice A con
