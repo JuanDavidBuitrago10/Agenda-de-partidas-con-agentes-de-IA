@@ -20,6 +20,7 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResu
 from langchain_core.runnables import Runnable
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
+from pydantic import BaseModel
 
 FAKE_MODEL = "modelo-falso"
 PLAN_TOOL_NAME = "QaPlan"
@@ -30,14 +31,29 @@ def pedir(name: str, arguments: dict[str, Any] | None = None, id_: str = "c1") -
     return ToolCall(name=name, args=arguments or {}, id=id_, type="tool_call")
 
 
+class Truncated(BaseModel):
+    """A scripted text the model leaves unfinished: it ends with ``finish_reason="length"``.
+
+    Not a ``str`` subclass: pydantic would turn it into a plain ``str`` when it
+    validates the script, and the mark would be lost.
+    """
+
+    text: str
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text=text)
+
+
 class ScriptedModel(BaseChatModel):
-    respuestas: list[str | list[ToolCall] | BaseException] = []
+    respuestas: list[str | Truncated | list[ToolCall] | BaseException] = []
     plan: dict[str, Any] = {"steps": []}
     llamadas: list[list[BaseMessage]] = []
     herramientas_ofrecidas: list[list[str]] = []
     plans_requested: int = 0
 
-    def __init__(self, *respuestas: str | list[ToolCall] | BaseException, **kwargs: Any) -> None:
+    def __init__(
+        self, *respuestas: str | Truncated | list[ToolCall] | BaseException, **kwargs: Any
+    ) -> None:
         super().__init__(respuestas=list(respuestas), **kwargs)
         # Listas propias por instancia (los valores por defecto de pydantic se copian,
         # pero se reasignan para que quede explícito).
@@ -81,10 +97,14 @@ class ScriptedModel(BaseChatModel):
                 usage_metadata=_USO,  # type: ignore[arg-type]
                 response_metadata={"model_name": FAKE_MODEL},
             )
+        metadata: dict[str, Any] = {"model_name": FAKE_MODEL}
+        if isinstance(reply, Truncated):
+            metadata["finish_reason"] = "length"
+            reply = reply.text
         return AIMessage(
             content=reply,
             usage_metadata=_USO,  # type: ignore[arg-type]
-            response_metadata={"model_name": FAKE_MODEL},
+            response_metadata=metadata,
         )
 
     def _generate(
@@ -129,6 +149,6 @@ class ScriptedModel(BaseChatModel):
                     for i, call in enumerate(message.tool_calls)
                 ],
                 usage_metadata=message.usage_metadata,
-                response_metadata={"model_name": FAKE_MODEL},
+                response_metadata=message.response_metadata,
             )
         )

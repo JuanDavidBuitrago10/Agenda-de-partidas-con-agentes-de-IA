@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool, tool
-from tests.unit.fake_clients import ScriptedModel, pedir
+from tests.unit.fake_clients import ScriptedModel, Truncated, pedir
 
 from qa_stories.agents import qa, qa_components, qa_tools
 from qa_stories.agents.client import ModelError
@@ -120,6 +120,47 @@ def test_respuesta_directa_en_streaming() -> None:
     assert end.text == "No se habló de eso en las reuniones registradas."
     assert end.tools == []
     assert end.rounds == 1
+
+
+def test_truncated_answer_ends_with_a_notice() -> None:
+    events = correr(ScriptedModel(Truncated("La HU-7 tiene estos casos:\n\n## 4.")))
+
+    textos = "".join(e.text for e in events if isinstance(e, qa.TextEvent))
+    end = events[-1]
+    assert isinstance(end, qa.EndEvent)
+    assert end.text == "La HU-7 tiene estos casos:\n\n## 4." + qa.TRUNCATED_NOTICE
+    assert textos == end.text  # the web also receives the notice while streaming
+
+
+def test_complete_answer_has_no_truncation_notice() -> None:
+    events = correr(ScriptedModel("Respuesta completa."))
+    end = events[-1]
+    assert isinstance(end, qa.EndEvent) and end.text == "Respuesta completa."
+
+
+def test_truncated_answer_after_tools_ends_with_a_notice() -> None:
+    model = ScriptedModel([pedir("buscar", {"text": "x"})], Truncated("Encontré esto: 1."))
+    events = correr(model)
+    end = events[-1]
+    assert isinstance(end, qa.EndEvent)
+    assert [h.name for h in end.tools] == ["buscar"]
+    assert end.text.endswith(qa.TRUNCATED_NOTICE)
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        ({"finish_reason": "length"}, True),
+        # Streaming concatenates the chunk fields: this is what OpenRouter yields.
+        ({"finish_reason": "lengthlength", "normalized_finish_reason": "lengthlength"}, True),
+        ({"normalized_finish_reason": "length"}, True),
+        ({"finish_reason": "stop"}, False),
+        ({"finish_reason": "tool_calls"}, False),
+        ({}, False),
+    ],
+)
+def test_was_truncated_reads_the_finish_reason(metadata: dict[str, str], expected: bool) -> None:
+    assert qa.was_truncated(AIMessage(content="x", response_metadata=metadata)) is expected
 
 
 def test_ejecuta_las_herramientas_que_pide_el_modelo() -> None:
