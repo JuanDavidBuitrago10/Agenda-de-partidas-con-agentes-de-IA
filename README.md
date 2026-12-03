@@ -135,6 +135,41 @@ abra (migración 003). En tu `.env`, `QA_DIR_FIXTURES=fixtures/meetings` y `QA_D
 
 ## Uso
 
+### Paso a paso de una reunión (no saltarse ninguno)
+
+Una reunión pasa por **cuatro pasos**. Si falta uno, el agente de QA la ve a medias:
+
+| # | Comando | Qué deja | Gasta tokens |
+|---|---------|----------|--------------|
+| 1 | `qa ingest --modo <modo> --reunion <id>` | Archivos crudos en `data/meetings/<id>/` | No |
+| 2 | `qa preprocesar --reunion <id>` | `timeline.json` y los eventos en la base | No |
+| 3 | `qa estructurar --reunion <id>` | `structure.json` (historias, casos de prueba, tramos sin asignar) | **Sí** |
+| 4 | `qa guardar --reunion <id>` | Historias, participantes y fragmentos en la base | Solo embeddings |
+
+```bash
+uv run qa ingest --modo web-videos --reunion "Entrega User Story 172301.mp4"   # → vid-<hash>
+uv run qa preprocesar --reunion vid-<hash>
+uv run qa estructurar --reunion vid-<hash>
+uv run qa guardar --reunion vid-<hash>
+# o los cuatro de una vez:
+uv run qa run --modo web-videos --reunion "Entrega User Story 172301.mp4"
+```
+
+**El olvido típico es parar después del paso 2.** `qa preprocesar` ya guarda los eventos en
+la base, así que la reunión existe para el agente de QA, pero sin historias, sin
+participantes y sin fragmentos: la búsqueda no la encuentra y el agente dice que solo
+tiene la línea de tiempo. Se arregla con los pasos 3 y 4.
+
+Para saber en qué paso va una reunión, mira `steps` en `data/meetings/<id>/state.json`:
+debe tener `ingesta`, `preprocesamiento` y `estructuracion` (y, en web-videos,
+`transcripcion` y `hablantes`). Si falta `estructuracion`, faltan los pasos 3 y 4.
+
+Si `qa estructurar` imprime `RECHAZADO ...`, esa historia no entra a la base (RF-08).
+Revisa el motivo y vuelve a correr `qa estructurar`. El modelo no responde siempre igual
+y ya recibió el error en el reintento. Después corre `qa guardar`.
+
+### Ejemplos con la reunión simulada
+
 ```bash
 uv run qa ingest --modo simulado --reunion sim-2611
 # Reunión sim-2611: 5 archivo(s) escrito(s) en data/meetings/sim-2611: ...
@@ -169,8 +204,10 @@ La migración 002 borró los fragmentos de 384 dimensiones: después de aplicarl
 `qa guardar` de nuevo en cada reunión.
 
 `qa estructurar` necesita `QA_OPENROUTER_API_KEY` y `QA_MODELO_ESTRUCTURADOR` en `.env`.
-Si la respuesta no es JSON, se reintenta mostrando el error al modelo hasta
-`QA_MAX_INTENTOS_ESTRUCTURADOR` veces; los fallos transitorios del proveedor se
+Si la respuesta no es JSON, o si algún registro no cumple el contrato o las reglas de
+RF-08 (por ejemplo, un campo inventado o un minuto que no existe), se reintenta mostrando
+los errores al modelo hasta `QA_MAX_INTENTOS_ESTRUCTURADOR` veces en total. Si el último
+intento sigue con registros inválidos, se rechazan y se reportan: el código no los corrige. los fallos transitorios del proveedor se
 reintentan aparte (`QA_MAX_REINTENTOS_LLM`).
 Con `anthropic/claude-sonnet-5.5`, sim-2611 cuesta unos 11 500 tokens (≈ USD 0,06) por
 ejecución; cada llamada deja una línea de log con tokens y costo.
@@ -234,6 +271,8 @@ uv run qa videos
 uv run qa ingest --modo web-videos --reunion "Refinamiento Sprint 12 (PO).mp4"
 # Video 'Refinamiento Sprint 12 (PO).mp4' → reunión vid-3f9a2c7d1e4b
 uv run qa preprocesar --reunion vid-3f9a2c7d1e4b
+uv run qa estructurar --reunion vid-3f9a2c7d1e4b   # ¡no olvidarlo! sin esto no hay historias
+uv run qa guardar --reunion vid-3f9a2c7d1e4b
 uv run qa run --modo web-videos --reunion "Refinamiento Sprint 12 (PO).mp4"   # todo de punta a punta
 ```
 
@@ -244,6 +283,8 @@ uv run qa run --modo web-videos --reunion "Refinamiento Sprint 12 (PO).mp4"   # 
 - **Fecha:** la de grabación que trae el MP4; si no la trae, la de subida.
 - **Quién habla:** se lee con OCR local el nombre que Meet muestra bajo la imagen de
   quien habla (`QA_DETECTAR_HABLANTES`). Si no se puede leer, queda `Desconocido`.
+  Como el video no trae lista de participantes, `qa guardar` usa como participantes a
+  quienes hablaron (sin `Desconocido`).
 - **Pantalla:** un cuadro por cada cambio de pantalla, en `data/meetings/<id>/frames/`, con
   el texto leído por OCR y los IDs de historia visibles (`QA_LEER_PANTALLA`). Solo se
   guardan títulos y líneas con IDs, y se ocultan secretos (`pwd=`, `token`...) y correos,
