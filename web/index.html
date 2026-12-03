@@ -4,42 +4,42 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>QA de historias</title>
-  <link rel="stylesheet" href="estilos.css">
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <!--
-    Web de QA (RF-12), sin framework: HTML + CSS + JavaScript.
-    - Columna izquierda: lista de historias o detalle de una historia (rutas con #).
-    - Columna derecha: chat con el agente de QA y, a su lado, la lista de
-      conversaciones guardadas para retomar una anterior. Las conversaciones viven
-      en el servidor; el navegador solo recuerda el ID de la abierta.
+    QA web (RF-12), no framework: HTML + CSS + JavaScript.
+    - Left column: story list or one story's detail (hash routes).
+    - Right column: chat with the QA agent and, next to it, the saved
+      conversations to resume an earlier one. Conversations live on the server;
+      the browser only remembers the open one's ID.
   -->
-  <header class="barra">
-    <a class="marca" href="#/">QA de historias</a>
-    <span class="sub" id="resumen-reuniones"></span>
+  <header class="topbar">
+    <a class="brand" href="#/">QA de historias</a>
+    <span class="sub" id="meetings-summary"></span>
   </header>
 
-  <main class="contenido">
-    <section class="panel" id="vista" aria-live="polite"></section>
+  <main class="content">
+    <section class="panel" id="view" aria-live="polite"></section>
 
     <aside class="panel chat" aria-label="Chat de QA">
-      <div class="chat-cabecera">
+      <div class="chat-header">
         <h2>Chat de QA</h2>
-        <div class="acciones">
-          <button type="button" class="boton-secundario" id="alternar-conversaciones"
-                  aria-controls="conversaciones" aria-expanded="true">Conversaciones</button>
-          <button type="button" class="boton-secundario" id="nueva-conversacion">Nueva conversación</button>
+        <div class="actions">
+          <button type="button" class="secondary-button" id="toggle-conversations"
+                  aria-controls="conversations" aria-expanded="true">Conversaciones</button>
+          <button type="button" class="secondary-button" id="new-conversation">Nueva conversación</button>
         </div>
       </div>
-      <div class="chat-cuerpo">
-        <nav class="conversaciones" id="conversaciones" aria-label="Conversaciones anteriores">
-          <ul id="lista-conversaciones"></ul>
+      <div class="chat-body">
+        <nav class="conversations" id="conversations" aria-label="Conversaciones anteriores">
+          <ul id="conversation-list"></ul>
         </nav>
-        <div class="chat-principal">
-          <div class="mensajes" id="mensajes"></div>
-          <form class="entrada" id="formulario">
-            <textarea id="pregunta" rows="2" placeholder="Pregunta sobre las historias… (Enter para enviar)" required></textarea>
-            <button type="submit" id="enviar">Enviar</button>
+        <div class="chat-main">
+          <div class="messages" id="messages"></div>
+          <form class="input-row" id="chat-form">
+            <textarea id="question" rows="2" placeholder="Pregunta sobre las historias… (Enter para enviar)" required></textarea>
+            <button type="submit" id="send">Enviar</button>
           </form>
         </div>
       </div>

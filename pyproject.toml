@@ -1,5 +1,5 @@
 [project]
-name = "qa-historias"
+name = "qa-stories"
 version = "0.1.0"
 description = "Historias de usuario desde Google Meet con agentes de IA"
 readme = "README.md"
@@ -24,10 +24,11 @@ dependencies = [
     "faster-whisper>=1.2.1",
     "numpy>=2.5.5",
     "httpx>=0.27",
+    "rapidocr-onnxruntime>=1.4.4",
 ]
 
 [project.scripts]
-qa = "qa_historias.cli:app"
+qa = "qa_stories.cli:app"
 
 [dependency-groups]
 dev = [
@@ -44,7 +45,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/qa_historias"]
+packages = ["src/qa_stories"]
 
 # --- pytest -----------------------------------------------------------------
 [tool.pytest.ini_options]
@@ -52,10 +53,10 @@ testpaths = ["tests"]
 # Permite importar ayudas compartidas como tests.unit.salida_referencia.
 pythonpath = ["."]
 # RNF-06: las pruebas que llaman a modelos reales no corren por defecto.
-# Se ejecutan explícitamente con: uv run pytest -m integracion
-addopts = "-m 'not integracion' --strict-markers"
+# Se ejecutan explícitamente con: uv run pytest -m integration
+addopts = "-m 'not integration' --strict-markers"
 markers = [
-    "integracion: llama a servicios o modelos reales (no corre por defecto)",
+    "integration: llama a servicios o modelos reales (no corre por defecto)",
     "db: usa Postgres real en una base de pruebas aparte; se salta si no responde",
 ]
 
@@ -81,10 +82,10 @@ mypy_path = "src"
 strict = true
 files = ["src"]
 
-# faster-whisper no publica tipos. transcripcion_local.py describe con Protocols
+# faster-whisper y rapidocr no publican tipos. local_transcription.py describe con Protocols
 # lo que usa de sus resultados, así el resto del código sigue tipado.
 [[tool.mypy.overrides]]
-module = ["faster_whisper", "faster_whisper.*"]
+module = ["faster_whisper", "faster_whisper.*", "rapidocr_onnxruntime", "rapidocr_onnxruntime.*"]
 ignore_missing_imports = true
 
 [tool.pydantic-mypy]

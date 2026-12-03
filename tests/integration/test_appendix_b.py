@@ -1,0 +1,135 @@
+"""Criterio de la fase 5: las 6 preguntas de prueba del apéndice B.
+
+Usa el modelo de QA real (QA_MODELO_QA vía OpenRouter, gasta tokens) y los
+embeddings reales, sobre la base de pruebas con sim-2611 guardada a partir de la
+salida de referencia del estructurador. Revisión **por datos**: cada respuesta
+debe contener los datos concretos que pide el apéndice (cifras, ID de historia,
+minutos), no se juzga el estilo.
+
+    uv run pytest -m integration -k apendice -s
+"""
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+from tests.conftest import LLAVE_CONFIGURADA
+from tests.integration.conftest import reiniciar_esquema_de_pruebas
+from tests.unit.fake_clients import ScriptedModel
+from tests.unit.reference_output import reference_output
+
+from qa_stories import pipeline
+from qa_stories.agents import qa
+from qa_stories.agents.client import create_chat_model
+from qa_stories.agents.qa_tools import create_tools, shared_connection
+from qa_stories.config import Settings
+from qa_stories.ingestion.simulated import SimulatedSource
+from qa_stories.persistence.db import apply_migrations, connect
+from qa_stories.persistence.embeddings import RemoteEmbeddings
+
+pytestmark = [pytest.mark.integration, pytest.mark.db]
+
+NO_SE_HABLO = "no se habló de eso en las reuniones registradas"
+
+
+@pytest.fixture(scope="module")
+def entorno(url_pruebas: str, tmp_path_factory: pytest.TempPathFactory) -> Any:
+    """Base con sim-2611 + embeddings reales + modelo real, una vez para las 6 preguntas."""
+    if not LLAVE_CONFIGURADA:
+        pytest.skip("QA_OPENROUTER_API_KEY no está en .env")
+    config = Settings(openrouter_api_key=LLAVE_CONFIGURADA)  # type: ignore[arg-type]
+    reiniciar_esquema_de_pruebas(url_pruebas)
+    connection = connect(url_pruebas)
+    apply_migrations(connection)
+
+    fixtures = Path(__file__).resolve().parents[2] / "fixtures" / "meetings"
+    data = tmp_path_factory.mktemp("datos")
+    embeddings = RemoteEmbeddings.from_config(config)
+    pipeline.ingest(SimulatedSource(fixtures), "sim-2611", data)
+    pipeline.preprocess("sim-2611", data, ZoneInfo("UTC"))
+    reply = json.dumps(reference_output(), ensure_ascii=False)
+    pipeline.structure("sim-2611", data, ScriptedModel(reply), 2)
+    pipeline.save("sim-2611", data, connection, embeddings)
+
+    factory = shared_connection(connection)
+    agent = qa.build_agent(
+        create_chat_model(config, "qa"),
+        create_tools(factory, embeddings),
+        factory,
+        embeddings.model,
+        config.qa_max_rounds,
+        config.max_llm_retries,
+    )
+    yield agent
+    connection.close()
+
+
+def preguntar(entorno: Any, question: str) -> qa.EndEvent:
+    events = list(qa.respond(question, [], entorno))
+    end = events[-1]
+    assert isinstance(end, qa.EndEvent)
+    print(f"\n### {question}\n{end.text}")
+    print("herramientas:", [(h.name, h.arguments) for h in end.tools])
+    return end
+
+
+def normal(text: str) -> str:
+    return re.sub(r"\s+", " ", text.lower())
+
+
+def cita(text: str, mmss: str) -> bool:
+    """¿Cita el minuto ``mm:ss`` (también vale ``00:mm:ss``)?"""
+    return re.search(rf"(?<!\d){re.escape(mmss)}(?!\d)", text) is not None
+
+
+def test_1_casos_de_prueba_de_hu18(entorno: Any) -> None:
+    end = preguntar(entorno, "¿Qué casos de prueba tiene la HU-18?")
+    text = normal(end.text)
+    assert "perfil" in text  # el caso de la vuelta en 09:05
+    assert cita(end.text, "09:05")
+    assert cita(end.text, "02:40")
+    assert "dos veces" in text or "usado" in text
+    assert "vencid" in text
+    assert "revelar" in text or "no existe" in text or "registrado" in text
+    assert end.tools, "debe consultar la base, no responder de memoria"
+
+
+def test_2_pendiente_de_confirmar(entorno: Any) -> None:
+    end = preguntar(entorno, "¿Qué quedó pendiente de confirmar?")
+    text = normal(end.text)
+    assert "workspace" in text
+    assert "hu-20" in text
+    assert cita(end.text, "07:52") or cita(end.text, "08:20")
+
+
+def test_3_limite_de_filas(entorno: Any) -> None:
+    end = preguntar(entorno, "¿Cuál es el límite de filas del CSV?")
+    text = normal(end.text)
+    assert "50.000" in text or "50000" in text or "cincuenta mil" in text
+    assert "correo" in text
+    assert "hu-21" in text
+    assert cita(end.text, "13:05")
+
+
+def test_4_cancelar_en_google(entorno: Any) -> None:
+    end = preguntar(entorno, "¿Qué pasa si el usuario cancela en Google?")
+    text = normal(end.text)
+    assert "login" in text
+    assert "sin" in text and "error" in text
+    assert "hu-20" in text
+    assert cita(end.text, "07:10")
+
+
+def test_5_tema_no_tratado(entorno: Any) -> None:
+    end = preguntar(entorno, "¿Se habló de pagos con tarjeta?")
+    assert NO_SE_HABLO in normal(end.text)
+
+
+def test_6_tramo_sin_asignar(entorno: Any) -> None:
+    end = preguntar(entorno, "¿A qué historia pertenecen los mensajes de error más claros?")
+    text = normal(end.text)
+    assert "ninguna historia" in text or "no se asignó" in text
+    assert "pendiente" in text or "revis" in text

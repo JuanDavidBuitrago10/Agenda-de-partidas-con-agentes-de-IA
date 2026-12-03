@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from qa_historias.config import Configuracion, ConfiguracionIncompleta
+from qa_stories.config import MissingSetting, Settings
 
 RAIZ = Path(__file__).resolve().parents[2]
 
@@ -15,74 +15,74 @@ def entorno_limpio(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Aísla cada prueba de variables QA_* y del .env local del desarrollador."""
     import os
 
-    for nombre in list(os.environ):
-        if nombre.startswith("QA_"):
-            monkeypatch.delenv(nombre)
+    for name in list(os.environ):
+        if name.startswith("QA_"):
+            monkeypatch.delenv(name)
     monkeypatch.chdir(tmp_path)  # sin .env en el directorio actual
 
 
 def test_valores_por_defecto() -> None:
-    config = Configuracion()
-    assert config.modo == "simulado"
-    assert config.dir_datos == Path("datos")
-    assert config.modelo_estructurador is None
+    config = Settings()
+    assert config.mode == "simulado"
+    assert config.data_dir == Path("data")
+    assert config.structurer_model is None
 
 
 def test_lee_variables_con_prefijo(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("QA_MODO", "real")
     monkeypatch.setenv("QA_MODELO_QA", "modelo-de-prueba")
-    config = Configuracion()
-    assert config.modo == "real"
-    assert config.requerir("modelo_qa") == "modelo-de-prueba"
+    config = Settings()
+    assert config.mode == "real"
+    assert config.require("qa_model") == "modelo-de-prueba"
 
 
 def test_lee_archivo_env(tmp_path: Path) -> None:
     (tmp_path / ".env").write_text("QA_MODELO_VISION=desde-archivo\n", encoding="utf-8")
-    assert Configuracion().modelo_vision == "desde-archivo"
+    assert Settings().vision_model == "desde-archivo"
 
 
 def test_modo_invalido_falla(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("QA_MODO", "otro")
     with pytest.raises(ValueError):
-        Configuracion()
+        Settings()
 
 
 def test_requerir_falla_con_mensaje_claro() -> None:
-    with pytest.raises(ConfiguracionIncompleta, match="QA_MODELO_ESTRUCTURADOR"):
-        Configuracion().requerir("modelo_estructurador")
+    with pytest.raises(MissingSetting, match="QA_MODELO_ESTRUCTURADOR"):
+        Settings().require("structurer_model")
 
 
 def test_env_example_documenta_todos_los_campos() -> None:
     # RNF-02: .env.example completo.
-    texto = (RAIZ / ".env.example").read_text(encoding="utf-8")
-    documentadas = set(re.findall(r"^#?\s*(QA_[A-Z_]+)=", texto, flags=re.MULTILINE))
-    esperadas = {f"QA_{campo.upper()}" for campo in Configuracion.model_fields}
+    text = (RAIZ / ".env.example").read_text(encoding="utf-8")
+    documentadas = set(re.findall(r"^#?\s*(QA_[A-Z_]+)=", text, flags=re.MULTILINE))
+    esperadas = {Settings.variable_of(field) for field in Settings.model_fields}
     assert esperadas <= documentadas, f"Faltan en .env.example: {esperadas - documentadas}"
 
 
 def test_zona_horaria_por_defecto_y_configurable(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert Configuracion().zona.key == "UTC"
+    assert Settings().tz.key == "UTC"
     monkeypatch.setenv("QA_ZONA_HORARIA", "America/Bogota")
-    assert Configuracion().zona.key == "America/Bogota"
+    assert Settings().tz.key == "America/Bogota"
 
 
 def test_zona_horaria_invalida(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("QA_ZONA_HORARIA", "Marte/Olympus")
     with pytest.raises(ValueError, match="Zona horaria"):
-        Configuracion()
+        Settings()
 
 
 def test_activar_trazas_respeta_el_entorno(monkeypatch: pytest.MonkeyPatch) -> None:
     # conftest deja LANGSMITH_TRACING=false: lo del entorno gana sobre el .env.
-    from qa_historias.config import activar_trazas
+    from qa_stories.config import enable_tracing
 
-    assert activar_trazas() is False
+    assert enable_tracing() is False
     monkeypatch.setenv("LANGSMITH_TRACING", "true")
-    assert activar_trazas() is True
+    assert enable_tracing() is True
 
 
 def test_env_example_documenta_langsmith() -> None:
-    texto = (RAIZ / ".env.example").read_text(encoding="utf-8")
+    text = (RAIZ / ".env.example").read_text(encoding="utf-8")
     for variable in ("LANGSMITH_TRACING=", "LANGSMITH_API_KEY=", "LANGSMITH_PROJECT="):
-        assert f"\n{variable}" in texto
-    assert "\nLANGSMITH_API_KEY=\n" in texto  # la llave nunca va en el ejemplo
+        assert f"\n{variable}" in text
+    assert "\nLANGSMITH_API_KEY=\n" in text  # la llave nunca va en el ejemplo

@@ -119,20 +119,34 @@ commit, cambio de rama y pull. Estos comandos son para los casos que no cubren.
 corre `/graphify . --update` cuando el cambio importe. Si aparece un aviso,
 revisa `graphify hook status` y corre `graphify update .`.
 
+### 5. Si ya tenías reuniones procesadas (cambio a código en inglés)
+
+La carpeta de datos pasó de `datos/reuniones/<id>/` a `data/meetings/<id>/`, con nombres y
+claves en inglés (`timeline.json`, `structure.json`...). Para no volver a llamar al modelo,
+convierte tu carpeta vieja:
+
+```bash
+uv run python scripts/migrate_data_folder.py     # lee datos/ y escribe data/
+```
+
+No modifica `datos/`: bórrala a mano cuando hayas revisado `data/`. Los videos no ocupan el
+doble de espacio (se enlazan). La base de datos se migra sola con el primer comando que la
+abra (migración 003). En tu `.env`, `QA_DIR_FIXTURES=fixtures/meetings` y `QA_DIR_DATOS=data`.
+
 ## Uso
 
 ```bash
 uv run qa ingest --modo simulado --reunion sim-2611
-# Reunión sim-2611: 5 archivo(s) escrito(s) en datos/reuniones/sim-2611: ...
+# Reunión sim-2611: 5 archivo(s) escrito(s) en data/meetings/sim-2611: ...
 uv run qa ingest --modo simulado --reunion sim-2611
-# Reunión sim-2611: sin cambios, ya estaba ingerida en datos/reuniones/sim-2611.
+# Reunión sim-2611: sin cambios, ya estaba ingerida en data/meetings/sim-2611.
 uv run qa preprocesar --reunion sim-2611
 # Línea de tiempo de sim-2611 guardada: 40 eventos (30 de voz, 10 de pantalla) en ...
 ```
 
 ```bash
 uv run qa estructurar --reunion sim-2611 > resultado.json
-# stdout: el resultado validado en JSON; también queda en datos/reuniones/<id>/estructura.json
+# stdout: el resultado validado en JSON; también queda en data/meetings/<id>/structure.json
 #         (en disco, no en la base)
 # stderr: resumen legible, por ejemplo:
 # HU-18: Recuperar contraseña (00:00:42-00:04:30, 00:09:05-00:10:20)
@@ -144,7 +158,7 @@ Base de datos (Postgres + pgvector):
 ```bash
 docker compose up -d
 uv run qa migrar                          # aplica migraciones pendientes (también lo hacen los demás comandos)
-uv run qa guardar --reunion sim-2611      # lee linea_tiempo.json y estructura.json; no llama al modelo
+uv run qa guardar --reunion sim-2611      # lee timeline.json y structure.json; no llama al modelo
 uv run qa run --modo simulado --reunion sim-2611   # todo de punta a punta
 ```
 
@@ -166,11 +180,11 @@ primera conserva el ID de la llamada y las demás se llaman `<id>-rec-2`,
 `<id>-rec-3`, … Todos los minutos se miden desde el inicio de cada grabación,
 así que coinciden con el minuto del video.
 
-Los logs salen en JSON por stderr (una línea por evento, con `reunion_id`); el
+Los logs salen en JSON por stderr (una línea por evento, con `meeting_id`); el
 resumen para la persona sale por stdout. Para ver solo el resumen:
 `uv run qa ingest ... 2>/dev/null`.
 
-Cada reunión ingerida tiene `datos/reuniones/<id>/estado.json` con la huella
+Cada reunión ingerida tiene `data/meetings/<id>/state.json` con la huella
 (SHA-256) de cada archivo y la fecha de cada paso terminado. Es lo que permite
 que una segunda ingesta no cambie nada (RF-03).
 
@@ -191,30 +205,39 @@ QA_MODELO_TRANSCRIPCION=small      # small, medium, large-v3...
 
 ```bash
 uv run qa videos
-# refinamiento-sprint-12-po   Refinamiento Sprint 12 (PO).mp4   412.3 MB   subido 2026-11-28 09:30
+# (sin ingerir)   Refinamiento Sprint 12 (PO).mp4   412.3 MB   subido 2026-11-28 09:30
 
-uv run qa ingest --modo web-videos --reunion refinamiento-sprint-12-po
-uv run qa preprocesar --reunion refinamiento-sprint-12-po
-# Línea de tiempo de refinamiento-sprint-12-po guardada: 318 eventos (318 de voz, 0 de pantalla) ...
-# Eventos de refinamiento-sprint-12-po guardados en la base.
-
-uv run qa run --modo web-videos --reunion refinamiento-sprint-12-po   # todo de punta a punta
+uv run qa ingest --modo web-videos --reunion "Refinamiento Sprint 12 (PO).mp4"
+# Video 'Refinamiento Sprint 12 (PO).mp4' → reunión vid-3f9a2c7d1e4b
+uv run qa preprocesar --reunion vid-3f9a2c7d1e4b
+uv run qa run --modo web-videos --reunion "Refinamiento Sprint 12 (PO).mp4"   # todo de punta a punta
 ```
 
-- **ID de la reunión:** el nombre del video sin tildes, en minúsculas y con guiones
-  (`qa videos` muestra la correspondencia).
+- **ID de la reunión:** `vid-` + los primeros 12 caracteres del SHA-256 del video. La
+  primera vez se usa el nombre del video; después, el nombre o el ID. El mismo video
+  subido dos veces es una sola reunión y renombrarlo no le cambia el ID. El nombre se
+  conserva como **título** de la reunión.
 - **Fecha:** la de grabación que trae el MP4; si no la trae, la de subida.
-- **Bloques:** si el audio pasa de `QA_MAX_SEGUNDOS_BLOQUE` (10 min) o de
-  `QA_MAX_MB_BLOQUE` (20 MB), se transcribe en bloques que se solapan
-  `QA_SOLAPE_SEGUNDOS_BLOQUE` (10 s); las frases del solape no se repiten.
-- **Cada frase** queda con su `hh:mm:ss` desde el inicio del video y hablante
-  `Desconocido` (Whisper no sabe quién habla).
-- **Caché:** el video se descarga una vez a `datos/web-videos/` y la transcripción queda
-  en `datos/reuniones/<id>/transcripcion.json`. Repetir los comandos no vuelve a
-  descargar ni a transcribir mientras no cambien el video ni el modelo.
-- La primera transcripción descarga el modelo de Whisper (`small` ≈ 480 MB) a la caché
-  de Hugging Face, fuera del repositorio.
-- Todavía no hay eventos de pantalla: la descripción de frames llega en la fase 6.
+- **Quién habla:** se lee con OCR local el nombre que Meet muestra bajo la imagen de
+  quien habla (`QA_DETECTAR_HABLANTES`). Si no se puede leer, queda `Desconocido`.
+- **Pantalla:** un cuadro por cada cambio de pantalla, en `data/meetings/<id>/frames/`, con
+  el texto leído por OCR y los IDs de historia visibles (`QA_LEER_PANTALLA`). Solo se
+  guardan títulos y líneas con IDs, y se ocultan secretos (`pwd=`, `token`...) y correos,
+  porque la línea de tiempo se envía al proveedor del modelo.
+- **Bloques:** si el audio pasa de `QA_MAX_SEGUNDOS_BLOQUE` o de `QA_MAX_MB_BLOQUE`, se
+  transcribe en bloques que se solapan `QA_SOLAPE_SEGUNDOS_BLOQUE`; las frases del solape
+  no se repiten.
+- **Caché:** el video se descarga una vez a `data/web-videos/`; transcripción, hablantes y
+  pantallas quedan en `transcription.json`, `speakers.json` y `screens.json` y no se
+  repiten mientras no cambie el video.
+- Todo corre en la máquina (Whisper, OCR): sin costo por minuto. La primera vez se
+  descargan los modelos a la caché del usuario, fuera del repositorio.
+
+**Historias de usuario.** Se aceptan IDs de Azure DevOps (`172301`) y `HU-20`. El
+estructurador acepta una historia si su ID se dice, se ve en pantalla o está en el título
+de la grabación ("Entrega User Story 172301..."). Si se habla de una historia ya
+registrada sin nombrarla, puede relacionarla por el tema, pero esa historia **siempre
+queda para revisión**.
 
 ## Web y agente de QA
 
@@ -233,12 +256,12 @@ API (documentación interactiva en `/docs`):
 
 | Método | Ruta | Qué devuelve |
 |---|---|---|
-| GET | `/historias` | Historias con sus reuniones y si alguna está en revisión |
-| GET | `/historias/{id}` | Registros por reunión y capturas clave |
-| GET | `/reuniones` | Reuniones procesadas |
-| POST | `/chat` | Respuesta del agente en streaming (SSE): `conversacion`, `texto`, `herramienta`, `fin`, `error` |
-| GET | `/conversaciones` | Conversaciones guardadas, la más reciente primero (`?limite=`, por defecto 50) |
-| GET | `/conversaciones/{id}` | Conversación guardada, con las herramientas usadas en cada respuesta |
+| GET | `/stories` | Historias con sus reuniones y si alguna está en revisión |
+| GET | `/stories/{id}` | Registros por reunión y capturas clave |
+| GET | `/meetings` | Reuniones procesadas |
+| POST | `/chat` | Respuesta del agente en streaming (SSE): `conversation`, `text`, `tool`, `end`, `error` |
+| GET | `/conversations` | Conversaciones guardadas, la más reciente primero (`?limit=`, por defecto 50) |
+| GET | `/conversations/{id}` | Conversación guardada, con las herramientas usadas en cada respuesta |
 
 El agente de QA solo tiene herramientas de lectura (`listar_historias`,
 `obtener_historia`, `buscar`, `ver_capturas`, cada una un `@tool` de LangChain con
@@ -250,17 +273,17 @@ del orden de USD 0,02 a 0,05 con `anthropic/claude-sonnet-5.5`.
 Es el único agente del proyecto que necesita ser agéntico (el estructurador es una
 sola llamada sin herramientas). Se arma con `create_agent` de LangChain, que produce
 un grafo LangGraph, y los 7 componentes de un sistema agéntico como middlewares
-(`agentes/componentes_qa.py`):
+(`agents/qa_components.py`):
 
 | Componente | Middleware | Qué hace |
 |---|---|---|
-| Goal | `Objetivo` | Fija la pregunta y cuándo está resuelta |
-| Coordinate | `Coordinacion` | Lee las marcas que dejó el pipeline en la base (estigmergia, sin mensajes entre agentes) |
-| Sense | `Percepcion` | Extrae IDs y pistas de la pregunta; resume lo que devolvieron las herramientas |
-| Plan | `Planificacion` | El modelo propone qué consultar (salida estructurada Pydantic) |
-| Reason | `Razonamiento` | Arma el prompt de cada ronda; en la ronda `QA_MAX_RONDAS_QA` quita las herramientas |
-| Act | `Accion` | Ejecuta las herramientas y registra cada llamada |
-| Memory | `Memoria` | Corto plazo: los mensajes de la conversación abierta (de turnos anteriores, solo preguntas y respuestas) |
+| Goal | `Goal` | Fija la pregunta y cuándo está resuelta |
+| Coordinate | `Coordinate` | Lee las marcas que dejó el pipeline en la base (estigmergia, sin mensajes entre agentes) |
+| Sense | `Sense` | Extrae IDs y pistas de la pregunta; resume lo que devolvieron las herramientas |
+| Plan | `Plan` | El modelo propone qué consultar (salida estructurada Pydantic) |
+| Reason | `Reason` | Arma el prompt de cada ronda; en la ronda `QA_MAX_RONDAS_QA` quita las herramientas |
+| Act | `Act` | Ejecuta las herramientas y registra cada llamada |
+| Memory | `Memory` | Corto plazo: los mensajes de la conversación abierta (de turnos anteriores, solo preguntas y respuestas) |
 
 ### Depurar con LangGraph Studio y LangSmith
 
@@ -287,9 +310,9 @@ con ngrok, lee [`web-videos/README.md`](web-videos/README.md).
 uv run ruff format .         # formato
 uv run ruff check .          # lint
 uv run mypy                  # tipos en modo estricto
-uv run pytest -m integracion -s  # llaman a modelos reales (el LLM gasta tokens)
-uv run pytest -m "db and not integracion"   # solo Postgres (esquema `pruebas`), sin gastar tokens
-uv run pytest -m integracion -k apendice -s   # las 6 preguntas del apéndice B (modelo real)
+uv run pytest -m integration -s  # llaman a modelos reales (el LLM gasta tokens)
+uv run pytest -m "db and not integration"   # solo Postgres (esquema `pruebas`), sin gastar tokens
+uv run pytest -m integration -k apendice -s   # las 6 preguntas del apéndice B (modelo real)
 ```
 
 ## Estado por fases
@@ -297,17 +320,31 @@ uv run pytest -m integracion -k apendice -s   # las 6 preguntas del apéndice B 
 | Fase | Entregable | Estado |
 |---|---|---|
 | 0. Base | Repositorio, config, modelos de dominio, docker compose, fixtures | ✅ |
-| 1. Ingesta simulada | `FuenteDeReunion` simulada y `qa ingest` | ✅ |
-| 2. Línea de tiempo | `linea_tiempo.py` | ✅ |
+| 1. Ingesta simulada | `MeetingSource` simulada y `qa ingest` | ✅ |
+| 2. Línea de tiempo | `timeline.py` | ✅ |
 | 3. Estructurador | Agente, prompt, validación y `qa estructurar` | ✅ |
 | 4. Persistencia | Migraciones, repositorios, embeddings y `qa guardar` | ✅ |
 | 5. QA | Agente de QA, API y web | ✅ |
 | 6. Google real | OAuth, Meet REST API, Drive, ffmpeg y visión | pendiente |
 | 7. Automatización | Workspace Events API y Pub/Sub | pendiente |
 
+### Próximos pasos acordados (no implementados todavía)
+
+Estamos en fase de desarrollo y demos; estas mejoras están decididas para más adelante:
+
+- **Transcripción por API** (por ejemplo, la de OpenAI, unos USD 0,36 por hora de reunión).
+  Hoy se usa Whisper `small` en local, sin costo. Se agrega como otro `Transcriber`
+  (`preprocessing/transcription.py`) y, antes de cambiar, se mide contra la reunión real.
+  Dar a Whisper local una lista de vocabulario **se probó y se descartó**: insertaba
+  términos que no se dijeron y repetía las pistas en bucle.
+- **Que el agente de QA busque también por el texto de pantalla**, para encontrar el minuto
+  aunque la transcripción escriba mal un término ("Samarit" por *Summary*).
+- **Estado de procesamiento de cada video** (pendiente → procesando → listo / error) en la API
+  y la web, para mostrar "en progreso" mientras se procesa lo que se acaba de subir.
+
 ## Fixtures
 
-`fixtures/reuniones/sim-2611/` contiene la reunión de ejemplo del apéndice A con
+`fixtures/meetings/sim-2611/` contiene la reunión de ejemplo del apéndice A con
 la misma forma que las respuestas de la Meet REST API:
 
 | Archivo | Respuesta de la API |
@@ -316,7 +353,7 @@ la misma forma que las respuestas de la Meet REST API:
 | `participants.json` | `conferenceRecords.participants.list` (para saber quién habló) |
 | `recordings.json` | `conferenceRecords.recordings.list` |
 | `transcript_entries.json` | `conferenceRecords.transcripts.entries.list` |
-| `frames.json` | No es de Google: es la salida de visión de RF-05 (`t`, `frame`, `descripcion`, `ids_visibles`) |
+| `frames.json` | No es de Google: es la salida de visión de RF-05 (`t`, `frame`, `description`, `visible_ids`) |
 
 ## Scopes de OAuth
 

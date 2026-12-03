@@ -4,15 +4,15 @@ from pathlib import Path
 
 import pytest
 
-from qa_historias.config import Configuracion
+from qa_stories.config import Settings
 
 RAIZ = Path(__file__).resolve().parents[1]
-DIR_SIM_2611 = RAIZ / "fixtures" / "reuniones" / "sim-2611"
+DIR_SIM_2611 = RAIZ / "fixtures" / "meetings" / "sim-2611"
 
 # URL de la base configurada en .env, leída antes de que las fixtures la anulen.
 # Las pruebas de base de datos la usan para derivar una base aparte (ver
-# tests/integracion/conftest.py); nunca escriben en la base de desarrollo.
-_CONFIGURADA = Configuracion()
+# tests/integration/conftest.py); nunca escriben en la base de desarrollo.
+_CONFIGURADA = Settings()
 URL_BASE_CONFIGURADA = _CONFIGURADA.database_url
 # Igual para la llave: solo la usan las pruebas de integración con modelos reales.
 LLAVE_CONFIGURADA = (
@@ -32,6 +32,9 @@ def sin_efectos_externos(monkeypatch: pytest.MonkeyPatch) -> None:
     # Ni el servicio de videos real (las pruebas usan un transporte falso).
     monkeypatch.setenv("QA_WEB_VIDEOS_URL", "")
     monkeypatch.setenv("QA_WEB_VIDEOS_API_KEY", "")
+    # Nor real OCR: tests that need it inject a reader or opt in.
+    monkeypatch.setenv("QA_DETECTAR_HABLANTES", "false")
+    monkeypatch.setenv("QA_LEER_PANTALLA", "false")
     # Ninguna prueba manda trazas a LangSmith (activar_trazas respeta el entorno).
     monkeypatch.setenv("LANGSMITH_TRACING", "false")
 
