@@ -139,7 +139,7 @@ class Settings(BaseSettings):
 
     # --- QA agent (phase 5) ------------------------------------------------------------------
     qa_temperature: float = _env("TEMPERATURA_QA", 0.0, ge=0, le=2)
-    qa_max_tokens: int = _env("MAX_TOKENS_QA", 2000, gt=0)
+    qa_max_tokens: int = _env("MAX_TOKENS_QA", 6000, gt=0)
     # Cap on model → tools → model rounds, so a confused agent does not call tools
     # forever. The code decides it, not the model.
     qa_max_rounds: int = _env("MAX_RONDAS_QA", 6, gt=0)

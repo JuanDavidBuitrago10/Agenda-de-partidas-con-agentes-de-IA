@@ -59,6 +59,15 @@ build-backend = "hatchling.build"
 packages = ["src/qa_stories"]
 
 # --- pytest -----------------------------------------------------------------
+# The team works on Linux and Windows: the lock must pick versions with wheels for both.
+# Without this, uv locked nvidia-cublas-cu12 12.9.3.13, published only for Linux, and
+# "uv sync --extra cuda" failed on Windows.
+[tool.uv]
+required-environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # Permite importar ayudas compartidas como tests.unit.salida_referencia.

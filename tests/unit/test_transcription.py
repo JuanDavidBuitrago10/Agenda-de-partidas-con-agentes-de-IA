@@ -348,6 +348,49 @@ def test_load_cuda_libraries_loads_cublas_before_cudnn_globally(
     assert all(mode == local_transcription.ctypes.RTLD_GLOBAL for _, mode in loaded)
 
 
+def test_load_cuda_libraries_preloads_windows_dlls_by_full_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Registering the folder alone is not enough on Windows: CTranslate2 opens
+    # cublas64_12.dll by name and only finds it if it is already loaded.
+    from qa_stories.preprocessing import local_transcription
+
+    for package, name in local_transcription.CUDA_LIBRARIES_WINDOWS:
+        bin_dir = tmp_path / package / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        (bin_dir / name).touch()
+    loaded: list[str] = []
+    registered: list[str] = []
+    monkeypatch.setattr(local_transcription.sys, "platform", "win32")
+    monkeypatch.setattr(local_transcription, "_package_dir", lambda package: tmp_path / package)
+    monkeypatch.setattr(local_transcription.ctypes, "CDLL", lambda path, mode: loaded.append(path))
+    monkeypatch.setattr(
+        local_transcription.os, "add_dll_directory", registered.append, raising=False
+    )
+
+    assert local_transcription.load_cuda_libraries() is True
+    assert [Path(p).name for p in loaded] == [
+        "cublasLt64_12.dll",
+        "cublas64_12.dll",
+        "cudnn64_9.dll",
+    ]
+    assert all(Path(p).is_absolute() for p in loaded)
+    assert sorted(Path(d).parent.name for d in registered) == ["nvidia.cublas", "nvidia.cudnn"]
+
+
+def test_load_cuda_libraries_returns_false_when_a_windows_dll_is_missing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from qa_stories.preprocessing import local_transcription
+
+    (tmp_path / "nvidia.cublas" / "bin").mkdir(parents=True)
+    (tmp_path / "nvidia.cublas" / "bin" / "cublas64_12.dll").touch()
+    monkeypatch.setattr(local_transcription.sys, "platform", "win32")
+    monkeypatch.setattr(local_transcription, "_package_dir", lambda package: tmp_path / package)
+
+    assert local_transcription.load_cuda_libraries() is False
+
+
 def test_cpu_transcriber_does_not_load_cuda_libraries(monkeypatch: pytest.MonkeyPatch) -> None:
     from qa_stories.preprocessing import local_transcription
 

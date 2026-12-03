@@ -24,6 +24,7 @@ Depuración: ``uv run langgraph dev`` carga ``crear_grafo_dev`` (ver
 ``langgraph.json``) y muestra cada componente como un nodo.
 """
 
+import logging
 from collections.abc import Callable, Iterator
 from typing import Any, Literal, cast
 
@@ -65,6 +66,15 @@ from qa_stories.persistence.repositories import (
 
 AGENT_NAME: AgentName = "qa"
 MODEL_NODE = "model"  # nombre del nodo del modelo en el grafo de create_agent
+
+log = logging.getLogger(__name__)
+
+# Appended to an answer the model left unfinished: a cut answer is reported, never
+# passed off as complete (it would look like the agent is still writing).
+TRUNCATED_NOTICE = (
+    "\n\n[Respuesta incompleta: se alcanzó el límite de tokens de la respuesta "
+    "(QA_MAX_TOKENS_QA). Pregunta por partes o sube ese límite.]"
+)
 
 QaAgent = CompiledStateGraph[Any, Any, Any, Any]
 
@@ -142,6 +152,20 @@ def build_agent(
     )
 
 
+def was_truncated(message: AIMessage) -> bool:
+    """``True`` si el modelo dejó de escribir porque llegó a ``max_tokens``.
+
+    OpenRouter lo informa con ``finish_reason="length"``. En streaming, LangChain
+    concatena los campos de texto de cada trozo, así que puede llegar como
+    ``"lengthlength"``: se busca la palabra en vez de comparar el valor exacto.
+    """
+    meta = message.response_metadata
+    return any(
+        "length" in str(meta.get(key) or "")
+        for key in ("finish_reason", "normalized_finish_reason")
+    )
+
+
 def _history(previous: list[ConversationMessage]) -> list[BaseMessage]:
     """Solo el texto de los turnos anteriores (la API guarda pregunta y respuesta)."""
     return [
@@ -167,6 +191,8 @@ def respond(
     text_parts: list[str] = []
     used: list[ToolUse] = []
     rounds = 0
+    # Only the model's last round matters: an earlier cut round was followed by more.
+    truncated = False
 
     try:
         for part in agent.stream(agent_input, config, stream_mode=["messages", "updates"]):
@@ -192,6 +218,7 @@ def respond(
                     rounds = updates["rounds"]
                 if nodo == MODEL_NODE:
                     last_item = (updates.get("messages") or [None])[-1]
+                    truncated = isinstance(last_item, AIMessage) and was_truncated(last_item)
                     # Texto previo a pedir herramientas: se separa de lo que siga.
                     if (
                         isinstance(last_item, AIMessage)
@@ -201,6 +228,11 @@ def respond(
                         text_parts.append("\n\n")
     except PROVIDER_ERRORS as error:
         raise ModelError(f"Falló la llamada al modelo del agente de QA: {error}") from error
+
+    if truncated:
+        log.warning("respuesta del agente de QA cortada por el tope de tokens")
+        text_parts.append(TRUNCATED_NOTICE)
+        yield TextEvent(text=TRUNCATED_NOTICE)
 
     yield EndEvent(
         text="".join(text_parts),
