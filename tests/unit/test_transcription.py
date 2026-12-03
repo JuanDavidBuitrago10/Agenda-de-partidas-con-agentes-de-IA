@@ -308,3 +308,53 @@ def test_local_transcriber_feeds_whisper_short_windows(monkeypatch: pytest.Monke
         o["temperature"] == 0.0 and o["condition_on_previous_text"] is False for o in fake.options
     )
     assert [round(s.start_s) for s in segments] == [10, 35, 60, 85]
+
+
+# --- CUDA libraries (extra cuda) --------------------------------------------------------
+
+
+def test_load_cuda_libraries_returns_false_without_the_extra(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from qa_stories.preprocessing import local_transcription
+
+    monkeypatch.setattr(local_transcription, "_package_dir", lambda package: None)
+
+    assert local_transcription.load_cuda_libraries() is False
+
+
+def test_load_cuda_libraries_loads_cublas_before_cudnn_globally(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from qa_stories.preprocessing import local_transcription
+
+    for package, name in local_transcription.CUDA_LIBRARIES:
+        lib = tmp_path / package / "lib"
+        lib.mkdir(parents=True, exist_ok=True)
+        (lib / name).touch()
+    loaded: list[tuple[str, int]] = []
+    monkeypatch.setattr(local_transcription.sys, "platform", "linux")
+    monkeypatch.setattr(local_transcription, "_package_dir", lambda package: tmp_path / package)
+    monkeypatch.setattr(
+        local_transcription.ctypes, "CDLL", lambda path, mode: loaded.append((path, mode))
+    )
+
+    assert local_transcription.load_cuda_libraries() is True
+    assert [Path(p).name for p, _ in loaded] == [
+        "libcublasLt.so.12",
+        "libcublas.so.12",
+        "libcudnn.so.9",
+    ]
+    assert all(mode == local_transcription.ctypes.RTLD_GLOBAL for _, mode in loaded)
+
+
+def test_cpu_transcriber_does_not_load_cuda_libraries(monkeypatch: pytest.MonkeyPatch) -> None:
+    from qa_stories.preprocessing import local_transcription
+
+    def fail() -> bool:
+        raise AssertionError("no debe cargar CUDA en CPU")
+
+    monkeypatch.setattr(local_transcription, "load_cuda_libraries", fail)
+    monkeypatch.setattr("faster_whisper.WhisperModel", lambda *a, **k: object())
+
+    LocalTranscriber("small", "es", device="cpu")._load()
