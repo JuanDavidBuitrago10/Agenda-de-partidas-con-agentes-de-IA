@@ -56,6 +56,11 @@ class Settings(BaseSettings):
 
     # --- Logs (RNF-04) ---------------------------------------------------------------
     log_level: str = _env("NIVEL_LOG", "INFO")
+    # Base path of the log files; each CLI command writes its own (qa-serve.log…).
+    # Empty variable = stderr only. Under data/, so it never reaches git (RNF-08).
+    log_file: Path | None = _env("ARCHIVO_LOG", Path("data/logs/qa.log"))
+    # Rotated files kept per command (one per day with activity).
+    log_days: int = _env("DIAS_LOG", 14, ge=1)
 
     # --- Time zone -----------------------------------------------------------------
     # Only decides each meeting's date (a recording at 20:00 in Bogotá is already
@@ -139,6 +144,12 @@ class Settings(BaseSettings):
     host: str = _env("HOST", "127.0.0.1")
     port: int = _env("PUERTO", 8000)
     web_dir: Path = _env("DIR_WEB", Path("web"))
+
+    @field_validator("log_file", mode="before")
+    @classmethod
+    def _empty_means_no_file(cls, value: Any) -> Any:
+        # Without this, "QA_ARCHIVO_LOG=" parses as Path(".") and opening it fails.
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("time_zone")
     @classmethod

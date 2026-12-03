@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from qa_stories.config import MissingSetting, Settings
 
@@ -86,3 +87,22 @@ def test_env_example_documenta_langsmith() -> None:
     for variable in ("LANGSMITH_TRACING=", "LANGSMITH_API_KEY=", "LANGSMITH_PROJECT="):
         assert f"\n{variable}" in text
     assert "\nLANGSMITH_API_KEY=\n" in text  # la llave nunca va en el ejemplo
+
+
+def test_log_file_defaults_to_data_logs_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("QA_ARCHIVO_LOG", raising=False)
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert settings.log_file == Path("data/logs/qa.log")
+    assert settings.log_days == 14
+
+
+def test_empty_log_file_means_no_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Without the validator, "" would parse as Path(".") and opening it would fail.
+    monkeypatch.setenv("QA_ARCHIVO_LOG", "")
+    assert Settings().log_file is None
+
+
+def test_log_days_must_be_at_least_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QA_DIAS_LOG", "0")
+    with pytest.raises(ValidationError):
+        Settings()
