@@ -62,7 +62,7 @@ from qa_stories.preprocessing.speakers import (
     assign_speakers,
     detect_speakers,
 )
-from qa_stories.preprocessing.timeline import build_timeline
+from qa_stories.preprocessing.timeline import UNKNOWN_SPEAKER, build_timeline
 from qa_stories.preprocessing.transcription import Transcriber, transcribe_blocks
 from qa_stories.preprocessing.vision import FrameDescriber
 
@@ -572,6 +572,24 @@ def structure(
 # --- Paso 4: persistencia (RF-06, RF-09) ---------------------------------------------------
 
 
+def meeting_participants(registered: list[str], timeline: Timeline) -> list[str]:
+    """Who attended: Meet's participant list or, when there is none, who spoke.
+
+    A web-videos recording has no participant list, but the speaker panel (OCR)
+    names who spoke. Meet's list wins when it exists: it includes people who never
+    spoke, and an OCR'd name may differ slightly from the registered one.
+    """
+    if registered:
+        return sorted(set(registered))
+    return sorted(
+        {
+            e.speaker
+            for e in timeline.events
+            if isinstance(e, VoiceEvent) and e.speaker != UNKNOWN_SPEAKER
+        }
+    )
+
+
 def meeting_row(data_dir: Path, meeting_id: str, timeline: Timeline) -> MeetingRow:
     """Fila de ``reuniones`` a partir de lo ingerido. Rutas relativas a ``data/``."""
     short = short_id(meeting_id)
@@ -581,7 +599,9 @@ def meeting_row(data_dir: Path, meeting_id: str, timeline: Timeline) -> MeetingR
     return MeetingRow(
         id=short,
         meeting_date=timeline.meeting_date,
-        participants=sorted({p.visible_name for p in raw.participants.participants}),
+        participants=meeting_participants(
+            [p.visible_name for p in raw.participants.participants], timeline
+        ),
         video_path=(relative / VIDEO_FILE).as_posix() if (folder / VIDEO_FILE).is_file() else None,
         transcript_path=(relative / TRANSCRIPT_FILE).as_posix(),
     )

@@ -1,6 +1,7 @@
 """Paso 3 del pipeline y comando qa estructurar, con un cliente falso."""
 
 import json
+from datetime import date
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -11,6 +12,7 @@ from typer.testing import CliRunner
 
 from qa_stories import cli, pipeline
 from qa_stories.config import Settings
+from qa_stories.domain.models import Timeline, VoiceEvent
 from qa_stories.ingestion.base import MeetingNotFound
 from qa_stories.ingestion.simulated import SimulatedSource
 
@@ -131,3 +133,37 @@ def test_cli_sin_llave(monkeypatch: pytest.MonkeyPatch) -> None:
     result = runner.invoke(cli.app, ["estructurar", "--reunion", "sim-2611"])
     assert result.exit_code == 2
     assert "QA_OPENROUTER_API_KEY" in result.stderr
+
+
+# --- Participants of the meeting row --------------------------------------------------------
+
+
+def _timeline_with_speakers(*speakers: str) -> Timeline:
+    return Timeline(
+        meeting_id="vid-1",
+        meeting_date=date(2026, 12, 2),
+        events=[
+            VoiceEvent(t=f"00:00:{i:02d}", speaker=s, text="hola") for i, s in enumerate(speakers)
+        ],
+    )
+
+
+def test_participants_come_from_meet_when_registered() -> None:
+    timeline = _timeline_with_speakers("Ana Ocr", "Beto")
+    assert pipeline.meeting_participants(["Carla", "Ana", "Carla"], timeline) == ["Ana", "Carla"]
+
+
+def test_participants_fall_back_to_who_spoke() -> None:
+    # web-videos: no participant list, but the speaker panel names who spoke.
+    timeline = _timeline_with_speakers("Beto", "Ana", "Desconocido", "Beto")
+    assert pipeline.meeting_participants([], timeline) == ["Ana", "Beto"]
+
+
+def test_meeting_row_uses_speakers_when_participants_json_is_empty(data_dir: Path) -> None:
+    folder = pipeline.meeting_folder(data_dir, "sim-2611")
+    (folder / "participants.json").write_text('{"participants": []}', encoding="utf-8")
+    timeline = pipeline.read_timeline(data_dir, "sim-2611")
+    spoke = {e.speaker for e in timeline.events if isinstance(e, VoiceEvent)} - {"Desconocido"}
+    row = pipeline.meeting_row(data_dir, "sim-2611", timeline)
+    assert row.participants == sorted(spoke)
+    assert row.participants  # sim-2611 has named speakers
