@@ -53,7 +53,10 @@ def test_solo_deja_estructura_json_en_disco(data_dir: Path) -> None:
 def test_rechazos_se_reportan_sin_tumbar_el_resto(data_dir: Path) -> None:
     output = reference_output()
     output["stories"][2]["story_id"] = "HU-99"
-    result = pipeline.structure("sim-2611", data_dir, ScriptedModel(json.dumps(output)), 2)
+    # The model repeats the invalid record on the retry: it is rejected, not fixed.
+    model = ScriptedModel(json.dumps(output), json.dumps(output))
+    result = pipeline.structure("sim-2611", data_dir, model, 2)
+    assert result.attempts == 2
     assert len(result.validation.valid) == 2
     assert result.validation.rejected[0].story_id == "HU-99"
 
@@ -99,7 +102,7 @@ def test_cli_muestra_rechazos_y_revision(monkeypatch: pytest.MonkeyPatch) -> Non
     output = reference_output()
     output["stories"][0]["id_confidence"] = 0.5
     output["stories"][1]["key_screenshots"] = ["inventada.png"]
-    usar_cliente(monkeypatch, json.dumps(output))
+    usar_cliente(monkeypatch, json.dumps(output), json.dumps(output))
     result = runner.invoke(cli.app, ["estructurar", "--reunion", "sim-2611"])
     assert result.exit_code == 0
     assert "[revisión]" in result.stderr
