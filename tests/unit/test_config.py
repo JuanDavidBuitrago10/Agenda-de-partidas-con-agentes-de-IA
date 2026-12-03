@@ -84,7 +84,7 @@ def test_activar_trazas_respeta_el_entorno(monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_env_example_documenta_langsmith() -> None:
     text = (RAIZ / ".env.example").read_text(encoding="utf-8")
-    for variable in ("LANGSMITH_TRACING=", "LANGSMITH_API_KEY=", "LANGSMITH_PROJECT="):
+    for variable in ("LANGSMITH_TRACING=", "LANGSMITH_API_KEY=", "LANGSMITH_AGENT_ID="):
         assert f"\n{variable}" in text
     assert "\nLANGSMITH_API_KEY=\n" in text  # la llave nunca va en el ejemplo
 
