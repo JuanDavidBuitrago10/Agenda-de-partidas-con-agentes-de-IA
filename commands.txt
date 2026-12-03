@@ -1,0 +1,115 @@
+COMANDOS DEL PROYECTO, POR SERVICIO
+===================================
+
+Todo se corre desde la raíz del repo, salvo lo que dice "cd web-videos".
+Cada servicio que queda corriendo necesita su propia terminal.
+Si acabas de instalar ffmpeg o ngrok, abre una terminal nueva para que el PATH los vea.
+
+
+1. INSTALACIÓN (una sola vez, o después de cada git pull)
+---------------------------------------------------------
+
+uv sync --extra cuda          # dependencias + librerías CUDA para la GPU NVIDIA
+                              # OJO: "uv sync" sin --extra cuda desinstala lo de la GPU.
+                              # "uv run ..." no desinstala nada.
+
+winget install --id Gyan.FFmpeg --exact --source winget      # ffmpeg: extrae el audio de los videos
+winget install --id Ngrok.Ngrok --exact --source winget      # ngrok: publica web-videos en internet
+ngrok update                                                 # winget trae una versión vieja
+
+ngrok config add-authtoken <tu-token>    # token de https://dashboard.ngrok.com/get-started/your-authtoken
+ngrok config check                       # debe decir "Valid configuration file at ..."
+
+cd web-videos
+uv run videos generar-llave              # crea web-videos/.env con VIDEOS_API_KEY
+cd ..
+
+Modelo de OCR (hablantes y pantalla), se descarga una vez a data/models/ocr/:
+  B=https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master
+  mkdir -p data/models/ocr
+  curl -L -o data/models/ocr/latin_PP-OCRv5_rec_mobile.onnx $B/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx
+  curl -L -o data/models/ocr/ppocrv5_latin_dict.txt $B/paddle/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile/ppocrv5_latin_dict.txt
+
+El modelo de Whisper (QA_MODELO_TRANSCRIPCION, hoy large-v3-turbo) se descarga solo
+la primera vez que se transcribe.
+
+
+2. BASE DE DATOS (Postgres + pgvector en Docker)
+------------------------------------------------
+
+Abre primero Docker Desktop. Después:
+
+docker compose up -d          # levanta Postgres
+uv run qa migrar              # aplica migraciones pendientes (los demás comandos también lo hacen)
+docker compose stop           # apagar Postgres
+
+
+3. WEB Y AGENTE DE QA                                        (terminal 1)
+-------------------------------------------------------------------------
+
+uv run qa serve               # http://127.0.0.1:8000   (API en http://127.0.0.1:8000/docs)
+
+Necesita Postgres encendido. Para preguntarle al agente sobre reuniones que ya están
+en la base bastan la base de datos y este paso.
+
+
+4. SERVICIO DE VIDEOS (web-videos)                           (terminal 2)
+-------------------------------------------------------------------------
+
+cd web-videos
+uv run videos serve           # http://127.0.0.1:8001  (web para subir videos)
+
+
+5. TÚNEL DE NGROK HACIA WEB-VIDEOS                           (terminal 3)
+-------------------------------------------------------------------------
+
+ngrok http 8001 --url=dig-matriarch-body.ngrok-free.dev
+                              # publica web-videos en https://dig-matriarch-body.ngrok-free.dev
+
+Los pasos 4 y 5 solo hacen falta para subir o descargar videos.
+
+
+6. DESCARGAR Y PROCESAR UN VIDEO
+--------------------------------
+
+uv run qa videos                                        # lista los videos subidos y su ID de reunión
+
+Paso a paso (recomendado: si un paso falla, se repite solo ese):
+uv run qa ingest --modo web-videos --reunion "<nombre del video>.mp4"   # descarga → data/meetings/vid-<hash>/
+uv run qa preprocesar --reunion <id>                    # transcribe (GPU), hablantes y pantalla; eventos a la base
+uv run qa estructurar --reunion <id>                    # llama al modelo remoto: GASTA TOKENS
+uv run qa guardar --reunion <id>                        # historias, fragmentos y embeddings a la base
+
+Todo de una vez:
+uv run qa run --modo web-videos --reunion "<nombre del video>.mp4"
+
+Rehacer transcripción, hablantes y pantallas de una reunión ya procesada:
+uv run qa preprocesar --reunion <id> --forzar
+
+Reunión simulada (fixtures, sin video):
+uv run qa run --modo simulado --reunion sim-2611
+
+
+7. AGENTE DE QA DESDE LA TERMINAL Y DEPURACIÓN
+----------------------------------------------
+
+uv run qa ask "¿qué casos de prueba tiene la historia 172301?"    # no guarda la conversación
+uv run langgraph dev          # LangGraph Studio para ver el agente de QA paso a paso
+uv run qa --help              # todos los comandos de la CLI
+
+
+8. PRUEBAS Y CALIDAD (antes de cada commit)
+-------------------------------------------
+
+uv run ruff format . && uv run ruff check .
+uv run mypy
+uv run pytest                                  # unitarias + Postgres si está encendido; sin tokens
+uv run pytest -m "db and not integration"      # solo Postgres (esquema pruebas)
+uv run pytest -m integration                   # con modelos reales: GASTA TOKENS
+
+
+9. APAGAR TODO
+--------------
+
+Ctrl+C en las terminales de qa serve, web-videos y ngrok.
+docker compose stop
