@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from qa_stories.preprocessing.speakers import RapidOcrReader, _fold, detect_speakers
+from qa_stories.preprocessing.speakers import OcrModel, RapidOcrReader, _fold, detect_speakers
 
 pytestmark = [
     pytest.mark.integration,
@@ -26,7 +26,7 @@ def _label(name: str, start: int, end: int) -> str:
     )
 
 
-def test_reads_who_is_speaking_from_the_panel(tmp_path: Path) -> None:
+def test_reads_who_is_speaking_from_the_panel(tmp_path: Path, ocr_model: OcrModel) -> None:
     video = tmp_path / "meet.mp4"
     labels = ",".join([_label("Laura Gómez", 0, 3.9), _label("Andrés Pérez", 4, 8)])
     subprocess.run(
@@ -38,7 +38,7 @@ def test_reads_who_is_speaking_from_the_panel(tmp_path: Path) -> None:
         check=True,
     )  # fmt: skip
 
-    spans = detect_speakers(video, RapidOcrReader())
+    spans = detect_speakers(video, RapidOcrReader(ocr_model))
 
     # OCR may drop accents ("Gomez"), as it did once on the real meeting.
     assert [(_fold(s.name), s.start_s, s.end_s) for s in spans] == [

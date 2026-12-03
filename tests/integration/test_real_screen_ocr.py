@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from qa_stories.preprocessing.screen_ocr import OcrDescriber, SceneChangeExtractor, screen_events
+from qa_stories.preprocessing.speakers import OcrModel
 
 pytestmark = [
     pytest.mark.integration,
@@ -25,7 +26,7 @@ def _screen(text: str, start: int, end: int, color: str) -> str:
     )
 
 
-def test_reads_the_story_shown_on_screen(tmp_path: Path) -> None:
+def test_reads_the_story_shown_on_screen(tmp_path: Path, ocr_model: OcrModel) -> None:
     video = tmp_path / "meet.mp4"
     screens = ",".join(
         [
@@ -42,7 +43,7 @@ def test_reads_the_story_shown_on_screen(tmp_path: Path) -> None:
         check=True,
     )  # fmt: skip
 
-    events = screen_events(video, tmp_path, SceneChangeExtractor(), OcrDescriber())
+    events = screen_events(video, tmp_path, SceneChangeExtractor(), OcrDescriber(ocr_model))
 
     assert [e.t for e in events] == ["00:00:00", "00:00:14"]
     assert events[0].visible_ids == ["172301"]

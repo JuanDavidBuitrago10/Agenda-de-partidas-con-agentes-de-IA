@@ -107,6 +107,17 @@ def test_la_segunda_vez_reutiliza_la_transcripcion(data_dir: Path) -> None:
     assert segunda == primera
 
 
+def test_force_transcribes_again_with_the_same_video_and_model(data_dir: Path) -> None:
+    transcriber = TranscriptorFalso()
+    _preprocesar(data_dir, transcriber)
+
+    pipeline.preprocess(
+        "sim-2611", data_dir, UTC, transcriber=transcriber, limits=LIMITES, force=True
+    )
+
+    assert transcriber.llamadas == 2
+
+
 def test_otro_video_se_vuelve_a_transcribir(data_dir: Path) -> None:
     transcriber = TranscriptorFalso()
     _preprocesar(data_dir, transcriber)
@@ -236,3 +247,36 @@ def test_panel_that_cannot_be_read_does_not_stop_the_timeline(
     )  # fmt: skip
 
     assert result.voice_events == 2
+
+
+def test_force_reads_the_speaker_panel_again(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[Path] = []
+
+    def fake_detect(video: Path, reader: NameReader) -> list[SpeakerSpan]:
+        calls.append(video)
+        return [SpeakerSpan(start_s=0, end_s=200, name="Laura")]
+
+    monkeypatch.setattr(pipeline, "detect_speakers", fake_detect)
+    for force in (False, True):
+        pipeline.preprocess(
+            "sim-2611", data_dir, UTC, transcriber=TranscriptorFalso(), limits=LIMITES,
+            speaker_reader=FixedReader(), force=force,
+        )  # fmt: skip
+
+    assert len(calls) == 2
+
+
+def test_cli_preprocesar_forzar_starts_from_scratch(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("QA_DIR_DATOS", str(data_dir))
+    transcriber = TranscriptorFalso()
+    monkeypatch.setattr(cli, "create_transcriber", lambda config: transcriber)
+
+    for args in ([], ["--forzar"]):
+        result = runner.invoke(app, ["preprocesar", "--reunion", "sim-2611", *args])
+        assert result.exit_code == 0, result.output
+
+    assert transcriber.llamadas == 2

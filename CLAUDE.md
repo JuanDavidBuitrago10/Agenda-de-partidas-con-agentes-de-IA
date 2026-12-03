@@ -182,6 +182,7 @@ uv run qa ingest --modo simulado --reunion sim-2611
 uv run qa videos                           # videos de web-videos y su ID de reunión
 uv run qa ingest --modo web-videos --reunion <id>
 uv run qa preprocesar --reunion sim-2611
+uv run qa preprocesar --reunion <id> --forzar   # rehace transcripción, hablantes y pantallas
 uv run qa estructurar --reunion sim-2611   # llama al modelo; deja structure.json en disco
 uv run qa guardar --reunion sim-2611       # a Postgres
 uv run qa run --modo simulado --reunion sim-2611

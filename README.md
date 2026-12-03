@@ -281,6 +281,10 @@ uv run qa run --modo web-videos --reunion "Refinamiento Sprint 12 (PO).mp4"   # 
   subido dos veces es una sola reunión y renombrarlo no le cambia el ID. El nombre se
   conserva como **título** de la reunión.
 - **Fecha:** la de grabación que trae el MP4; si no la trae, la de subida.
+- **OCR:** un modelo latino (PP-OCRv5) que lee español, portugués e inglés con tildes,
+  configurado en `QA_MODELO_OCR` y `QA_DICCIONARIO_OCR`. Se descarga una vez a
+  `data/models/ocr/` con los comandos de `.env.example`. El modelo que trae RapidOCR es
+  chino + inglés y leía los íconos del navegador como caracteres chinos (品, 回).
 - **Quién habla:** se lee con OCR local el nombre que Meet muestra bajo la imagen de
   quien habla (`QA_DETECTAR_HABLANTES`). Si no se puede leer, queda `Desconocido`.
   Como el video no trae lista de participantes, `qa guardar` usa como participantes a
@@ -294,9 +298,11 @@ uv run qa run --modo web-videos --reunion "Refinamiento Sprint 12 (PO).mp4"   # 
   no se repiten.
 - **Caché:** el video se descarga una vez a `data/web-videos/`; transcripción, hablantes y
   pantallas quedan en `transcription.json`, `speakers.json` y `screens.json` y no se
-  repiten mientras no cambie el video.
-- Todo corre en la máquina (Whisper, OCR): sin costo por minuto. La primera vez se
-  descargan los modelos a la caché del usuario, fuera del repositorio.
+  repiten mientras no cambie el video. Si cambias el modelo de OCR o de Whisper con el
+  mismo video, rehazlos con `qa preprocesar --reunion <id> --forzar` y luego corre
+  `qa estructurar` y `qa guardar`.
+- Todo corre en la máquina (Whisper, OCR): sin costo por minuto. La primera vez Whisper
+  se descarga a la caché del usuario; el OCR vive en `data/models/ocr/`. Ninguno entra a git.
 
 **Historias de usuario.** Se aceptan IDs de Azure DevOps (`172301`) y `HU-20`. El
 estructurador acepta una historia si su ID se dice, se ve en pantalla o está en el título

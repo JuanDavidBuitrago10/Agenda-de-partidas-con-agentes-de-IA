@@ -258,6 +258,7 @@ def _screen_events(
     folder: Path,
     extractor: FrameExtractor | None,
     describer: FrameDescriber | None,
+    force: bool = False,
 ) -> list[ScreenEvent]:
     """Decide de dónde salen las descripciones de pantalla.
 
@@ -285,7 +286,7 @@ def _screen_events(
         return []
     fingerprint = _file_fingerprint(video)
     path = folder / SCREEN_FILE
-    if path.is_file():
+    if path.is_file() and not force:
         saved = ScreenDetection.model_validate_json(path.read_bytes())
         if saved.video_fingerprint == fingerprint:
             log.info("pantallas reutilizadas", extra={"events": len(saved.events)})
@@ -338,6 +339,7 @@ def _voice_events(
     transcriber: Transcriber | None,
     limits: BlockLimits | None,
     speaker_reader: NameReader | None = None,
+    force: bool = False,
 ) -> list[VoiceEvent] | None:
     """Decide de dónde sale la voz. ``None`` significa "del transcript de Meet".
 
@@ -367,11 +369,13 @@ def _voice_events(
 
     fingerprint = _file_fingerprint(video)
     path = folder / TRANSCRIPTION_FILE
-    if path.is_file():
+    if path.is_file() and not force:
         saved = Transcription.model_validate_json(path.read_bytes())
         if saved.video_fingerprint == fingerprint and saved.model == transcriber.model:
             log.info("transcripción reutilizada", extra={"events": len(saved.events)})
-            return _with_speakers(saved.events, meeting_id, folder, fingerprint, speaker_reader)
+            return _with_speakers(
+                saved.events, meeting_id, folder, fingerprint, speaker_reader, force
+            )
 
     blocks = prepare_audio(video, folder, limits)
     events = transcribe_blocks(blocks, transcriber)
@@ -383,7 +387,7 @@ def _voice_events(
     state.files[TRANSCRIPTION_FILE] = _sha256(content.encode())
     state.steps["transcripcion"] = datetime.now(UTC)
     _save_state(folder, state)
-    return _with_speakers(events, meeting_id, folder, fingerprint, speaker_reader)
+    return _with_speakers(events, meeting_id, folder, fingerprint, speaker_reader, force)
 
 
 # Who spoke, read from the video, saved so it is not read again for the same video.
@@ -403,13 +407,14 @@ def _with_speakers(
     folder: Path,
     fingerprint: str,
     reader: NameReader | None,
+    force: bool = False,
 ) -> list[VoiceEvent]:
     """Assigns speakers from the Meet panel, reusing ``speakers.json`` when valid."""
     if reader is None:
         return events
     path = folder / SPEAKERS_FILE
     spans: list[SpeakerSpan] | None = None
-    if path.is_file():
+    if path.is_file() and not force:
         saved = SpeakerDetection.model_validate_json(path.read_bytes())
         if saved.video_fingerprint == fingerprint:
             spans = saved.spans
@@ -442,12 +447,17 @@ def preprocess(
     transcriber: Transcriber | None = None,
     limits: BlockLimits | None = None,
     speaker_reader: NameReader | None = None,
+    force: bool = False,
 ) -> PreprocessingResult:
     """Construye la línea de tiempo de una reunión ya ingerida y la guarda en disco.
 
     ``transcriptor`` y ``limites`` solo se usan si la reunión no trae
     transcript de Meet y hay que sacar la voz del video (ver ``_eventos_voz``).
     Guardarla en la tabla ``eventos`` (RF-06) le toca a ``registrar_eventos``.
+
+    ``force`` ignores ``transcription.json``, ``speakers.json`` and
+    ``screens.json``: they are only checked against the video, so a better
+    model (Whisper or OCR) on the same video would otherwise be reused.
     """
     short = short_id(meeting_id)
     with meeting_context(short):
@@ -459,8 +469,10 @@ def preprocess(
                 f"La reunión {short!r} no está ingerida en {data_dir}. Corre primero qa ingest."
             ) from error
 
-        voice = _voice_events(short, meeting, folder, transcriber, limits, speaker_reader)
-        screen = _screen_events(meeting, folder, extractor, describer)
+        if force:
+            log.info("preprocesamiento forzado: se ignoran transcripción, hablantes y pantallas")
+        voice = _voice_events(short, meeting, folder, transcriber, limits, speaker_reader, force)
+        screen = _screen_events(meeting, folder, extractor, describer, force)
         timeline = build_timeline(short, meeting, screen, time_zone, voice)
 
         content = timeline.model_dump_json(indent=2).encode()

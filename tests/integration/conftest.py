@@ -20,7 +20,9 @@ import pytest
 from psycopg.conninfo import make_conninfo
 from tests.conftest import URL_BASE_CONFIGURADA
 
+from qa_stories.config import Settings
 from qa_stories.persistence.db import apply_migrations, connect
+from qa_stories.preprocessing.speakers import OcrModel
 
 ESQUEMA_PRUEBAS = "pruebas"
 
@@ -91,3 +93,15 @@ def base_con_sim_2611(
     pipeline.structure("sim-2611", data, ScriptedModel(reply), 2)
     pipeline.save("sim-2611", data, connection, FakeEmbeddings())
     return data
+
+
+@pytest.fixture
+def ocr_model() -> OcrModel:
+    """The OCR model configured in .env; the test is skipped if it is not there."""
+    config = Settings()
+    if not (config.ocr_model and config.ocr_dictionary):
+        pytest.skip("QA_MODELO_OCR o QA_DICCIONARIO_OCR sin configurar")
+    model = OcrModel(recognizer=Path(config.ocr_model), dictionary=Path(config.ocr_dictionary))
+    if not (model.recognizer.is_file() and model.dictionary.is_file()):
+        pytest.skip("archivos del modelo OCR no descargados")
+    return model
