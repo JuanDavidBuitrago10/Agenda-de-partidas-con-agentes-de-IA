@@ -304,6 +304,19 @@ uv run qa run --modo web-videos --reunion "Refinamiento Sprint 12 (PO).mp4"   # 
 - Todo corre en la máquina (Whisper, OCR): sin costo por minuto. La primera vez Whisper
   se descarga a la caché del usuario; el OCR vive en `data/models/ocr/`. Ninguno entra a git.
 
+**Acelerar Whisper con GPU NVIDIA (CUDA).** Por defecto Whisper corre en CPU. Con una
+GPU NVIDIA y su driver instalado:
+
+```bash
+uv sync --extra cuda                     # instala cuBLAS y cuDNN para CUDA 12 en .venv (~1 GB)
+```
+
+y en `.env`, `QA_DISPOSITIVO_TRANSCRIPCION=cuda`. No hace falta instalar CUDA en el sistema
+ni configurar `LD_LIBRARY_PATH`: Whisper (CTranslate2) está compilado contra CUDA 12 y
+`qa preprocesar` carga esas librerías desde `.venv` al usar la GPU, aunque el sistema
+tenga otra versión de CUDA (sin el extra sale `Library libcublas.so.12 is not found`).
+Ojo: un `uv sync` sin `--extra cuda` desinstala el extra; vuelve a correrlo con él.
+
 **Historias de usuario.** Se aceptan IDs de Azure DevOps (`172301`) y `HU-20`. El
 estructurador acepta una historia si su ID se dice, se ve en pantalla o está en el título
 de la grabación ("Entrega User Story 172301..."). Si se habla de una historia ya

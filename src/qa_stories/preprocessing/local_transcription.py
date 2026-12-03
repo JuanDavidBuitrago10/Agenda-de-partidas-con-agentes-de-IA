@@ -20,8 +20,18 @@ Decisiones:
 - El idioma se fija (``QA_IDIOMA_TRANSCRIPCION``, ``es``) en lugar de
   detectarlo: las reuniones son en español y un bloque que empieza con una
   palabra en inglés no debe cambiar el idioma de todo el bloque.
+- GPU (``QA_DISPOSITIVO_TRANSCRIPCION=cuda``): CTranslate2 está compilado contra
+  CUDA 12 y abre cuBLAS y cuDNN por nombre al transcribir. El extra ``cuda``
+  (``uv sync --extra cuda``) instala esas librerías dentro del ``.venv``, fuera de
+  la ruta del sistema; ``load_cuda_libraries`` las carga antes del modelo para
+  no depender de ``LD_LIBRARY_PATH`` ni de la versión de CUDA instalada.
 """
 
+import ctypes
+import importlib.util
+import logging
+import os
+import sys
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -44,6 +54,52 @@ if TYPE_CHECKING:
     from faster_whisper import WhisperModel
 
 Device = Literal["cpu", "cuda", "auto"]
+
+log = logging.getLogger(__name__)
+
+# Load order matters on Linux: each library's dependencies must already be loaded
+# (cuBLAS needs cuBLASLt). cuDNN finds its sub-libraries next to itself ($ORIGIN).
+CUDA_LIBRARIES = (
+    ("nvidia.cublas", "libcublasLt.so.12"),
+    ("nvidia.cublas", "libcublas.so.12"),
+    ("nvidia.cudnn", "libcudnn.so.9"),
+)
+
+
+def _package_dir(package: str) -> Path | None:
+    try:
+        spec = importlib.util.find_spec(package)
+    except ModuleNotFoundError:
+        return None
+    if spec is None or not spec.submodule_search_locations:
+        return None
+    return Path(next(iter(spec.submodule_search_locations)))
+
+
+def load_cuda_libraries() -> bool:
+    """Carga cuBLAS y cuDNN del extra ``cuda`` para que CTranslate2 las encuentre.
+
+    Devuelve ``False`` si el extra no está instalado: entonces CTranslate2 las
+    busca en el sistema, como antes. Se cargan con ``RTLD_GLOBAL`` porque
+    CTranslate2 las abre después con ``dlopen("libcublas.so.12")`` y el cargador
+    reutiliza una librería ya abierta con ese nombre.
+    """
+    if sys.platform == "win32":
+        # Windows looks up DLLs in the registered directories (wheels use bin/).
+        dirs = {_package_dir(package) for package, _ in CUDA_LIBRARIES}
+        found = [d / "bin" for d in dirs if d is not None and (d / "bin").is_dir()]
+        for directory in found:
+            os.add_dll_directory(str(directory))
+        return len(found) == len(dirs)
+    paths = []
+    for package, name in CUDA_LIBRARIES:
+        directory = _package_dir(package)
+        if directory is None or not (directory / "lib" / name).is_file():
+            return False
+        paths.append(directory / "lib" / name)
+    for path in paths:
+        ctypes.CDLL(str(path), mode=ctypes.RTLD_GLOBAL)
+    return True
 
 
 class _WhisperWord(Protocol):
@@ -122,6 +178,13 @@ class LocalTranscriber(Transcriber):
 
     def _load(self) -> "WhisperModel":
         if self._whisper is None:
+            # "auto" may pick the GPU too; only "cuda" warns when the extra is missing.
+            cuda_loaded = self._device in ("cuda", "auto") and load_cuda_libraries()
+            if self._device == "cuda" and not cuda_loaded:
+                log.warning(
+                    "No está instalado el extra cuda; se usarán las librerías CUDA "
+                    "del sistema (si falla, corre: uv sync --extra cuda)"
+                )
             from faster_whisper import WhisperModel
 
             compute_type = "float16" if self._device == "cuda" else "int8"

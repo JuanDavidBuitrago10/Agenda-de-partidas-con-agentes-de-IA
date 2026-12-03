@@ -27,6 +27,17 @@ dependencies = [
     "rapidocr-onnxruntime>=1.4.4",
 ]
 
+# Acelerar Whisper con GPU NVIDIA: uv sync --extra cuda. CTranslate2 está compilado
+# contra CUDA 12 y carga cuBLAS/cuDNN en tiempo de ejecución; estas ruedas las traen
+# dentro del .venv sin depender de la CUDA del sistema (que puede ser otra versión).
+# local_transcription.py las carga cuando QA_DISPOSITIVO_TRANSCRIPCION=cuda.
+# cuDNN < 9.29: la 9.29.0.40 solo publicó rueda para Windows.
+[project.optional-dependencies]
+cuda = [
+    "nvidia-cublas-cu12>=12.4",
+    "nvidia-cudnn-cu12>=9,<9.29",
+]
+
 [project.scripts]
 qa = "qa_stories.cli:app"
 
