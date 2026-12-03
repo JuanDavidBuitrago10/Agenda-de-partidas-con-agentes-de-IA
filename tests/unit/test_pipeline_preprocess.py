@@ -87,6 +87,28 @@ def test_sin_frames_json_usa_extractor_y_vision(data_dir: Path) -> None:
     assert result.screen_events == 1
 
 
+class CountingDescriber(DescriptorFalso):
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def describe(self, frame: ExtractedFrame, meeting_folder: Path) -> ScreenEvent:
+        self.calls += 1
+        return super().describe(frame, meeting_folder)
+
+
+def test_screens_are_reused_unless_forced(data_dir: Path) -> None:
+    (folder(data_dir) / FRAMES_FILE).unlink()
+    (folder(data_dir) / VIDEO_FILE).write_bytes(b"video")
+    describer = CountingDescriber()
+
+    pipeline.preprocess("sim-2611", data_dir, UTC, ExtractorFalso(), describer)
+    pipeline.preprocess("sim-2611", data_dir, UTC, ExtractorFalso(), describer)
+    assert describer.calls == 1  # screens.json reused for the same video
+
+    pipeline.preprocess("sim-2611", data_dir, UTC, ExtractorFalso(), describer, force=True)
+    assert describer.calls == 2
+
+
 def test_video_sin_extractor_queda_sin_pantalla(data_dir: Path) -> None:
     # Antes era un error; ahora una reunión con solo el video arma la línea de
     # tiempo con la voz y espera al extractor de frames para la pantalla.

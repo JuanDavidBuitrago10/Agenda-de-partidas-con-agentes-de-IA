@@ -211,6 +211,14 @@ def block_limits(config: Settings) -> BlockLimits:
 @app.command("preprocesar")
 def preprocess(
     meeting: Annotated[str, typer.Option("--reunion", help="ID de la reunión ya ingerida.")],
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--forzar",
+            help="Empieza de cero: vuelve a transcribir y a leer hablantes y pantallas "
+            "aunque ya estén guardados (por ejemplo, tras cambiar el modelo OCR).",
+        ),
+    ] = False,
 ) -> None:
     """Línea de tiempo: voz (transcript de Meet o audio del video) y pantalla (RF-04 a RF-06)."""
     config = Settings()
@@ -224,6 +232,7 @@ def preprocess(
             speaker_reader=create_speaker_reader(config),
             extractor=create_screen_reader(config)[0],
             describer=create_screen_reader(config)[1],
+            force=force,
         )
     except (pipeline.PreprocessingUnavailable, MissingSetting) as error:
         typer.echo(f"Error: {error}", err=True)
