@@ -19,12 +19,21 @@ Decisions:
   "#172301") and the HU format ("HU-20"). They are stored canonical:
   ``172301`` and ``HU-20``. Work items of other kinds (incidents, PRs) are
   not stories and are ignored.
-- **The description keeps only what helps and hides secrets.** Shared screens
-  show passwords in URLs, internal hosts, chats. This text ends up in the
-  timeline, which is sent to the model provider. So the description is
-  limited to the top lines (window and tab titles) and the lines that mention
-  a story, values after words like ``pwd``/``password``/``token``/``key`` are
-  masked, and the length is capped.
+- **The description is what the screen shows, one line per row, minus the
+  interface around it.** It used to keep only the top lines and the lines
+  with a story ID; on a real meeting that left out the acceptance criteria and
+  the endpoint list that were on screen, so the QA agent answered that they
+  were never shown. Now every content row is kept, and what is dropped is
+  interface: the browser tab strip, taskbar clock/weather/date, rows of icons
+  with no word, and (meeting-wide, ``drop_recurring_lines``) rows that repeat
+  on a large share of the screens, such as the bookmarks bar.
+- **Secrets are still hidden.** Shared screens show passwords in URLs,
+  internal hosts, chats, and this text is sent to the model provider with the
+  timeline. Values after words like ``pwd``/``password``/``token``/``key`` and
+  e-mail addresses are masked, and the length is capped at a row boundary.
+- **No text-angle classifier.** RapidOCR's classifier flipped some long rows
+  (a bold path followed by a plain description) by 180° and they came out as
+  noise; a shared screen is never upside down, so the step is skipped.
 - Everything runs locally; frames stay in the meeting folder under ``data/``,
   which git ignores (RNF-08).
 """
@@ -32,7 +41,8 @@ Decisions:
 import logging
 import re
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -66,8 +76,24 @@ MAX_FRAMES = 400
 FRAMES_DIR = "frames"
 
 MIN_CONFIDENCE = 0.6
-TOP_LINES = 3
-MAX_DESCRIPTION = 400
+# A full screen of acceptance criteria measured ~1900 characters.
+MAX_DESCRIPTION = 2500
+EMPTY_SCREEN = "Pantalla sin texto legible"
+LINE_SEPARATOR = "\n"
+
+# A row is interface, not content, when it shows up on at least this share of
+# the meeting's screens (and on enough of them: in a short meeting, a row on
+# every screen may well be the content being discussed).
+RECURRING_SHARE = 0.25
+RECURRING_MIN_SCREENS = 8
+# Two OCR readings of the same row differ by a few characters.
+SAME_ROW_SIMILARITY = 0.85
+# Normalized length under which rows with different numbers are never the same row.
+DIGITS_MATTER_BELOW = 40
+
+# Bump when the reading rules change, so ``screens.json`` is read again
+# without forcing a new transcription (see ``pipeline._screen_events``).
+READER_VERSION = 3
 
 _SECRET = re.compile(
     r"(?i)\b(pwd|pass(?:word)?|contrase(?:ñ|n)a|token|secret|api[_-]?key|key|clave)"
@@ -90,14 +116,45 @@ def _is_tab_strip(line: str) -> bool:
     return len(_TAB_CLOSE.findall(line)) >= 2
 
 
+# Taskbar corner: clock, date, weather ("25°C POR 13:40", "Pred. nublado 02/12/2026").
+_TASKBAR = re.compile(r"\b\d{1,2}:\d{2}\b|\b\d{1,2}/\d{1,2}/\d{4}\b|°[CF]\b")
+TASKBAR_MAX_WORDS = 5
+_WORD = re.compile(r"[^\W\d_]{3,}")
+
+
+def is_interface(line: str) -> bool:
+    """Rows that belong to the window around the content, not to the content."""
+    if _is_tab_strip(line):
+        return True
+    if _TASKBAR.search(line) and len(line.split()) <= TASKBAR_MAX_WORDS:
+        return True
+    # Editor toolbars and icon rows read as loose letters ("B I U A a AA </> @ #").
+    return not _WORD.search(line)
+
+
+def cap_lines(lines: Sequence[str], limit: int = MAX_DESCRIPTION) -> str:
+    """Joins rows up to ``limit`` characters, cutting between rows."""
+    kept: list[str] = []
+    size = 0
+    for line in lines:
+        size += len(line) + (len(LINE_SEPARATOR) if kept else 0)
+        if size > limit:
+            if not kept:  # a single row longer than the limit
+                kept.append(line[:limit])
+            break
+        kept.append(line)
+    return LINE_SEPARATOR.join(kept)
+
+
 def describe_lines(lines: list[str]) -> str:
-    """Top lines plus the lines that mention a story, redacted and capped."""
-    # The browser tab strip is noise (and may hold an e-mail); story IDs in it
-    # still count, because visible_ids are read from the whole text.
-    useful = [line for line in lines if not _is_tab_strip(line)]
-    kept = useful[:TOP_LINES] + [line for line in useful[TOP_LINES:] if find_story_ids(line)]
-    text = redact(" · ".join(dict.fromkeys(line.strip() for line in kept if line.strip())))
-    return text[:MAX_DESCRIPTION]
+    """Content rows of a screen, in reading order, redacted and capped.
+
+    The tab strip is dropped (it may hold an e-mail); story IDs in it still
+    count, because ``visible_ids`` are read from the whole text.
+    """
+    content = (redact(line.strip()) for line in lines if line.strip())
+    kept = [line for line in content if not is_interface(line)]
+    return cap_lines(list(dict.fromkeys(kept)))
 
 
 # --- Extractor ---------------------------------------------------------------------
@@ -194,6 +251,36 @@ class SceneChangeExtractor(FrameExtractor):
 # --- Describer ---------------------------------------------------------------------
 
 
+def group_rows(result: Sequence[Any]) -> list[str]:
+    """RapidOCR boxes (``[corners, text, score]``) as rows, top to bottom.
+
+    A box joins a row when its vertical centre is within half a text height of
+    the row's. Rounding ``y`` to a fixed grid (the old rule) split boxes that
+    sat on a grid edge: a "POST" badge drawn a few pixels lower than its path
+    ended up on its own row.
+    """
+    boxes = []
+    for corners, text, score in result:
+        if float(score) < MIN_CONFIDENCE:
+            continue
+        top = min(float(p[1]) for p in corners)
+        bottom = max(float(p[1]) for p in corners)
+        boxes.append(((top + bottom) / 2, bottom - top, float(corners[0][0]), str(text)))
+    boxes.sort(key=lambda b: b[0])
+
+    rows: list[list[tuple[float, float, float, str]]] = []
+    for box in boxes:
+        if rows:
+            row = rows[-1]
+            centre = sum(b[0] for b in row) / len(row)
+            height = min(box[1], min(b[1] for b in row))
+            if abs(box[0] - centre) <= height / 2:
+                row.append(box)
+                continue
+        rows.append([box])
+    return [" ".join(b[3] for b in sorted(row, key=lambda b: b[2])) for row in rows]
+
+
 class OcrDescriber(FrameDescriber):
     """Reads a frame's text with RapidOCR. The model loads on first use."""
 
@@ -205,20 +292,9 @@ class OcrDescriber(FrameDescriber):
         if self._ocr is None:
             self._ocr = self._model.load()
         result: Any
-        result, _ = self._ocr(str(image_path))
-        boxes = [r for r in (result or []) if float(r[2]) >= MIN_CONFIDENCE]
-        # Top to bottom, then left to right, grouping boxes on the same line.
-        boxes.sort(key=lambda r: (round(float(r[0][0][1]) / 12), float(r[0][0][0])))
-        lines: list[str] = []
-        last_row: int | None = None
-        for box, text, _score in boxes:
-            row = round(float(box[0][1]) / 12)
-            if row == last_row and lines:
-                lines[-1] += f" {text}"
-            else:
-                lines.append(str(text))
-            last_row = row
-        return lines
+        # use_cls=False: see "No text-angle classifier" in the module docstring.
+        result, _ = self._ocr(str(image_path), use_cls=False)
+        return group_rows(result or [])
 
     def describe(self, frame: ExtractedFrame, meeting_folder: Path) -> ScreenEvent:
         lines = self.lines(meeting_folder / frame.frame)
@@ -226,7 +302,7 @@ class OcrDescriber(FrameDescriber):
         return ScreenEvent(
             t=frame.t,
             frame=frame.frame,
-            description=describe_lines(lines) or "Pantalla sin texto legible",
+            description=describe_lines(lines) or EMPTY_SCREEN,
             visible_ids=find_story_ids(text),
         )
 
@@ -238,7 +314,67 @@ def screen_events(
         describer.describe(f, meeting_folder) for f in extractor.extract(video, meeting_folder)
     ]
     events.sort(key=lambda e: time_to_seconds(e.t))
-    return drop_truncated_ids(events)
+    return drop_recurring_lines(drop_truncated_ids(events))
+
+
+def _row_key(line: str) -> str:
+    return re.sub(r"[\W_]+", "", line.lower())
+
+
+def _same_row(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    # In a short row a different number is most of the difference: "Criterio 1"
+    # and "Criterio 2" are different rows. In a long one, a stray digit is OCR
+    # noise (an icon in the bookmarks bar read as "8").
+    short = min(len(a), len(b)) < DIGITS_MATTER_BELOW
+    if short and re.sub(r"\D", "", a) != re.sub(r"\D", "", b):
+        return False
+    # Upper bound of the similarity from the lengths alone: most pairs stop here.
+    if not a or not b or 2 * min(len(a), len(b)) / (len(a) + len(b)) < SAME_ROW_SIMILARITY:
+        return False
+    matcher = SequenceMatcher(None, a, b, autojunk=False)
+    return matcher.quick_ratio() >= SAME_ROW_SIMILARITY and matcher.ratio() >= SAME_ROW_SIMILARITY
+
+
+def drop_recurring_lines(events: list[ScreenEvent]) -> list[ScreenEvent]:
+    """Removes rows that repeat across many screens: interface, not content.
+
+    The bookmarks bar, an app's menu, a page header: they appear on most
+    screens of a meeting, read slightly differently each time, and push the
+    content out of the capped description. A row with a story ID is always
+    kept, because it is evidence of which story is on screen.
+    """
+    needed = max(RECURRING_MIN_SCREENS, RECURRING_SHARE * len(events))
+    if len(events) < needed:
+        return events
+
+    groups: list[str] = []  # one representative key per distinct row
+    screens: list[set[int]] = []  # screens where each group appears
+    rows_by_event: list[list[tuple[str, int]]] = []
+    for index, event in enumerate(events):
+        rows = []
+        for line in event.description.split(LINE_SEPARATOR):
+            key = _row_key(line)
+            group = next((g for g, rep in enumerate(groups) if _same_row(rep, key)), None)
+            if group is None:
+                group = len(groups)
+                groups.append(key)
+                screens.append(set())
+            screens[group].add(index)
+            rows.append((line, group))
+        rows_by_event.append(rows)
+
+    recurring = {g for g, seen in enumerate(screens) if len(seen) >= needed}
+    if not recurring:
+        return events
+    log.info("filas repetidas en muchas pantallas descartadas", extra={"rows": len(recurring)})
+    cleaned = []
+    for event, rows in zip(events, rows_by_event, strict=True):
+        kept = [line for line, g in rows if g not in recurring or find_story_ids(line)]
+        description = LINE_SEPARATOR.join(kept) or EMPTY_SCREEN
+        cleaned.append(event.model_copy(update={"description": description}))
+    return cleaned
 
 
 def drop_truncated_ids(events: list[ScreenEvent]) -> list[ScreenEvent]:

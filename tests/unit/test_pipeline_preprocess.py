@@ -12,6 +12,7 @@ from qa_stories.domain.models import ScreenEvent, Timeline
 from qa_stories.ingestion.base import FRAMES_FILE, VIDEO_FILE, MeetingNotFound
 from qa_stories.ingestion.simulated import SimulatedSource
 from qa_stories.preprocessing.frames import ExtractedFrame, FrameExtractor
+from qa_stories.preprocessing.screen_ocr import READER_VERSION
 from qa_stories.preprocessing.vision import FrameDescriber
 
 UTC = ZoneInfo("UTC")
@@ -107,6 +108,24 @@ def test_screens_are_reused_unless_forced(data_dir: Path) -> None:
 
     pipeline.preprocess("sim-2611", data_dir, UTC, ExtractorFalso(), describer, force=True)
     assert describer.calls == 2
+
+
+def test_screens_are_read_again_when_the_reading_rules_change(data_dir: Path) -> None:
+    (folder(data_dir) / FRAMES_FILE).unlink()
+    (folder(data_dir) / VIDEO_FILE).write_bytes(b"video")
+    describer = CountingDescriber()
+    pipeline.preprocess("sim-2611", data_dir, UTC, ExtractorFalso(), describer)
+
+    # A screens.json written by older rules, before reader_version existed.
+    path = folder(data_dir) / pipeline.SCREEN_FILE
+    saved = pipeline.ScreenDetection.model_validate_json(path.read_bytes())
+    path.write_text(saved.model_dump_json(exclude={"reader_version"}), encoding="utf-8")
+
+    pipeline.preprocess("sim-2611", data_dir, UTC, ExtractorFalso(), describer)
+
+    assert describer.calls == 2
+    reread = pipeline.ScreenDetection.model_validate_json(path.read_bytes())
+    assert reread.reader_version == READER_VERSION
 
 
 def test_video_sin_extractor_queda_sin_pantalla(data_dir: Path) -> None:

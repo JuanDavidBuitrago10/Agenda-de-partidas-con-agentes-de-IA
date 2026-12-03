@@ -55,7 +55,7 @@ from qa_stories.persistence.embeddings import EmbeddingGenerator
 from qa_stories.persistence.repositories import DbConnection, MeetingRow, SaveSummary
 from qa_stories.preprocessing.audio import BlockLimits, prepare_audio
 from qa_stories.preprocessing.frames import FrameExtractor
-from qa_stories.preprocessing.screen_ocr import screen_events
+from qa_stories.preprocessing.screen_ocr import READER_VERSION, screen_events
 from qa_stories.preprocessing.speakers import (
     NameReader,
     SpeakerSpan,
@@ -288,13 +288,15 @@ def _screen_events(
     path = folder / SCREEN_FILE
     if path.is_file() and not force:
         saved = ScreenDetection.model_validate_json(path.read_bytes())
-        if saved.video_fingerprint == fingerprint:
+        if saved.video_fingerprint == fingerprint and saved.reader_version == READER_VERSION:
             log.info("pantallas reutilizadas", extra={"events": len(saved.events)})
             return saved.events
+        if saved.video_fingerprint == fingerprint:
+            log.info("las reglas de lectura de pantalla cambiaron: se vuelven a leer")
     events = screen_events(video, folder, extractor, describer)
-    content = ScreenDetection(video_fingerprint=fingerprint, events=events).model_dump_json(
-        indent=2
-    )
+    content = ScreenDetection(
+        video_fingerprint=fingerprint, reader_version=READER_VERSION, events=events
+    ).model_dump_json(indent=2)
     _write_atomic(path, content.encode())
     return events
 
@@ -307,6 +309,8 @@ class ScreenDetection(BaseModel):
     """Contents of ``screens.json``."""
 
     video_fingerprint: str
+    # Files written before the field existed read as 1 and are read again.
+    reader_version: int = 1
     events: list[ScreenEvent]
 
 
