@@ -45,7 +45,7 @@ from qa_stories.domain.models import (
     time_to_seconds,
 )
 from qa_stories.preprocessing.frames import ExtractedFrame, FrameExtractor
-from qa_stories.preprocessing.speakers import Gray, video_size
+from qa_stories.preprocessing.speakers import Gray, OcrModel, video_size
 from qa_stories.preprocessing.vision import FrameDescriber
 
 if TYPE_CHECKING:
@@ -197,14 +197,13 @@ class SceneChangeExtractor(FrameExtractor):
 class OcrDescriber(FrameDescriber):
     """Reads a frame's text with RapidOCR. The model loads on first use."""
 
-    def __init__(self) -> None:
+    def __init__(self, model: OcrModel) -> None:
+        self._model = model
         self._ocr: RapidOCR | None = None
 
     def lines(self, image_path: Path) -> list[str]:
         if self._ocr is None:
-            from rapidocr_onnxruntime import RapidOCR
-
-            self._ocr = RapidOCR()
+            self._ocr = self._model.load()
         result: Any
         result, _ = self._ocr(str(image_path))
         boxes = [r for r in (result or []) if float(r[2]) >= MIN_CONFIDENCE]

@@ -132,6 +132,10 @@ class Settings(BaseSettings):
     detect_speakers: bool = _env("DETECTAR_HABLANTES", True)
     # Read the shared screen (titles, story IDs) with local OCR (preprocessing/screen_ocr.py).
     read_screens: bool = _env("LEER_PANTALLA", True)
+    # OCR recognition model (.onnx) and its character dictionary, shared by both readers.
+    # No default (RNF-03); see OcrModel in preprocessing/speakers.py.
+    ocr_model: str | None = _env("MODELO_OCR")
+    ocr_dictionary: str | None = _env("DICCIONARIO_OCR")
 
     # --- QA agent (phase 5) ------------------------------------------------------------------
     qa_temperature: float = _env("TEMPERATURA_QA", 0.0, ge=0, le=2)

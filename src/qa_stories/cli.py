@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from enum import StrEnum
 from logging.handlers import TimedRotatingFileHandler
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -45,7 +46,7 @@ from qa_stories.preprocessing.audio import AudioError, BlockLimits
 from qa_stories.preprocessing.frames import FrameExtractor
 from qa_stories.preprocessing.local_transcription import LocalTranscriber
 from qa_stories.preprocessing.screen_ocr import OcrDescriber, SceneChangeExtractor
-from qa_stories.preprocessing.speakers import NameReader, RapidOcrReader
+from qa_stories.preprocessing.speakers import NameReader, OcrModel, RapidOcrReader
 from qa_stories.preprocessing.timeline import InvalidTimeline
 from qa_stories.preprocessing.transcription import Transcriber
 from qa_stories.preprocessing.vision import FrameDescriber
@@ -182,12 +183,21 @@ def create_screen_reader(config: Settings) -> tuple[FrameExtractor | None, Frame
     """Only place that builds the real screen OCR. Tests replace it."""
     if not config.read_screens:
         return None, None
-    return SceneChangeExtractor(), OcrDescriber()
+    return SceneChangeExtractor(), OcrDescriber(ocr_model(config))
 
 
 def create_speaker_reader(config: Settings) -> NameReader | None:
     """Only place that builds the real OCR reader. Tests replace it."""
-    return RapidOcrReader() if config.detect_speakers else None
+    return RapidOcrReader(ocr_model(config)) if config.detect_speakers else None
+
+
+def ocr_model(config: Settings) -> OcrModel:
+    model = OcrModel(
+        recognizer=Path(config.require("ocr_model")),
+        dictionary=Path(config.require("ocr_dictionary")),
+    )
+    model.check()
+    return model
 
 
 def block_limits(config: Settings) -> BlockLimits:
@@ -215,7 +225,7 @@ def preprocess(
             extractor=create_screen_reader(config)[0],
             describer=create_screen_reader(config)[1],
         )
-    except pipeline.PreprocessingUnavailable as error:
+    except (pipeline.PreprocessingUnavailable, MissingSetting) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     except (

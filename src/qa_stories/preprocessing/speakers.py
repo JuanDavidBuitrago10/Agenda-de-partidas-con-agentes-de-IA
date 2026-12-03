@@ -92,6 +92,37 @@ class NameReader(ABC):
     def read(self, image: Gray) -> str | None: ...
 
 
+class OcrModel(BaseModel):
+    """Recognition model given to RapidOCR (``QA_MODELO_OCR`` and ``QA_DICCIONARIO_OCR``).
+
+    RapidOCR ships a Chinese + English recognizer: browser icons (bookmarks,
+    favicons) came out as look-alike CJK characters ("品", "回") and accents
+    were lost ("Ivan"). A Latin recognizer (PP-OCRv5 latin) has no CJK in its
+    dictionary, reads Spanish, Portuguese and English accents, and was faster
+    on the real meeting. Text detection stays RapidOCR's own: it is
+    language-independent.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    recognizer: Path
+    dictionary: Path
+
+    def check(self) -> None:
+        """Fails early, before the video is read, if a file is missing."""
+        for file in (self.recognizer, self.dictionary):
+            if not file.is_file():
+                raise AudioError(
+                    f"No existe el archivo del modelo OCR {file}. "
+                    "Descárgalo como indica .env.example."
+                )
+
+    def load(self) -> "RapidOCR":
+        from rapidocr_onnxruntime import RapidOCR
+
+        return RapidOCR(rec_model_path=str(self.recognizer), rec_keys_path=str(self.dictionary))
+
+
 class RapidOcrReader(NameReader):
     """RapidOCR (ONNX): small, local, no GPU. The model loads on first use.
 
@@ -101,16 +132,15 @@ class RapidOcrReader(NameReader):
     words merged).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, model: OcrModel) -> None:
+        self._model = model
         self._ocr: RapidOCR | None = None
 
     def read(self, image: Gray) -> str | None:
         import cv2
 
         if self._ocr is None:
-            from rapidocr_onnxruntime import RapidOCR
-
-            self._ocr = RapidOCR()
+            self._ocr = self._model.load()
         big = cv2.resize(image, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
         padded = cv2.copyMakeBorder(big, 16, 16, 16, 16, cv2.BORDER_REPLICATE)
         result: Any
