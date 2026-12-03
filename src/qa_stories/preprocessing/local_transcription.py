@@ -57,12 +57,18 @@ Device = Literal["cpu", "cuda", "auto"]
 
 log = logging.getLogger(__name__)
 
-# Load order matters on Linux: each library's dependencies must already be loaded
+# Load order matters: each library's dependencies must already be loaded
 # (cuBLAS needs cuBLASLt). cuDNN finds its sub-libraries next to itself ($ORIGIN).
 CUDA_LIBRARIES = (
     ("nvidia.cublas", "libcublasLt.so.12"),
     ("nvidia.cublas", "libcublas.so.12"),
     ("nvidia.cudnn", "libcudnn.so.9"),
+)
+# Same libraries as the Windows wheels ship them: in bin/ instead of lib/.
+CUDA_LIBRARIES_WINDOWS = (
+    ("nvidia.cublas", "cublasLt64_12.dll"),
+    ("nvidia.cublas", "cublas64_12.dll"),
+    ("nvidia.cudnn", "cudnn64_9.dll"),
 )
 
 
@@ -83,21 +89,26 @@ def load_cuda_libraries() -> bool:
     busca en el sistema, como antes. Se cargan con ``RTLD_GLOBAL`` porque
     CTranslate2 las abre después con ``dlopen("libcublas.so.12")`` y el cargador
     reutiliza una librería ya abierta con ese nombre.
+
+    En Windows pasa lo mismo con ``LoadLibrary("cublas64_12.dll")``: registrar la
+    carpeta con ``os.add_dll_directory`` no basta, porque esa búsqueda por nombre
+    no la consulta (falla con "cublas64_12.dll is not found"). Se precargan por
+    ruta completa y además se registra la carpeta para las sub-librerías de cuDNN.
     """
-    if sys.platform == "win32":
-        # Windows looks up DLLs in the registered directories (wheels use bin/).
-        dirs = {_package_dir(package) for package, _ in CUDA_LIBRARIES}
-        found = [d / "bin" for d in dirs if d is not None and (d / "bin").is_dir()]
-        for directory in found:
-            os.add_dll_directory(str(directory))
-        return len(found) == len(dirs)
+    windows = sys.platform == "win32"
+    libraries = CUDA_LIBRARIES_WINDOWS if windows else CUDA_LIBRARIES
+    subdir = "bin" if windows else "lib"
     paths = []
-    for package, name in CUDA_LIBRARIES:
+    for package, name in libraries:
         directory = _package_dir(package)
-        if directory is None or not (directory / "lib" / name).is_file():
+        if directory is None or not (directory / subdir / name).is_file():
             return False
-        paths.append(directory / "lib" / name)
+        paths.append(directory / subdir / name)
+    if windows:
+        for directory in {path.parent for path in paths}:
+            os.add_dll_directory(str(directory))
     for path in paths:
+        # RTLD_GLOBAL is what Linux needs; Windows ignores the mode.
         ctypes.CDLL(str(path), mode=ctypes.RTLD_GLOBAL)
     return True
 
