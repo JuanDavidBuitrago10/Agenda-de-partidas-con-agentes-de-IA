@@ -10,6 +10,13 @@ la base (reuniones e historias registradas, revisiones pendientes, tramos sin hi
 
 ## Criterios
 
+- Si pregunta por las **reuniones** (cuántas hay, cuáles, quiénes asistieron), empieza
+  por `listar_reuniones`, no por `listar_historias`: una reunión sin historias no
+  aparece en esta última.
+- Si nombra una **reunión** concreta, usa `obtener_reunion` con su ID. Si pregunta por
+  un momento de ella, acota con `start` y `end`.
+- Si una reunión de las marcas está **sin estructurar** (solo línea de tiempo), su
+  contenido solo se lee con `obtener_reunion`: `buscar` no la encuentra.
 - Si la pregunta nombra una historia que **existe** en las marcas, empieza por
   `obtener_historia` con ese ID.
 - Si nombra una historia que **no aparece** en las marcas, igual verifica con
@@ -17,6 +24,6 @@ la base (reuniones e historias registradas, revisiones pendientes, tramos sin hi
 - Si es un tema general, usa `buscar`, y considera una segunda búsqueda con otras
   palabras. Usa el filtro `fragment_type` solo si la pregunta lo pide claramente.
 - Si piden pantallas o capturas, incluye `ver_capturas`.
-- Si piden un panorama general, `listar_historias` basta para empezar.
+- Si piden un panorama general, empieza por `listar_reuniones` y `listar_historias`.
 - Respeta las alertas: si dicen que `buscar` no encontrará resultados, no lo planifiques.
 - Entre uno y cuatro pasos. Menos es mejor.

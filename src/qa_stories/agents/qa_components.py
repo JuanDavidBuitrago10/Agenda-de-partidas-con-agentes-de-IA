@@ -68,7 +68,14 @@ PROMPTS_DIR = Path(__file__).parent / "prompts"
 QA_PROMPT_PATH = PROMPTS_DIR / "qa.md"
 PLAN_PROMPT_PATH = PROMPTS_DIR / "planner.md"
 
-ToolName = Literal["listar_historias", "obtener_historia", "buscar", "ver_capturas"]
+ToolName = Literal[
+    "listar_reuniones",
+    "obtener_reunion",
+    "listar_historias",
+    "obtener_historia",
+    "buscar",
+    "ver_capturas",
+]
 
 _TYPE_HINTS: dict[str, re.Pattern[str]] = {
     "screen": re.compile(r"pantalla|mostr|captura|vista|se ve", re.IGNORECASE),
@@ -143,6 +150,7 @@ def _turn_rounds(messages: list[AnyMessage]) -> int:
 def summarize_marks(marks: EnvironmentMarks) -> str:
     lines = [
         f"- Reunión {r.id} ({r.meeting_date}): historias {', '.join(r.stories) or 'ninguna'}"
+        + (" [sin estructurar: solo línea de tiempo]" if r.status == "timeline_only" else "")
         for r in marks.meetings
     ]
     lines += [
@@ -266,6 +274,11 @@ class Coordinate(AgentMiddleware[QaState, Any]):
                 f"Los fragmentos se indexaron con {', '.join(marks.embedding_models)} y la "
                 f"búsqueda usa {self._embedding_model_name}: `buscar` no encontrará resultados. "
                 "Usa listar_historias y obtener_historia."
+            )
+        if pending := [r.id for r in marks.meetings if r.status == "timeline_only"]:
+            alerts.append(
+                f"Reuniones sin estructurar (solo línea de tiempo): {', '.join(pending)}. "
+                "No tienen historias y `buscar` no las encuentra: usa obtener_reunion."
             )
         if any(h.in_review for h in marks.stories):
             alerts.append("Hay historias con registros marcados para revisión.")

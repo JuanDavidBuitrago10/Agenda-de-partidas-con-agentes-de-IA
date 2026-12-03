@@ -15,7 +15,13 @@ from tests.unit.fake_clients import ScriptedModel, pedir
 
 from qa_stories.agents import qa, qa_components, qa_tools
 from qa_stories.agents.client import ModelError
-from qa_stories.agents.qa_tools import ListStoriesArgs, SearchArgs, StoryArgs
+from qa_stories.agents.qa_tools import (
+    ListMeetingsArgs,
+    ListStoriesArgs,
+    MeetingArgs,
+    SearchArgs,
+    StoryArgs,
+)
 from qa_stories.persistence.repositories import (
     ConversationMessage,
     EnvironmentMarks,
@@ -56,6 +62,16 @@ def herramientas_falsas(ejecutadas: list[tuple[str, dict[str, Any]]]) -> list[Ba
             ToolUse(name=name, arguments=data, results=1),
         )
 
+    @tool("listar_reuniones", args_schema=ListMeetingsArgs, response_format="content_and_artifact")
+    def list_meetings() -> tuple[str, ToolUse]:
+        """Lista reuniones."""
+        return respond("listar_reuniones", ListMeetingsArgs())
+
+    @tool("obtener_reunion", args_schema=MeetingArgs, response_format="content_and_artifact")
+    def get_meeting(meeting_id: str, limit: int = 60, **tramo: Any) -> tuple[str, ToolUse]:
+        """Obtiene una reunión."""
+        return respond("obtener_reunion", MeetingArgs(meeting_id=meeting_id, limit=limit, **tramo))
+
     @tool("listar_historias", args_schema=ListStoriesArgs, response_format="content_and_artifact")
     def list_stories() -> tuple[str, ToolUse]:
         """Lista historias."""
@@ -76,7 +92,7 @@ def herramientas_falsas(ejecutadas: list[tuple[str, dict[str, Any]]]) -> list[Ba
         """Capturas."""
         return respond("ver_capturas", StoryArgs(story_id=story_id))
 
-    return [list_stories, get_story, search, view_screenshots]
+    return [list_meetings, get_meeting, list_stories, get_story, search, view_screenshots]
 
 
 @contextmanager
@@ -242,6 +258,51 @@ def test_el_prompt_lleva_objetivo_plan_y_alertas() -> None:
     assert model.plans_requested == 1
 
 
+def test_coordinate_avisa_de_reuniones_sin_estructurar() -> None:
+    sin_estructurar = MeetingSummary(
+        id="vid-1",
+        meeting_date=date(2026, 1, 6),
+        participants=[],
+        processed_at=None,
+        stories=[],
+        has_video=True,
+        voice_events=40,
+    )
+    lector = marks()
+    lector.meetings.append(sin_estructurar)
+    model = ScriptedModel("Ok.")
+    correr(model, lector=lector)
+    sistema = str(model.llamadas[0][0].content)
+    assert "Reuniones sin estructurar (solo línea de tiempo): vid-1" in sistema
+    assert "obtener_reunion" in sistema
+    assert "vid-1 (2026-01-06): historias ninguna [sin estructurar" in (
+        qa_components.summarize_marks(lector)
+    )
+
+
+@pytest.mark.parametrize(
+    ("conteos", "esperado"),
+    [
+        ({"stories": ["HU-7"], "chunks": 9}, "structured"),
+        ({"stories": [], "chunks": 3}, "structured"),  # todo quedó sin asignar
+        ({"stories": [], "voice_events": 5}, "timeline_only"),
+        ({"stories": [], "screen_events": 2}, "timeline_only"),
+        ({"stories": []}, "empty"),
+    ],
+)
+def test_estado_de_una_reunion(conteos: dict[str, Any], esperado: str) -> None:
+    reunion = MeetingSummary(
+        id="r",
+        meeting_date=date(2026, 1, 1),
+        participants=[],
+        processed_at=None,
+        has_video=False,
+        **conteos,
+    )
+    assert reunion.status == esperado
+    assert reunion.model_dump()["status"] == esperado
+
+
 def test_el_plan_ve_la_percepcion_y_las_marcas() -> None:
     model = ScriptedModel("Ok.")
     agent = qa.build_agent(model, herramientas_falsas([]), sin_base, "emb-1", 6, marks_reader=marks)
@@ -262,6 +323,15 @@ def test_un_plan_invalido_no_detiene_al_agente() -> None:
     end = events[-1]
     assert isinstance(end, qa.EndEvent) and end.text == "Ok."
     assert "Plan sugerido" not in str(model.llamadas[0][0].content)
+
+
+def test_ejecuta_obtener_reunion_con_su_tramo() -> None:
+    ejecutadas: list[tuple[str, dict[str, Any]]] = []
+    llamada = pedir("obtener_reunion", {"meeting_id": "r1", "start": "00:10:00"})
+    correr(ScriptedModel([llamada], "Listo."), ejecutadas, question="¿Qué se dijo en r1?")
+    assert ejecutadas == [
+        ("obtener_reunion", {"meeting_id": "r1", "start": "00:10:00", "limit": 60})
+    ]
 
 
 def test_la_percepcion_resume_lo_observado() -> None:

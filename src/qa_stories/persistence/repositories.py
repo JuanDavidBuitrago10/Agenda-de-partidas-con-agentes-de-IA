@@ -26,10 +26,12 @@ from typing import Any, Literal
 
 import psycopg
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter, computed_field
 
 from qa_stories.domain.models import (
+    Event,
     ScreenEvent,
+    Segment,
     StoryRecord,
     Time,
     Timeline,
@@ -375,6 +377,9 @@ class Screenshot(BaseModel):
     description: str | None
 
 
+MeetingStatus = Literal["structured", "timeline_only", "empty"]
+
+
 class MeetingSummary(BaseModel):
     id: str
     meeting_date: date
@@ -382,6 +387,39 @@ class MeetingSummary(BaseModel):
     processed_at: datetime | None
     stories: list[str]
     has_video: bool
+    voice_events: int = 0
+    screen_events: int = 0
+    chunks: int = 0
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def status(self) -> MeetingStatus:
+        """Hasta dónde llegó el pipeline con la reunión.
+
+        ``timeline_only``: se preprocesó (hay eventos) pero no se estructuró ni se
+        indexó, así que no tiene historias y ``buscar`` no la encuentra.
+        """
+        if self.chunks or self.stories:
+            return "structured"
+        if self.voice_events or self.screen_events:
+            return "timeline_only"
+        return "empty"
+
+
+class MeetingStory(BaseModel):
+    """Una historia tal como se trató en una reunión concreta."""
+
+    story_id: str
+    title: str
+    needs_review: bool
+    segments: list[Segment]
+    summary: str
+
+
+class UnassignedChunk(BaseModel):
+    start_minute: Time | None
+    end_minute: Time | None
+    text: str
 
 
 def list_stories(connection: DbConnection) -> list[StorySummary]:
@@ -447,17 +485,27 @@ def get_screenshots(connection: DbConnection, story_id: str) -> list[Screenshot]
     ]
 
 
-def list_meetings(connection: DbConnection) -> list[MeetingSummary]:
+def list_meetings(connection: DbConnection, meeting_id: str | None = None) -> list[MeetingSummary]:
+    """Reuniones con sus historias y cuánto contenido guardó el pipeline de cada una.
+
+    Los conteos de eventos y fragmentos son los que distinguen una reunión
+    estructurada de una que solo tiene línea de tiempo (ver ``MeetingSummary.status``).
+    """
     rows = connection.execute(
         """
         SELECT m.id, m.meeting_date, m.participants, m.processed_at,
                coalesce(array_agg(r.story_id ORDER BY r.story_id)
                         FILTER (WHERE r.story_id IS NOT NULL), '{}'),
-               m.video_path IS NOT NULL
+               m.video_path IS NOT NULL,
+               (SELECT count(*) FROM events e WHERE e.meeting_id = m.id AND e.type = 'voice'),
+               (SELECT count(*) FROM events e WHERE e.meeting_id = m.id AND e.type = 'screen'),
+               (SELECT count(*) FROM chunks c WHERE c.meeting_id = m.id)
         FROM meetings m LEFT JOIN story_records r ON r.meeting_id = m.id
+        WHERE %(id)s::text IS NULL OR m.id = %(id)s
         GROUP BY m.id
         ORDER BY m.meeting_date DESC, m.id
-        """
+        """,
+        {"id": meeting_id},
     ).fetchall()
     return [
         MeetingSummary(
@@ -467,9 +515,83 @@ def list_meetings(connection: DbConnection) -> list[MeetingSummary]:
             processed_at=f[3],
             stories=f[4],
             has_video=f[5],
+            voice_events=f[6],
+            screen_events=f[7],
+            chunks=f[8],
         )
         for f in rows
     ]
+
+
+def get_meeting(connection: DbConnection, meeting_id: str) -> MeetingSummary | None:
+    found = list_meetings(connection, meeting_id)
+    return found[0] if found else None
+
+
+def meeting_stories(connection: DbConnection, meeting_id: str) -> list[MeetingStory]:
+    """Historias tratadas en una reunión, en el orden en que empezaron."""
+    rows = connection.execute(
+        """
+        SELECT r.story_id, h.title, r.needs_review, r.data
+        FROM story_records r JOIN stories h ON h.id = r.story_id
+        WHERE r.meeting_id = %s
+        """,
+        (meeting_id,),
+    ).fetchall()
+    stories = []
+    for f in rows:
+        record = StoryRecord.model_validate(f[3])
+        stories.append(
+            MeetingStory(
+                story_id=f[0],
+                title=f[1],
+                needs_review=f[2],
+                segments=record.segments,
+                summary=record.summary,
+            )
+        )
+    return sorted(stories, key=lambda h: min(time_to_seconds(s.start) for s in h.segments))
+
+
+def meeting_unassigned(connection: DbConnection, meeting_id: str) -> list[UnassignedChunk]:
+    """Tramos que el estructurador no asignó a ninguna historia (quedan en ``chunks``)."""
+    rows = connection.execute(
+        """
+        SELECT start_minute, end_minute, text FROM chunks
+        WHERE meeting_id = %s AND type = 'record' AND story_id IS NULL
+        ORDER BY start_minute
+        """,
+        (meeting_id,),
+    ).fetchall()
+    return [
+        UnassignedChunk(start_minute=_to_time(f[0]), end_minute=_to_time(f[1]), text=f[2])
+        for f in rows
+    ]
+
+
+_EVENT = TypeAdapter[VoiceEvent | ScreenEvent](Event)
+
+
+def meeting_events(
+    connection: DbConnection,
+    meeting_id: str,
+    start: str | None = None,
+    end: str | None = None,
+    limit: int = 60,
+) -> list[VoiceEvent | ScreenEvent]:
+    """Eventos de la línea de tiempo en ``[start, end]``, en orden; a lo sumo ``limit``."""
+    rows = connection.execute(
+        """
+        SELECT data FROM events
+        WHERE meeting_id = %(id)s
+          AND (%(start)s::interval IS NULL OR t >= %(start)s::interval)
+          AND (%(end)s::interval IS NULL OR t <= %(end)s::interval)
+        ORDER BY t, type DESC
+        LIMIT %(limit)s
+        """,
+        {"id": meeting_id, "start": _interval(start), "end": _interval(end), "limit": limit},
+    ).fetchall()
+    return [_EVENT.validate_python(f[0]) for f in rows]
 
 
 class EnvironmentMarks(BaseModel):

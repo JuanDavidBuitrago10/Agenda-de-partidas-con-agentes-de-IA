@@ -39,7 +39,7 @@ from typing import Any, Literal
 from langchain_core.tools import BaseTool, tool
 from pydantic import BaseModel, ConfigDict, Field
 
-from qa_stories.domain.models import STORY_ID_PATTERN
+from qa_stories.domain.models import STORY_ID_PATTERN, TIME_PATTERN
 from qa_stories.persistence import repositories
 from qa_stories.persistence.embeddings import EmbeddingGenerator
 from qa_stories.persistence.repositories import DbConnection, EnvironmentMarks, ToolUse
@@ -89,7 +89,37 @@ class SearchArgs(_Args):
     limit: int = Field(default=8, ge=1, le=20)
 
 
-TOOL_NAMES = ("listar_historias", "obtener_historia", "buscar", "ver_capturas")
+class ListMeetingsArgs(_Args):
+    pass
+
+
+class MeetingArgs(_Args):
+    meeting_id: str = Field(
+        min_length=1,
+        max_length=100,
+        description="ID de la reunión, tal como lo da listar_reuniones",
+    )
+    start: str | None = Field(
+        default=None,
+        pattern=TIME_PATTERN,
+        description="Leer la línea de tiempo desde este minuto (hh:mm:ss)",
+    )
+    end: str | None = Field(
+        default=None,
+        pattern=TIME_PATTERN,
+        description="Leer la línea de tiempo hasta este minuto (hh:mm:ss)",
+    )
+    limit: int = Field(default=60, ge=1, le=200, description="Máximo de eventos a devolver")
+
+
+TOOL_NAMES = (
+    "listar_reuniones",
+    "obtener_reunion",
+    "listar_historias",
+    "obtener_historia",
+    "buscar",
+    "ver_capturas",
+)
 
 ToolResult = tuple[str, ToolUse]
 
@@ -104,9 +134,10 @@ def in_read_only[T](factory: ConnectionFactory, query: Callable[[DbConnection], 
         return query(connection)
 
 
-def _result(name: str, arguments: _Args, data: Any) -> ToolResult:
-    count = len(data) if isinstance(data, list) else None
-    if isinstance(data, dict) and "registros" in data:
+def _result(name: str, arguments: _Args, data: Any, count: int | None = None) -> ToolResult:
+    if count is None and isinstance(data, list):
+        count = len(data)
+    if count is None and isinstance(data, dict) and "registros" in data:
         count = len(data["registros"])
     return (
         json.dumps(data, ensure_ascii=False, default=str),
@@ -127,7 +158,71 @@ def read_marks(factory: ConnectionFactory) -> EnvironmentMarks:
 
 
 def create_tools(factory: ConnectionFactory, embeddings: EmbeddingGenerator) -> list[BaseTool]:
-    """Las cuatro herramientas, ligadas a una fuente de conexiones y a los embeddings."""
+    """Las seis herramientas, ligadas a una fuente de conexiones y a los embeddings."""
+
+    @tool(
+        "listar_reuniones",
+        args_schema=ListMeetingsArgs,
+        response_format="content_and_artifact",
+    )
+    def list_meetings() -> ToolResult:
+        """Lista todas las reuniones registradas, de la más reciente a la más antigua: fecha,
+        participantes, historias tratadas, cuántos eventos de voz y pantalla y cuántos
+        fragmentos indexados tiene, y su estado (status): structured (estructurada e
+        indexada), timeline_only (solo línea de tiempo: sin historias y `buscar` no la
+        encuentra) o empty."""
+        data = in_read_only(
+            factory,
+            lambda c: [r.model_dump(mode="json") for r in repositories.list_meetings(c)],
+        )
+        return _result("listar_reuniones", ListMeetingsArgs(), data)
+
+    @tool("obtener_reunion", args_schema=MeetingArgs, response_format="content_and_artifact")
+    def get_meeting(
+        meeting_id: str, start: str | None = None, end: str | None = None, limit: int = 60
+    ) -> ToolResult:
+        """Devuelve el detalle de una reunión: su resumen y estado, las historias tratadas
+        con sus segmentos y resumen, los tramos sin historia, y su línea de tiempo (lo
+        dicho y lo mostrado, con minuto) entre `start` y `end`. Si la línea de tiempo
+        queda cortada, `next_start` dice desde qué minuto seguir leyendo. Sirve también
+        para reuniones sin estructurar, donde `buscar` no encuentra nada."""
+        args = MeetingArgs(meeting_id=meeting_id, start=start, end=end, limit=limit)
+
+        def query(c: DbConnection) -> dict[str, Any]:
+            meeting = repositories.get_meeting(c, args.meeting_id)
+            if meeting is None:
+                return {
+                    "meeting_id": args.meeting_id,
+                    "note": "Esa reunión no está registrada. Usa listar_reuniones.",
+                }
+            # Se pide uno de más para saber si la línea de tiempo quedó cortada.
+            events = repositories.meeting_events(
+                c, args.meeting_id, args.start, args.end, args.limit + 1
+            )
+            data: dict[str, Any] = {
+                "meeting": meeting.model_dump(mode="json"),
+                "stories": [
+                    h.model_dump(mode="json")
+                    for h in repositories.meeting_stories(c, args.meeting_id)
+                ],
+                "unassigned_spans": [
+                    t.model_dump(mode="json")
+                    for t in repositories.meeting_unassigned(c, args.meeting_id)
+                ],
+                "events": [e.model_dump(mode="json") for e in events[: args.limit]],
+                "truncated": len(events) > args.limit,
+            }
+            if data["truncated"]:
+                data["next_start"] = events[args.limit].t
+            if meeting.status == "timeline_only":
+                data["note"] = (
+                    "Reunión sin estructurar: no tiene historias asignadas ni fragmentos "
+                    "indexados; solo su línea de tiempo."
+                )
+            return data
+
+        data = in_read_only(factory, query)
+        return _result("obtener_reunion", args, data, count=len(data.get("events", [])))
 
     @tool(
         "listar_historias",
@@ -202,4 +297,4 @@ def create_tools(factory: ConnectionFactory, embeddings: EmbeddingGenerator) -> 
         )
         return _result("ver_capturas", args, [c.model_dump(mode="json") for c in screenshots])
 
-    return [list_stories, get_story, search, view_screenshots]
+    return [list_meetings, get_meeting, list_stories, get_story, search, view_screenshots]
