@@ -111,6 +111,61 @@ def test_los_intentos_son_configurables(timeline: Timeline) -> None:
         correr(timeline, ScriptedModel("nada"), max_attempts=1)
 
 
+def _with_extra_field() -> str:
+    output = reference_output()
+    output["stories"][0]["expected_behavior_note"] = "campo fuera del contrato"
+    return json.dumps(output, ensure_ascii=False)
+
+
+def test_retries_when_a_record_breaks_the_contract(timeline: Timeline) -> None:
+    model = ScriptedModel(_with_extra_field(), JSON_VALIDO)
+    output = correr(timeline, model)
+    assert output.attempts == 2
+    assert json.loads(output.json_text) == reference_output()
+    # The retry shows the model its answer and the exact error, so the model fixes it.
+    reintento = model.llamadas[1]
+    assert isinstance(reintento[-2], AIMessage)
+    feedback = str(reintento[-1].content)
+    assert "stories[0] (HU-18)" in feedback
+    assert "expected_behavior_note" in feedback
+
+
+def test_retries_when_a_record_breaks_a_validation_rule(timeline: Timeline) -> None:
+    output = reference_output()
+    output["stories"][0]["test_cases"][0]["minute"] = "00:00:01"
+    model = ScriptedModel(json.dumps(output), JSON_VALIDO)
+    assert correr(timeline, model).attempts == 2
+    assert "00:00:01" in str(model.llamadas[1][-1].content)
+
+
+def test_retries_when_the_root_shape_is_wrong(timeline: Timeline) -> None:
+    model = ScriptedModel('{"stories": []}', JSON_VALIDO)
+    assert correr(timeline, model).attempts == 2
+
+
+def test_returns_the_last_answer_when_still_invalid(timeline: Timeline) -> None:
+    # The code never fixes the answer: it is returned as is and the pipeline rejects it.
+    model = ScriptedModel(_with_extra_field(), _with_extra_field())
+    output = correr(timeline, model)
+    assert output.attempts == 2
+    assert output.json_text == _with_extra_field()
+    assert len(model.llamadas) == 2  # no third attempt
+
+
+def test_valid_answer_is_not_retried(timeline: Timeline) -> None:
+    model = ScriptedModel(JSON_VALIDO, JSON_VALIDO)
+    assert correr(timeline, model).attempts == 1
+    assert len(model.llamadas) == 1
+
+
+def test_output_problems_lists_every_reason(timeline: Timeline) -> None:
+    assert structurer.output_problems(JSON_VALIDO, timeline) == []
+    problems = structurer.output_problems(_with_extra_field(), timeline)
+    assert problems == [
+        "stories[0] (HU-18): expected_behavior_note: Extra inputs are not permitted"
+    ]
+
+
 def test_reintenta_fallos_transitorios_del_proveedor(timeline: Timeline) -> None:
     model = ScriptedModel(_caida(), JSON_VALIDO)
     output = structurer.structure(timeline, model, 2, max_llm_retries=1)

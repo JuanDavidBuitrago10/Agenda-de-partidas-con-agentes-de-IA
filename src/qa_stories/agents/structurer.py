@@ -11,15 +11,19 @@ Frontera agente / código, en concreto:
 
 - **El modelo decide**: qué historia se discute en cada tramo, qué es un caso
   de prueba, cuánta confianza tiene.
-- **El código ejecuta y verifica**: este módulo solo arma la conversación y
-  comprueba que la respuesta sea JSON. Las reglas de negocio (RF-08) viven en
-  ``dominio/validacion.py``, y guardar es trabajo de la persistencia.
+- **El código ejecuta y verifica**: este módulo arma la conversación,
+  comprueba que la respuesta sea JSON y la pasa por las reglas de RF-08
+  (``domain/validation.py``). Guardar es trabajo de la persistencia.
 
 Dos clases de reintento, ambas reglas fijas del código:
 
-- **JSON inválido (RF-08)**: se le muestra el error al modelo y se pide una
-  corrección, hasta ``QA_MAX_INTENTOS_ESTRUCTURADOR`` intentos en total. Si
-  sigue fallando, ``RespuestaNoJson`` con un mensaje claro.
+- **Respuesta inválida (RF-08)**: si no es JSON, o si algún registro no cumple
+  el contrato o las reglas (un campo inventado, un minuto que no existe), se le
+  muestran los errores al modelo y se le pide la respuesta completa de nuevo,
+  hasta ``QA_MAX_INTENTOS_ESTRUCTURADOR`` intentos en total (compartidos). Es el
+  modelo quien corrige, nunca el código: si el último intento aún trae registros
+  inválidos, se devuelve tal cual y el pipeline los rechaza y reporta. Si nunca
+  llega JSON, ``NonJsonResponse`` con un mensaje claro.
 - **Fallo transitorio del proveedor**: ``with_retry`` con espera exponencial,
   hasta ``QA_MAX_REINTENTOS_LLM`` reintentos. Si se agotan, ``ErrorDelModelo``.
 
@@ -28,6 +32,7 @@ Toda la estructuración queda como **una sola traza** en LangSmith
 """
 
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any
@@ -45,6 +50,9 @@ from qa_stories.agents.client import (
     UsageRecorder,
 )
 from qa_stories.domain.models import KnownStory, StructurerOutput, Timeline
+from qa_stories.domain.validation import InvalidOutput, validate_output
+
+log = logging.getLogger(__name__)
 
 AGENT_NAME = "structurer"
 PROMPT_PATH = Path(__file__).parent / "prompts" / "structurer.md"
@@ -59,7 +67,11 @@ class NonJsonResponse(RuntimeError):
 
 
 class RawStructurerOutput(BaseModel):
-    """Lo que devuelve el agente: JSON sintácticamente válido, **aún sin validar**."""
+    """Lo que devuelve el agente: JSON sintácticamente válido.
+
+    Ya pasó por la validación para decidir si reintentar, pero el pipeline la
+    vuelve a correr: lo que entra al sistema lo decide el pipeline, no el agente.
+    """
 
     json_text: str
     attempts: int
@@ -82,6 +94,23 @@ def extract_json(text: str) -> str:
     candidate = found_match.group(1) if found_match else text.strip()
     json.loads(candidate)  # lanza json.JSONDecodeError (subclase de ValueError)
     return candidate
+
+
+def output_problems(
+    json_text: str, timeline: Timeline, known_stories: list[KnownStory] | None = None
+) -> list[str]:
+    """Errores de RF-08 en una respuesta JSON, listos para mostrárselos al modelo."""
+    try:
+        validation = validate_output(
+            json_text, timeline, frozenset(s.story_id for s in known_stories or [])
+        )
+    except InvalidOutput as error:
+        return [str(error)]
+    return [
+        f"{r.section}[{r.index}]" + (f" ({r.story_id})" if r.story_id else "") + f": {reason}"
+        for r in validation.rejected
+        for reason in r.reasons
+    ]
 
 
 def _text(reply: BaseMessage) -> str:
@@ -138,20 +167,31 @@ def structure(
         if not text.strip():
             raise ModelError("El modelo del estructurador devolvió una respuesta vacía")
         try:
-            return RawStructurerOutput(
-                json_text=extract_json(text), attempts=attempt, usage=record.usages
-            )
+            json_text = extract_json(text)
         except ValueError as error:
             last_error = str(error)
-            messages += [
-                AIMessage(content=text),
-                HumanMessage(
-                    content=(
-                        f"Tu respuesta no es JSON válido ({last_error}). Responde de nuevo "
-                        "solo con el objeto JSON, sin texto adicional."
-                    )
-                ),
-            ]
+            feedback = (
+                f"Tu respuesta no es JSON válido ({last_error}). Responde de nuevo "
+                "solo con el objeto JSON, sin texto adicional."
+            )
+        else:
+            problems = output_problems(json_text, timeline, known_stories)
+            if not problems or attempt == max_attempts:
+                return RawStructurerOutput(
+                    json_text=json_text, attempts=attempt, usage=record.usages
+                )
+            log.warning(
+                "respuesta del estructurador con registros inválidos: se reintenta",
+                extra={"attempt": attempt, "problems": len(problems)},
+            )
+            feedback = (
+                "Tu respuesta no cumple el esquema o las reglas. Errores:\n"
+                + "\n".join(f"- {p}" for p in problems)
+                + "\n\nResponde de nuevo con el objeto JSON completo (todas las historias "
+                "y tramos, no solo los corregidos), sin campos fuera del esquema y sin "
+                "texto adicional."
+            )
+        messages += [AIMessage(content=text), HumanMessage(content=feedback)]
 
     raise NonJsonResponse(
         f"El estructurador no devolvió JSON válido después de {max_attempts} intentos. "
