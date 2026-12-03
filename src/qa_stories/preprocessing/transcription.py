@@ -27,6 +27,7 @@ Si un segmento cruza el corte y trae tiempos por palabra, se parte por palabras
 """
 
 import logging
+import re
 import time
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -144,6 +145,51 @@ def merge_blocks(
     return merged
 
 
+# Whisper's failure mode on hard audio is repetition: "No, no, no, no..." or the
+# same short phrase over and over. Seen on a real meeting; such text is not
+# what was said, so it is dropped and the stretch stays an honest gap.
+MIN_WORDS_TO_JUDGE = 6
+MIN_DISTINCT_SHARE = 0.35
+MAX_SAME_IN_A_ROW = 2
+_WORD = re.compile(r"\w+", re.UNICODE)
+
+
+def _words(text: str) -> list[str]:
+    return [w.casefold() for w in _WORD.findall(text)]
+
+
+def is_degenerate(text: str) -> bool:
+    """A phrase made of a few words repeated many times ("no, no, no, no...")."""
+    words = _words(text)
+    return len(words) >= MIN_WORDS_TO_JUDGE and len(set(words)) / len(words) < MIN_DISTINCT_SHARE
+
+
+def drop_degenerate(segments: list[TranscribedSegment]) -> list[TranscribedSegment]:
+    """Removes looped phrases and runs of the same phrase (keeps the first of a run).
+
+    Two equal phrases in a row ("Sí." "Sí.") are normal speech and stay; three
+    or more is a loop.
+    """
+    kept: list[TranscribedSegment] = []
+    run: list[TranscribedSegment] = []
+
+    def flush() -> None:
+        kept.extend(run if len(run) <= MAX_SAME_IN_A_ROW else run[:1])
+        run.clear()
+
+    for segment in segments:
+        if is_degenerate(segment.text):
+            continue
+        if run and _words(run[-1].text) != _words(segment.text):
+            flush()
+        run.append(segment)
+    flush()
+    dropped = len(segments) - len(kept)
+    if dropped:
+        log.info("frases repetitivas descartadas", extra={"dropped": dropped})
+    return kept
+
+
 def to_voice_events(segments: list[TranscribedSegment]) -> list[VoiceEvent]:
     """``EventoVoz`` por segmento con texto. Whisper no identifica a quien habla.
 
@@ -178,4 +224,4 @@ def transcribe_blocks(blocks: list[AudioBlock], transcriber: Transcriber) -> lis
             },
         )
         transcribed.append((block, segments))
-    return to_voice_events(merge_blocks(transcribed))
+    return to_voice_events(drop_degenerate(merge_blocks(transcribed)))

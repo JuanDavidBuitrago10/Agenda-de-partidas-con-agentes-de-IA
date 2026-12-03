@@ -7,6 +7,10 @@ devuelve segmentos fijos por archivo.
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import pytest
 
 from qa_stories.domain.models import VoiceEvent
 from qa_stories.preprocessing.audio import AudioBlock
@@ -16,6 +20,8 @@ from qa_stories.preprocessing.transcription import (
     TranscribedSegment,
     Transcriber,
     Word,
+    drop_degenerate,
+    is_degenerate,
     merge_blocks,
     to_voice_events,
     transcribe_blocks,
@@ -226,3 +232,79 @@ def test_transcriptor_local_no_carga_el_modelo_al_crearse() -> None:
 
     assert transcriber.model == "small"
     assert transcriber._whisper is None
+
+
+# --- Repetition loops (seen on a real meeting) ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("No, no, no, no, no, no, no, no, no, no", True),
+        ("que le pico a la gente, que le pico a la gente, que le pico a la gente", True),
+        ("Sí.", False),
+        ("Podemos lanzar el sincronismo y esperar y ver que la reserva ya no está", False),
+    ],
+)
+def test_is_degenerate(text: str, expected: bool) -> None:
+    assert is_degenerate(text) == expected
+
+
+def test_drop_degenerate_removes_loops_and_long_runs_but_keeps_pairs() -> None:
+    segments = [
+        secs(0, 1, "Sí."),
+        secs(1, 2, "Sí."),  # two in a row: normal
+        secs(2, 3, "No, no, no, no, no, no, no, no"),
+        secs(3, 4, "User Services Search App"),
+        secs(4, 5, "User Services Search App"),
+        secs(5, 6, "user services search app"),
+        secs(6, 7, "Listo, probemos el endpoint."),
+    ]
+
+    kept = drop_degenerate(segments)
+
+    assert [s.text for s in kept] == [
+        "Sí.",
+        "Sí.",
+        "User Services Search App",
+        "Listo, probemos el endpoint.",
+    ]
+
+
+# --- Whisper windows --------------------------------------------------------------------
+
+
+class RecordingWhisper:
+    """Stands in for WhisperModel: one phrase per window, 10 s in (past the overlap)."""
+
+    def __init__(self) -> None:
+        self.lengths: list[float] = []
+        self.options: list[dict[str, object]] = []
+
+    def transcribe(self, samples: Any, **options: object) -> tuple[list[Any], None]:
+        self.lengths.append(len(samples) / 16_000)
+        self.options.append(options)
+        i = len(self.lengths)
+        word = SimpleNamespace(start=10.0, end=11.0, word=f" ventana{i}")
+        return [SimpleNamespace(start=10.0, end=11.0, text=f"ventana{i}", words=[word])], None
+
+
+def test_local_transcriber_feeds_whisper_short_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    from qa_stories.preprocessing import local_transcription
+
+    monkeypatch.setattr(
+        local_transcription, "read_samples", lambda path: np.zeros(100 * 16_000, np.float32)
+    )
+    transcriber = LocalTranscriber("small", "es", window_s=30)
+    fake = RecordingWhisper()
+    transcriber._whisper = fake  # type: ignore[assignment]
+
+    segments = transcriber.transcribe(Path("audio.ogg"))
+
+    # 100 s in 4 windows of 25 s (+5 s overlap), each starting fresh and deterministic.
+    assert len(fake.lengths) == 4
+    assert max(fake.lengths) <= 30.01
+    assert all(
+        o["temperature"] == 0.0 and o["condition_on_previous_text"] is False for o in fake.options
+    )
+    assert [round(s.start_s) for s in segments] == [10, 35, 60, 85]

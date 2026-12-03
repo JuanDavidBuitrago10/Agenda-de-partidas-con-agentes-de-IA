@@ -121,6 +121,8 @@ class Settings(BaseSettings):
     transcription_model: str | None = _env("MODELO_TRANSCRIPCION")
     transcription_language: str = _env("IDIOMA_TRANSCRIPCION", "es")
     transcription_device: Literal["cpu", "cuda", "auto"] = _env("DISPOSITIVO_TRANSCRIPCION", "cpu")
+    # Whisper is fed windows of this many seconds (see local_transcription.py).
+    whisper_window_s: int = _env("VENTANA_WHISPER_SEGUNDOS", 30, gt=5)
     # Read who is speaking from the Meet speaker panel with local OCR (preprocessing/speakers.py).
     detect_speakers: bool = _env("DETECTAR_HABLANTES", True)
     # Read the shared screen (titles, story IDs) with local OCR (preprocessing/screen_ocr.py).

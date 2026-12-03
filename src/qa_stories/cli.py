@@ -169,6 +169,7 @@ def create_transcriber(config: Settings) -> Transcriber | None:
         config.transcription_model,
         config.transcription_language,
         config.transcription_device,
+        window_s=config.whisper_window_s,
     )
 
 

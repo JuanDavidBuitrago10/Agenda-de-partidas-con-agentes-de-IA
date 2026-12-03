@@ -26,11 +26,18 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
 
-from qa_stories.preprocessing.audio import read_samples
+from qa_stories.preprocessing.audio import (
+    AudioBlock,
+    BlockLimits,
+    PlannedSpan,
+    plan_blocks,
+    read_samples,
+)
 from qa_stories.preprocessing.transcription import (
     TranscribedSegment,
     Transcriber,
     Word,
+    merge_blocks,
 )
 
 if TYPE_CHECKING:
@@ -80,11 +87,31 @@ def to_segments(segments: Iterable[_WhisperSegment]) -> list[TranscribedSegment]
     return result
 
 
+# Whisper is fed short windows, never a whole 10-minute block. Measured on a
+# real meeting (block 3, small model): 10-minute inputs produced 54 useful
+# words and repetition loops; 30-second windows, 821 words and almost none.
+# One misdecoded window no longer drags the rest of the block down with it.
+WINDOW_OVERLAP_S = 5
+SAMPLE_RATE = 16_000
+DECODING: dict[str, object] = {
+    # Fixed temperature: the same audio always gives the same text. With
+    # fallback sampling, hard stretches came out different on every run.
+    "temperature": 0.0,
+    # Each window starts fresh: a wrong window cannot steer the next one.
+    "condition_on_previous_text": False,
+}
+
+
 class LocalTranscriber(Transcriber):
-    def __init__(self, model: str, language: str, device: Device = "cpu") -> None:
+    def __init__(
+        self, model: str, language: str, device: Device = "cpu", window_s: int = 30
+    ) -> None:
+        if window_s <= WINDOW_OVERLAP_S:
+            raise ValueError(f"La ventana de Whisper debe pasar de {WINDOW_OVERLAP_S} s")
         self._model_name = model
         self._language = language
         self._device = device
+        self._window_s = window_s
         # Import diferido: cargar faster-whisper (CTranslate2, ONNX) tarda y
         # ocupa memoria; los comandos que no transcriben no deben pagarlo.
         self._whisper: WhisperModel | None = None
@@ -104,12 +131,29 @@ class LocalTranscriber(Transcriber):
         return self._whisper
 
     def transcribe(self, audio: Path) -> list[TranscribedSegment]:
-        segments, _info = self._load().transcribe(
-            read_samples(audio),
-            language=self._language,
-            vad_filter=True,
-            word_timestamps=True,
+        samples = read_samples(audio)
+        duration = len(samples) / SAMPLE_RATE
+        if duration <= 0:
+            return []
+        windows = (
+            plan_blocks(
+                duration,
+                0,
+                BlockLimits(
+                    max_seconds=self._window_s, max_bytes=1, overlap_seconds=WINDOW_OVERLAP_S
+                ),
+            )
+            if duration > self._window_s
+            else [PlannedSpan(start_s=0, end_s=duration)]
         )
-        # ``transcribe`` devuelve un generador perezoso: el trabajo real ocurre
-        # al recorrerlo, dentro de a_segmentos.
-        return to_segments(segments)
+        transcribed = []
+        for window in windows:
+            piece = samples[int(window.start_s * SAMPLE_RATE) : int(window.end_s * SAMPLE_RATE)]
+            segments, _info = self._load().transcribe(
+                piece, language=self._language, vad_filter=True, word_timestamps=True, **DECODING
+            )
+            # ``transcribe`` returns a lazy generator: the work happens in to_segments.
+            block = AudioBlock(path=audio, start_s=window.start_s, end_s=window.end_s)
+            transcribed.append((block, to_segments(segments)))
+        # Same overlap handling as between blocks; times stay relative to ``audio``.
+        return merge_blocks(transcribed)
