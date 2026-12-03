@@ -184,6 +184,30 @@ Los logs salen en JSON por stderr (una línea por evento, con `meeting_id`); el
 resumen para la persona sale por stdout. Para ver solo el resumen:
 `uv run qa ingest ... 2>/dev/null`.
 
+**Logs en archivo.** Las mismas líneas JSON quedan también en `data/logs/`, un archivo por
+comando (`data/logs/qa-serve.log`, `data/logs/qa-run.log`, `data/logs/qa-preprocesar.log`…), que rota
+a medianoche UTC. `qa serve` guarda ahí también los errores de las peticiones
+(`uvicorn.error`). Como todo `data/`, no se sube a git.
+
+| Variable         | Por defecto   | Efecto |
+|------------------|---------------|--------|
+| `QA_ARCHIVO_LOG` | `data/logs/qa.log` | Ruta base; el comando se agrega al nombre. Vacía = solo stderr. |
+| `QA_DIAS_LOG`    | `14`          | Archivos rotados que se conservan por comando (uno por día con actividad). |
+
+```bash
+# todo lo de una reunión, en todos los comandos y días
+jq -c 'select(.meeting_id == "sim-2611")' data/logs/*.log*
+# solo errores del servidor
+jq -c 'select(.level == "ERROR")' data/logs/qa-serve.log
+# tokens por reunión (líneas "llamada a modelo")
+jq -s 'map(select(.usage)) | group_by(.meeting_id)
+       | map({meeting_id: .[0].meeting_id,
+              input: (map(.usage.input_tokens) | add),
+              output: (map(.usage.output_tokens) | add)})' data/logs/*.log*
+```
+
+`uv run langgraph dev` no pasa por la CLI y no escribe archivo.
+
 Cada reunión ingerida tiene `data/meetings/<id>/state.json` con la huella
 (SHA-256) de cada archivo y la fecha de cada paso terminado. Es lo que permite
 que una segunda ingesta no cambie nada (RF-03).

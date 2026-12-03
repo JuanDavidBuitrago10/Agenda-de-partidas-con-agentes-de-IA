@@ -8,9 +8,11 @@ Códigos de salida: 0 bien (también "sin cambios"), 1 error de datos o de
 reunión, 2 modo no disponible.
 """
 
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from enum import StrEnum
+from logging.handlers import TimedRotatingFileHandler
 from typing import Annotated
 
 import typer
@@ -28,7 +30,7 @@ from qa_stories.domain.validation import InvalidOutput
 from qa_stories.ingestion import ModeUnavailable, create_source
 from qa_stories.ingestion.base import InvalidMeetingId, MeetingNotFound, MeetingSource
 from qa_stories.ingestion.web_videos import WebVideosError, WebVideosSource
-from qa_stories.logs import configure_logging
+from qa_stories.logs import command_log_file, configure_logging
 from qa_stories.persistence import repositories
 from qa_stories.persistence.db import DatabaseUnavailable, apply_migrations, connect
 from qa_stories.persistence.embeddings import (
@@ -62,9 +64,12 @@ class CliMode(StrEnum):
 
 
 @app.callback()
-def main_callback() -> None:
+def main_callback(ctx: typer.Context) -> None:
     """Se ejecuta antes de cualquier comando."""
-    configure_logging(Settings().log_level)
+    config = Settings()
+    command = ctx.invoked_subcommand
+    log_file = command_log_file(config.log_file, command) if config.log_file and command else None
+    configure_logging(config.log_level, log_file, config.log_days)
     enable_tracing()
 
 
@@ -506,4 +511,19 @@ def serve() -> None:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     typer.echo(f"Web de QA en http://{config.host}:{config.port}  (API en /docs)")
-    uvicorn.run(create_app(), host=config.host, port=config.port, log_level="warning")
+    server_config = uvicorn.Config(
+        create_app(), host=config.host, port=config.port, log_level="warning"
+    )
+    # Unhandled request errors are logged by uvicorn.error, not by qa_stories. uvicorn
+    # resets its loggers when building the Config, so the file handler goes in after.
+    file_handler = next(
+        (
+            h
+            for h in logging.getLogger("qa_stories").handlers
+            if isinstance(h, TimedRotatingFileHandler)
+        ),
+        None,
+    )
+    if file_handler is not None:
+        logging.getLogger("uvicorn.error").addHandler(file_handler)
+    uvicorn.Server(server_config).run()

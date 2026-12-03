@@ -146,7 +146,9 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
 - Logs: `log = logging.getLogger(__name__)` y el procesamiento de una reunión dentro de
   `with meeting_context(id):` (de `logs.py`), así cada línea JSON lleva el `meeting_id` (RNF-04).
   Las claves del JSON de log van en inglés (`at`, `level`, `message`…); el texto del mensaje, en español.
-  Logs a stderr; la salida para la persona, a stdout.
+  Logs a stderr y, salvo `QA_ARCHIVO_LOG=` vacía, a `data/logs/qa-<comando>.log` (rotación diaria UTC,
+  fuera de git como todo `data/`); la salida para la persona, a stdout. Los `extra=` no llevan texto de la
+  reunión, prompts ni llaves.
 - Registrar los tokens de cada llamada a modelos por reunión (RNF-09): `UsageRecorder` se pasa
   como *callback* **por invocación**, nunca fijo en el modelo (que se comparte entre peticiones).
 
