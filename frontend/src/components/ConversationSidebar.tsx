@@ -17,7 +17,7 @@ export function ConversationSidebar({ conversations, currentId, disabled, onOpen
     <nav
       id="conversations"
       aria-label="Conversaciones anteriores"
-      className="flex h-full w-72 shrink-0 flex-col border-r border-border bg-surface-muted"
+      className="flex h-full w-72 max-w-[85vw] shrink-0 flex-col border-r border-border bg-surface-muted"
     >
       <div className="p-3">
         <Button className="w-full" onClick={() => onOpen(null)} disabled={disabled}>

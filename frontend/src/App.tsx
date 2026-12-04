@@ -6,15 +6,17 @@ import { ChatView } from "./components/ChatView";
 import { ConversationSidebar } from "./components/ConversationSidebar";
 import { StoriesPanel } from "./components/StoriesPanel";
 import { TopNav } from "./components/TopNav";
+import { SidePanel } from "./components/ui/SidePanel";
 import { useAsync } from "./hooks/useAsync";
 import { useChat } from "./hooks/useChat";
 import { useOpenStory } from "./hooks/useHashRoute";
+import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useTheme } from "./hooks/useTheme";
 import { MeetingsContext } from "./lib/meetings";
 import { plural } from "./lib/time";
 
-// On narrow screens the side panels start closed so the chat has room.
-const wide = () => window.matchMedia("(min-width: 1024px)").matches;
+// Below this width the side panels start closed and open over the chat.
+const WIDE = "(min-width: 1024px)";
 
 /**
  * QA web (RF-12): conversations on the left, chat in the center, user stories on the
@@ -22,8 +24,16 @@ const wide = () => window.matchMedia("(min-width: 1024px)").matches;
  */
 export function App() {
   const { theme, toggle } = useTheme();
-  const [showConversations, setShowConversations] = useState(wide);
-  const [showStories, setShowStories] = useState(wide);
+  const isWide = useMediaQuery(WIDE);
+  const [showConversations, setShowConversations] = useState(isWide);
+  const [showStories, setShowStories] = useState(isWide);
+
+  // Going from wide to narrow closes both panels so the chat keeps the screen;
+  // going back to wide shows them again.
+  useEffect(() => {
+    setShowConversations(isWide);
+    setShowStories(isWide);
+  }, [isWide]);
   const storyId = useOpenStory();
 
   const meetings = useAsync(api.meetings, []);
@@ -39,10 +49,20 @@ export function App() {
   const onSaved = useCallback(() => reloadConversations(), [reloadConversations]);
   const chat = useChat(onSaved);
 
-  // Opening a story (a link or the address bar) shows the panel if it was closed.
+  // On a narrow screen the conversations panel covers the chat: choosing one closes it.
+  const openConversation = useCallback(
+    (id: string | null) => {
+      chat.open(id);
+      if (!isWide) setShowConversations(false);
+    },
+    [chat.open, isWide],
+  );
+
+  // Opening a story from the address bar shows the panel if it was closed. Not on a
+  // narrow screen: a reload there must not cover the chat by itself.
   useEffect(() => {
-    if (storyId) setShowStories(true);
-  }, [storyId]);
+    if (storyId && isWide) setShowStories(true);
+  }, [storyId, isWide]);
 
   return (
     <MeetingsContext value={meetingMap}>
@@ -54,23 +74,43 @@ export function App() {
             meetingsSummary={meetingsSummary}
             showConversations={showConversations}
             showStories={showStories}
-            onToggleConversations={() => setShowConversations((v) => !v)}
-            onToggleStories={() => setShowStories((v) => !v)}
+            onToggleConversations={() => {
+              setShowConversations((v) => !v);
+              if (!isWide) setShowStories(false);
+            }}
+            onToggleStories={() => {
+              setShowStories((v) => !v);
+              if (!isWide) setShowConversations(false);
+            }}
           />
           <div className="flex min-h-0 flex-1">
-            {showConversations && (
+            <SidePanel
+              side="left"
+              title="Conversaciones"
+              open={showConversations}
+              overlay={!isWide}
+              onClose={() => setShowConversations(false)}
+            >
               <ConversationSidebar
                 conversations={conversations}
                 currentId={chat.conversationId}
                 disabled={chat.busy}
-                onOpen={chat.open}
+                onOpen={openConversation}
               />
-            )}
+            </SidePanel>
             <main className="flex min-w-0 flex-1 flex-col" aria-label="Chat de QA">
               <ChatView messages={chat.messages} />
               <ChatInput busy={chat.busy} onSend={chat.send} />
             </main>
-            {showStories && <StoriesPanel storyId={storyId} />}
+            <SidePanel
+              side="right"
+              title="Historias de usuario"
+              open={showStories}
+              overlay={!isWide}
+              onClose={() => setShowStories(false)}
+            >
+              <StoriesPanel storyId={storyId} />
+            </SidePanel>
           </div>
         </div>
       </Tooltip.Provider>

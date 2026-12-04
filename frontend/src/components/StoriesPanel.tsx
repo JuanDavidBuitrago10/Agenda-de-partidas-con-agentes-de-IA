@@ -150,7 +150,7 @@ export function StoriesPanel({ storyId }: { storyId: string | null }) {
     <aside
       id="stories"
       aria-label="Historias de usuario"
-      className="flex h-full w-96 shrink-0 flex-col border-l border-border bg-surface-muted"
+      className="flex h-full w-96 max-w-[85vw] shrink-0 flex-col border-l border-border bg-surface-muted"
     >
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
         {storyId ? (

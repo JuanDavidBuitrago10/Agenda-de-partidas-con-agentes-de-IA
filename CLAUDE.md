@@ -86,7 +86,9 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
 - La web vive en `frontend/` (aprobado): React + TypeScript + Tailwind v4 + Radix UI, con Vite y
   pnpm. `pnpm build` la compila en `web/`, que `qa serve` sirve; ese build **sí** va a git para que
   la API funcione sin Node (nunca editar `web/` a mano). Tema claro (blanco, botones azules) u
-  oscuro (gris oscuro, botones naranjas): los colores salen de las variables de `src/index.css`.
+  oscuro (gris oscuro, botones y selección de texto en naranja `orange-600`): los colores salen de
+  las variables de `src/index.css`. En pantallas angostas (< 1024 px) los paneles laterales empiezan
+  cerrados y se abren encima del chat.
 - Los nombres de archivo de una reunión (`ARCHIVO_*`) viven en `ingestion/base.py`; el pipeline
   nunca importa de `ingestion/simulated.py` ni de `ingestion/meet.py`.
 - El estado por reunión (`data/meetings/<id>/state.json`, `MeetingState` en `pipeline.py`)

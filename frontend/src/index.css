@@ -28,8 +28,9 @@
   --border: var(--color-zinc-700);
   --text: var(--color-white);
   --text-muted: var(--color-zinc-400);
-  --primary: var(--color-orange-500);
-  --primary-hover: var(--color-orange-600);
+  /* A darker orange than orange-500, so white text on the buttons reads well. */
+  --primary: var(--color-orange-600);
+  --primary-hover: var(--color-orange-700);
   --primary-soft: color-mix(in oklab, var(--color-orange-500) 15%, transparent);
   --primary-text: var(--color-orange-400);
   color-scheme: dark;
@@ -55,6 +56,11 @@
   }
   body {
     @apply bg-surface text-text antialiased;
+  }
+  /* Selected text on the dark theme uses the theme's orange, not the browser's blue. */
+  .dark ::selection {
+    background-color: var(--color-orange-600);
+    color: var(--color-white);
   }
 }
 
