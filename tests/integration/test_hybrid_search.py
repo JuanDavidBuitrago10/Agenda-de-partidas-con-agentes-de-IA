@@ -98,8 +98,8 @@ def test_see_moment_tool(db: DbConnection) -> None:
     tools = {t.name: t for t in create_tools(lambda: nullcontext(db), EMBEDDINGS)}
     call = {"meeting_id": "sim-2611", "minute": "00:01:30", "seconds_before": 20}
 
-    message = tools["ver_momento"].invoke(
-        {"type": "tool_call", "name": "ver_momento", "args": call, "id": "1"}
+    message = tools["see_moment"].invoke(
+        {"type": "tool_call", "name": "see_moment", "args": call, "id": "1"}
     )
 
     assert isinstance(message, ToolMessage)
@@ -112,10 +112,10 @@ def test_see_moment_tool_says_when_there_is_nothing(db: DbConnection) -> None:
     tools = {t.name: t for t in create_tools(lambda: nullcontext(db), EMBEDDINGS)}
     call = {"meeting_id": "no-existe", "minute": "00:01:30"}
 
-    message = tools["ver_momento"].invoke(
-        {"type": "tool_call", "name": "ver_momento", "args": call, "id": "1"}
+    message = tools["see_moment"].invoke(
+        {"type": "tool_call", "name": "see_moment", "args": call, "id": "1"}
     )
 
     data = json.loads(str(message.content))
-    assert data["eventos"] == [] and "no existe" in data["note"]
+    assert data["events"] == [] and "no existe" in data["note"]
     assert message.artifact.results == 0

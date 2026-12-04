@@ -9,8 +9,8 @@ Proyecto de aprendizaje de agentes de IA. La especificación es
 
 - Hay dos agentes: el estructurador (`agents/structurer.py`) y el de QA (`agents/qa.py`). El de QA
   es además el **orquestador** (fase 5, aprobado el 2026-12-03): decide cuándo pedir a un
-  especialista (`agents/specialists.py`) que vuelva a la fuente original (`analizar_pantalla`:
-  captura con un modelo de visión; `escuchar_tramo`: re-transcribe un tramo de audio) y con qué
+  especialista (`agents/specialists.py`) que vuelva a la fuente original (`analyze_screen`:
+  captura con un modelo de visión; `listen_clip`: re-transcribe un tramo de audio) y con qué
   modelo. Los especialistas responden **una vez** (sin ciclos) y son de solo lectura.
 - El orquestador elige modelos **solo del catálogo** `QA_CATALOGO_MODELOS` (`agents/model_catalog.py`);
   el código pone los límites que el modelo no puede saltarse: permisos (`QA_PERMITIR_CAPTURAS`,
@@ -148,7 +148,9 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
   (`input_type=query`): Perplexity lo exige y responde 400 sin él. Un texto que supera
   `QA_MAX_TOKENS_EMBEDDINGS` se rechaza, nunca se trunca.
 - `ChatOpenAI` renombra `max_tokens` a `max_completion_tokens`; por eso `max_tokens` va en
-  `extra_body`. En streaming, LangChain no conserva el costo en USD de OpenRouter (solo tokens).
+  `extra_body`. En streaming, LangChain descarta el costo en USD de OpenRouter y, con salida
+  estructurada, también los tokens; `client.OpenRouterChat` los recupera del último trozo y
+  `single_name` limpia el nombre del modelo que LangChain concatena trozo a trozo.
 
 ## Modo simulado primero
 

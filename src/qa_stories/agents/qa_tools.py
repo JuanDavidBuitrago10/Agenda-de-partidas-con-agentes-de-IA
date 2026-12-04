@@ -27,7 +27,7 @@ paralelo, en hilos**. Una conexión de psycopg no admite dos ``transaction()``
 intercalados: el segundo queda anidado como *savepoint* del primero y, si
 terminan en otro orden, psycopg lanza ``OutOfOrderTransactionNesting``. El
 candado deja pasar una transacción a la vez; lo lento (los embeddings de
-``buscar``) se calcula fuera de él y sigue en paralelo.
+``search``) se calcula fuera de él y sigue en paralelo.
 """
 
 import json
@@ -139,8 +139,8 @@ class ListenArgs(_Args):
     )
 
 
-BASE_TOOL_NAMES = ("listar_historias", "obtener_historia", "buscar", "ver_capturas", "ver_momento")
-SPECIALIST_TOOL_NAMES = ("analizar_pantalla", "escuchar_tramo")
+BASE_TOOL_NAMES = ("list_stories", "get_story", "search", "get_screenshots", "see_moment")
+SPECIALIST_TOOL_NAMES = ("analyze_screen", "listen_clip")
 TOOL_NAMES = BASE_TOOL_NAMES + SPECIALIST_TOOL_NAMES
 
 ToolResult = tuple[str, ToolUse]
@@ -158,14 +158,14 @@ def in_read_only[T](factory: ConnectionFactory, query: Callable[[DbConnection], 
 
 def _result(name: str, arguments: _Args, data: Any) -> ToolResult:
     count = len(data) if isinstance(data, list) else None
-    if isinstance(data, dict) and "registros" in data:
-        count = len(data["registros"])
-    if isinstance(data, dict) and "eventos" in data:
-        count = len(data["eventos"])
-    if isinstance(data, dict) and "respuesta" in data:
+    if isinstance(data, dict) and "records" in data:
+        count = len(data["records"])
+    if isinstance(data, dict) and "events" in data:
+        count = len(data["events"])
+    if isinstance(data, dict) and "answer" in data:
         count = 1
-    if isinstance(data, dict) and "frases" in data:
-        count = len(data["frases"])
+    if isinstance(data, dict) and "phrases" in data:
+        count = len(data["phrases"])
     # A specialist's refusal (budget, model, missing file) is recorded as an error,
     # though it reaches the agent as data so it can adapt.
     error = data.get("error") if isinstance(data, dict) else None
@@ -201,7 +201,7 @@ def create_tools(
     """
 
     @tool(
-        "listar_historias",
+        "list_stories",
         args_schema=ListStoriesArgs,
         response_format="content_and_artifact",
     )
@@ -212,9 +212,9 @@ def create_tools(
             factory,
             lambda c: [h.model_dump(mode="json") for h in repositories.list_stories(c)],
         )
-        return _result("listar_historias", ListStoriesArgs(), data)
+        return _result("list_stories", ListStoriesArgs(), data)
 
-    @tool("obtener_historia", args_schema=StoryArgs, response_format="content_and_artifact")
+    @tool("get_story", args_schema=StoryArgs, response_format="content_and_artifact")
     def get_story(story_id: str) -> ToolResult:
         """Devuelve el registro completo de una historia en cada reunión: segmentos, resumen,
         comportamiento esperado, casos de prueba con su minuto, casos borde, preguntas
@@ -222,14 +222,14 @@ def create_tools(
         args = StoryArgs(story_id=story_id)
         records = in_read_only(factory, lambda c: repositories.get_records(c, args.story_id))
         data: dict[str, Any] = {
-            "historia_id": args.story_id,
-            "registros": [r.model_dump(mode="json") for r in records],
+            "story_id": args.story_id,
+            "records": [r.model_dump(mode="json") for r in records],
         }
         if not records:
             data["note"] = "Esa historia no está en las reuniones registradas."
-        return _result("obtener_historia", args, data)
+        return _result("get_story", args, data)
 
-    @tool("buscar", args_schema=SearchArgs, response_format="content_and_artifact")
+    @tool("search", args_schema=SearchArgs, response_format="content_and_artifact")
     def search(
         text: str,
         story_id: str | None = None,
@@ -265,9 +265,9 @@ def create_tools(
                 text=args.text,
             ),
         )
-        return _result("buscar", args, [f.model_dump(mode="json") for f in found])
+        return _result("search", args, [f.model_dump(mode="json") for f in found])
 
-    @tool("ver_capturas", args_schema=StoryArgs, response_format="content_and_artifact")
+    @tool("get_screenshots", args_schema=StoryArgs, response_format="content_and_artifact")
     def view_screenshots(story_id: str) -> ToolResult:
         """Lista las capturas de pantalla clave de una historia, con reunión, minuto y
         descripción."""
@@ -275,14 +275,14 @@ def create_tools(
         screenshots = in_read_only(
             factory, lambda c: repositories.get_screenshots(c, args.story_id)
         )
-        return _result("ver_capturas", args, [c.model_dump(mode="json") for c in screenshots])
+        return _result("get_screenshots", args, [c.model_dump(mode="json") for c in screenshots])
 
-    @tool("ver_momento", args_schema=MomentArgs, response_format="content_and_artifact")
+    @tool("see_moment", args_schema=MomentArgs, response_format="content_and_artifact")
     def see_moment(
         meeting_id: str, minute: str, seconds_before: int = 60, seconds_after: int = 60
     ) -> ToolResult:
         """Lo que se dijo (con quién lo dijo) y lo que se veía en pantalla alrededor de un
-        minuto de una reunión, en orden. Úsala después de buscar u obtener_historia para
+        minuto de una reunión, en orden. Úsala después de search o get_story para
         entender un minuto citado: une la voz con la pantalla de ese momento, incluso lo que
         se mostró sin decirse. Incluye la pantalla que ya estaba visible al empezar el tramo."""
         args = MomentArgs(
@@ -300,8 +300,8 @@ def create_tools(
         )
         data: Any = [e.model_dump(mode="json", exclude_none=True) for e in events]
         if not events:
-            data = {"eventos": [], "note": "No hay eventos en ese tramo o la reunión no existe."}
-        return _result("ver_momento", args, data)
+            data = {"events": [], "note": "No hay eventos en ese tramo o la reunión no existe."}
+        return _result("see_moment", args, data)
 
     tools: list[BaseTool] = [list_stories, get_story, search, view_screenshots, see_moment]
     if specialists is not None:
@@ -313,13 +313,13 @@ def _specialist_tools(factory: ConnectionFactory, specialists: Specialists) -> l
     budget = specialists.new_budget()
     tools: list[BaseTool] = []
 
-    @tool("analizar_pantalla", args_schema=ScreenArgs, response_format="content_and_artifact")
+    @tool("analyze_screen", args_schema=ScreenArgs, response_format="content_and_artifact")
     def look_at_screen(
         meeting_id: str, minute: str, question: str, model: str | None = None
     ) -> ToolResult:
         """Un especialista mira la captura original de la pantalla visible en un minuto y
         responde una pregunta concreta sobre ella con un modelo de visión. Úsala cuando el
-        texto de pantalla (OCR) de buscar o ver_momento esté incompleto, desordenado o
+        texto de pantalla de search o see_moment esté incompleto, desordenado o
         dudoso, o haga falta algo exacto: una consulta, un código, una tabla, un valor, el
         estado de un botón o el resultado de una prueba. Elige el modelo del catálogo según
         lo difícil de la imagen."""
@@ -330,7 +330,7 @@ def _specialist_tools(factory: ConnectionFactory, specialists: Specialists) -> l
         )
         if screen is None or not screen.frame:
             data: dict[str, Any] = {"error": "No hay una captura de pantalla en ese minuto."}
-            return _result("analizar_pantalla", args, data)
+            return _result("analyze_screen", args, data)
         # Only where the screen is from, never its stored description: the analyst must
         # read the image on its own. Given the stored text, it confirmed a digit that the
         # first reading had changed (03:46:41.703 for .107 on a real meeting).
@@ -339,25 +339,25 @@ def _specialist_tools(factory: ConnectionFactory, specialists: Specialists) -> l
             image = specialists.media.frame_bytes(args.meeting_id, screen.frame)
             found = specialists.look_at_screen(budget, image, args.question, context, args.model)
         except SPECIALIST_ERRORS as error:
-            data = {"error": str(error), "presupuesto_restante": budget.remaining()}
-            return _result("analizar_pantalla", args, data)
+            data = {"error": str(error), "budget_left": budget.remaining()}
+            return _result("analyze_screen", args, data)
         data = {
-            "reunion": args.meeting_id,
-            "minuto_de_la_pantalla": screen.t,
-            "captura": screen.frame,
-            "modelo": found.model,
-            "respuesta": found.answer,
-            "costo_usd": found.cost_usd,
-            "presupuesto_restante": budget.remaining(),
+            "meeting_id": args.meeting_id,
+            "screen_minute": screen.t,
+            "frame": screen.frame,
+            "model": found.model,
+            "answer": found.answer,
+            "cost_usd": found.cost_usd,
+            "budget_left": budget.remaining(),
         }
-        return _result("analizar_pantalla", args, data)
+        return _result("analyze_screen", args, data)
 
-    @tool("escuchar_tramo", args_schema=ListenArgs, response_format="content_and_artifact")
+    @tool("listen_clip", args_schema=ListenArgs, response_format="content_and_artifact")
     def listen(meeting_id: str, start: str, end: str, model: str | None = None) -> ToolResult:
         """Un especialista vuelve a transcribir un tramo corto del audio original con un
         modelo de transcripción. Úsala cuando una frase clave de la transcripción se vea
         confusa, cortada o contradictoria, para confirmar qué se dijo exactamente. No
-        identifica hablantes: cruza con ver_momento para saber quién hablaba."""
+        identifica hablantes: cruza con see_moment para saber quién hablaba."""
         args = ListenArgs(meeting_id=meeting_id, start=start, end=end, model=model)
         try:
             model_id, transcript = specialists.listen(
@@ -368,16 +368,16 @@ def _specialist_tools(factory: ConnectionFactory, specialists: Specialists) -> l
                 args.model,
             )
         except SPECIALIST_ERRORS as error:
-            data: dict[str, Any] = {"error": str(error), "presupuesto_restante": budget.remaining()}
-            return _result("escuchar_tramo", args, data)
+            data: dict[str, Any] = {"error": str(error), "budget_left": budget.remaining()}
+            return _result("listen_clip", args, data)
         data = {
-            "reunion": args.meeting_id,
-            "modelo": model_id,
-            "frases": [p.model_dump() for p in transcript.phrases],
-            "costo_usd": transcript.cost_usd,
-            "presupuesto_restante": budget.remaining(),
+            "meeting_id": args.meeting_id,
+            "model": model_id,
+            "phrases": [p.model_dump() for p in transcript.phrases],
+            "cost_usd": transcript.cost_usd,
+            "budget_left": budget.remaining(),
         }
-        return _result("escuchar_tramo", args, data)
+        return _result("listen_clip", args, data)
 
     if specialists.allow_screenshots:
         tools.append(look_at_screen)

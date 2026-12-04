@@ -70,7 +70,7 @@ def test_analyze_screen_looks_at_the_screen_showing_at_that_minute(db: DbConnect
 
     data, message = run(
         tools,
-        "analizar_pantalla",
+        "analyze_screen",
         meeting_id="sim-2611",
         minute="00:01:30",
         question="¿Qué criterios se ven?",
@@ -79,10 +79,10 @@ def test_analyze_screen_looks_at_the_screen_showing_at_that_minute(db: DbConnect
 
     # At 01:30 the screen shown at 01:05 is still visible.
     assert media.frames == [("sim-2611", "frames/sim-2611/0105.png")]
-    assert data["minuto_de_la_pantalla"] == "00:01:05"
-    assert data["modelo"] == "v/strong"
-    assert data["respuesta"].startswith("Criterios")
-    assert data["presupuesto_restante"].startswith("2 consulta")
+    assert data["screen_minute"] == "00:01:05"
+    assert data["model"] == "v/strong"
+    assert data["answer"].startswith("Criterios")
+    assert data["budget_left"].startswith("2 consulta")
     assert message.artifact.arguments["model"] == "v/strong"
     assert (message.artifact.results, message.artifact.error) == (1, None)
 
@@ -91,11 +91,11 @@ def test_analyze_screen_reports_problems_to_the_agent(db: DbConnection) -> None:
     tools, _ = tools_with(db, ScriptedModel("ok"))
 
     before_any, _ = run(
-        tools, "analizar_pantalla", meeting_id="sim-2611", minute="00:00:10", question="¿Qué hay?"
+        tools, "analyze_screen", meeting_id="sim-2611", minute="00:00:10", question="¿Qué hay?"
     )
     wrong_model, _ = run(
         tools,
-        "analizar_pantalla",
+        "analyze_screen",
         meeting_id="sim-2611",
         minute="00:01:30",
         question="¿Qué hay?",
@@ -110,8 +110,8 @@ def test_analyze_screen_stops_at_the_budget(db: DbConnection) -> None:
     tools, _ = tools_with(db, ScriptedModel("uno", "dos"), max_calls=1)
     args = {"meeting_id": "sim-2611", "minute": "00:01:30", "question": "¿Qué se ve?"}
 
-    run(tools, "analizar_pantalla", **args)
-    data, message = run(tools, "analizar_pantalla", **args)
+    run(tools, "analyze_screen", **args)
+    data, message = run(tools, "analyze_screen", **args)
 
     assert "Responde con lo que ya tienes" in data["error"]
     assert message.artifact.results == 0 and message.artifact.error == data["error"]
@@ -120,17 +120,17 @@ def test_analyze_screen_stops_at_the_budget(db: DbConnection) -> None:
 def test_listen_transcribes_a_stretch(db: DbConnection) -> None:
     tools, media = tools_with(db, ScriptedModel())
 
-    data, _ = run(tools, "escuchar_tramo", meeting_id="sim-2611", start="00:36:10", end="00:36:40")
+    data, _ = run(tools, "listen_clip", meeting_id="sim-2611", start="00:36:10", end="00:36:40")
 
     assert media.clips == [("sim-2611", 2170, 2200, "a/ear")]
-    assert data["frases"] == [{"t": "00:36:20", "text": "hay que apagar el Summary"}]
+    assert data["phrases"] == [{"t": "00:36:20", "text": "hay que apagar el Summary"}]
 
 
 def test_specialist_tools_follow_the_permissions(db: DbConnection) -> None:
-    assert "analizar_pantalla" not in tools_with(db, ScriptedModel(), allow_screenshots=False)[0]
-    assert "escuchar_tramo" not in tools_with(db, ScriptedModel(), allow_audio=False)[0]
+    assert "analyze_screen" not in tools_with(db, ScriptedModel(), allow_screenshots=False)[0]
+    assert "listen_clip" not in tools_with(db, ScriptedModel(), allow_audio=False)[0]
     without = {t.name for t in create_tools(lambda: nullcontext(db), FakeEmbeddings())}
-    assert not without & {"analizar_pantalla", "escuchar_tramo"}
+    assert not without & {"analyze_screen", "listen_clip"}
 
 
 def test_each_question_gets_its_own_budget(db: DbConnection) -> None:
@@ -151,8 +151,8 @@ def test_each_question_gets_its_own_budget(db: DbConnection) -> None:
         tools = {
             t.name: t for t in create_tools(lambda: nullcontext(db), FakeEmbeddings(), specialists)
         }
-        data, _ = run(tools, "analizar_pantalla", **args)
-        assert "respuesta" in data
+        data, _ = run(tools, "analyze_screen", **args)
+        assert "answer" in data
 
 
 def test_the_analyst_reads_the_image_without_the_stored_description(db: DbConnection) -> None:
@@ -160,7 +160,7 @@ def test_the_analyst_reads_the_image_without_the_stored_description(db: DbConnec
     model = ScriptedModel("ok")
     tools, _ = tools_with(db, model)
 
-    run(tools, "analizar_pantalla", meeting_id="sim-2611", minute="00:01:30", question="¿Qué?")
+    run(tools, "analyze_screen", meeting_id="sim-2611", minute="00:01:30", question="¿Qué?")
 
     sent = str(model.llamadas[0][1].content)
     assert "Recuperar contraseña" not in sent  # the stored description of that screen

@@ -120,7 +120,7 @@ def test_chat_en_streaming_y_conversacion_guardada(
     url_pruebas: str, base_con_sim_2611: Path
 ) -> None:
     model = ScriptedModel(
-        [pedir("obtener_historia", {"story_id": "HU-21"})],
+        [pedir("get_story", {"story_id": "HU-21"})],
         "Hasta 50.000 filas (reunión sim-2611, min 13:05).",
     )
     http = crear_cliente_http(url_pruebas, base_con_sim_2611, model)
@@ -136,7 +136,7 @@ def test_chat_en_streaming_y_conversacion_guardada(
     assert tipos[-1] == "end"
     end = events[-1][1]
     assert end["text"] == "Hasta 50.000 filas (reunión sim-2611, min 13:05)."
-    assert end["tools"][0]["name"] == "obtener_historia"
+    assert end["tools"][0]["name"] == "get_story"
 
     # La conversación quedó guardada, con las herramientas junto a la respuesta.
     conversation_id = events[0][1]["id"]

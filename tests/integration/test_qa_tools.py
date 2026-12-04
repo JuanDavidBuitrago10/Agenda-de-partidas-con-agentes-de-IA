@@ -47,30 +47,30 @@ def ejecutar(tools: dict[str, BaseTool], name: str, **args: Any) -> tuple[Any, T
 
 def test_esquemas_pydantic_para_el_modelo(tools: dict[str, BaseTool]) -> None:
     assert list(tools) == [
-        "listar_historias",
-        "obtener_historia",
-        "buscar",
-        "ver_capturas",
-        "ver_momento",
+        "list_stories",
+        "get_story",
+        "search",
+        "get_screenshots",
+        "see_moment",
     ]
-    schema = tools["buscar"].tool_call_schema.model_json_schema()
+    schema = tools["search"].tool_call_schema.model_json_schema()
     assert schema["required"] == ["text"]
-    assert tools["buscar"].args_schema is not None
-    completo = tools["buscar"].args_schema.model_json_schema()  # type: ignore[union-attr]
+    assert tools["search"].args_schema is not None
+    completo = tools["search"].args_schema.model_json_schema()  # type: ignore[union-attr]
     assert completo["additionalProperties"] is False
     assert all(h.description for h in tools.values())
 
 
 def test_listar_historias(tools: dict[str, BaseTool]) -> None:
-    data, record = ejecutar(tools, "listar_historias")
+    data, record = ejecutar(tools, "list_stories")
     assert [h["id"] for h in data] == ["HU-18", "HU-20", "HU-21"]
     assert data[0]["meetings"] == ["sim-2611"]
     assert record.results == 3
 
 
 def test_obtener_historia(tools: dict[str, BaseTool]) -> None:
-    data, record = ejecutar(tools, "obtener_historia", story_id="HU-18")
-    [unico] = data["registros"]
+    data, record = ejecutar(tools, "get_story", story_id="HU-18")
+    [unico] = data["records"]
     assert unico["meeting_id"] == "sim-2611"
     assert unico["needs_review"] is False
     minutes = [c["minute"] for c in unico["record"]["test_cases"]]
@@ -79,14 +79,14 @@ def test_obtener_historia(tools: dict[str, BaseTool]) -> None:
 
 
 def test_obtener_historia_inexistente(tools: dict[str, BaseTool]) -> None:
-    data, record = ejecutar(tools, "obtener_historia", story_id="HU-99")
-    assert data["registros"] == []
+    data, record = ejecutar(tools, "get_story", story_id="HU-99")
+    assert data["records"] == []
     assert "no está" in data["note"]
     assert record.results == 0
 
 
 def test_buscar_con_filtros(tools: dict[str, BaseTool]) -> None:
-    data, record = ejecutar(tools, "buscar", text="límite de filas", story_id="HU-21", limit=3)
+    data, record = ejecutar(tools, "search", text="límite de filas", story_id="HU-21", limit=3)
     assert len(data) == 3
     assert {d["story_id"] for d in data} == {"HU-21"}
     assert all("start_minute" in d and d["meeting_id"] == "sim-2611" for d in data)
@@ -96,7 +96,7 @@ def test_buscar_con_filtros(tools: dict[str, BaseTool]) -> None:
 def test_buscar_encuentra_tramos_sin_asignar(tools: dict[str, BaseTool]) -> None:
     data, _ = ejecutar(
         tools,
-        "buscar",
+        "search",
         text="tramo sin asignar pendiente de revisar",
         fragment_type="record",
     )
@@ -104,7 +104,7 @@ def test_buscar_encuentra_tramos_sin_asignar(tools: dict[str, BaseTool]) -> None
 
 
 def test_ver_capturas(tools: dict[str, BaseTool]) -> None:
-    data, _ = ejecutar(tools, "ver_capturas", story_id="HU-21")
+    data, _ = ejecutar(tools, "get_screenshots", story_id="HU-21")
     assert [(c["frame"], c["t"]) for c in data] == [
         ("frames/sim-2611/1030.png", "00:10:30"),
         ("frames/sim-2611/1310.png", "00:13:10"),
@@ -115,17 +115,17 @@ def test_ver_capturas(tools: dict[str, BaseTool]) -> None:
 @pytest.mark.parametrize(
     ("name", "arguments"),
     [
-        ("buscar", {}),
-        ("obtener_historia", {"story_id": "18"}),
-        ("buscar", {"text": "x", "limit": 500}),
-        ("buscar", {"text": "x", "fragment_type": "otro"}),
+        ("search", {}),
+        ("get_story", {"story_id": "18"}),
+        ("search", {"text": "x", "limit": 500}),
+        ("search", {"text": "x", "fragment_type": "otro"}),
     ],
 )
 def test_argumentos_invalidos_los_rechaza_pydantic(
     tools: dict[str, BaseTool], name: str, arguments: dict[str, Any]
 ) -> None:
     # El nodo de herramientas convierte este error en un mensaje para el modelo
-    # (probado en tests/unit/test_agente_qa.py).
+    # (probado en tests/unit/test_qa_agent.py).
     with pytest.raises(ValidationError):
         tools[name].invoke(arguments)
 
@@ -148,7 +148,7 @@ def test_transaccion_de_solo_lectura(
 
     monkeypatch.setattr(repositories, "list_stories", consulta_maliciosa)
     with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
-        herramientas_de(connection)["listar_historias"].invoke({})
+        herramientas_de(connection)["list_stories"].invoke({})
     fila = connection.execute("SELECT count(*) FROM stories").fetchone()
     assert fila is not None and fila[0] == 3
 
@@ -165,9 +165,9 @@ def test_herramientas_en_paralelo_sobre_una_conexion_compartida(
 
     factory = shared_connection(connection)
     llamadas = [
-        pedir("obtener_historia", {"story_id": h}, f"c{i}")
+        pedir("get_story", {"story_id": h}, f"c{i}")
         for i, h in enumerate(["HU-18", "HU-20", "HU-21", "HU-18", "HU-20", "HU-21"])
-    ] + [pedir("buscar", {"text": "límite de filas"}, "b"), pedir("listar_historias", {}, "l")]
+    ] + [pedir("search", {"text": "límite de filas"}, "b"), pedir("list_stories", {}, "l")]
     for _ in range(5):  # una carrera no siempre se da a la primera
         agent = qa.build_agent(
             ScriptedModel(llamadas, "Listo."),

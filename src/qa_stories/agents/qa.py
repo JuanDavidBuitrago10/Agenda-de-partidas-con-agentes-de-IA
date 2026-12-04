@@ -152,7 +152,7 @@ def build_agent(
         tools,
         middleware=middlewares,
         state_schema=QaState,
-        name="agente_qa",
+        name="qa_agent",
     )
 
 
@@ -187,7 +187,7 @@ def respond(
     record = UsageRecorder(AGENT_NAME)
     config = RunnableConfig(
         callbacks=[record],
-        run_name="agente_qa",
+        run_name="qa_agent",
         tags=[f"agent:{AGENT_NAME}"],
         metadata=run_metadata or {},
     )

@@ -69,13 +69,13 @@ QA_PROMPT_PATH = PROMPTS_DIR / "qa.md"
 PLAN_PROMPT_PATH = PROMPTS_DIR / "planner.md"
 
 ToolName = Literal[
-    "listar_historias",
-    "obtener_historia",
-    "buscar",
-    "ver_capturas",
-    "ver_momento",
-    "analizar_pantalla",
-    "escuchar_tramo",
+    "list_stories",
+    "get_story",
+    "search",
+    "get_screenshots",
+    "see_moment",
+    "analyze_screen",
+    "listen_clip",
 ]
 
 _TYPE_HINTS: dict[str, re.Pattern[str]] = {
@@ -272,8 +272,8 @@ class Coordinate(AgentMiddleware[QaState, Any]):
         if marks.embedding_models and self._embedding_model_name not in marks.embedding_models:
             alerts.append(
                 f"Los fragmentos se indexaron con {', '.join(marks.embedding_models)} y la "
-                f"búsqueda usa {self._embedding_model_name}: `buscar` no encontrará resultados. "
-                "Usa listar_historias y obtener_historia."
+                f"búsqueda usa {self._embedding_model_name}: `search` no encontrará resultados. "
+                "Usa list_stories y get_story."
             )
         if any(h.in_review for h in marks.stories):
             alerts.append("Hay historias con registros marcados para revisión.")
@@ -346,7 +346,12 @@ class Plan(AgentMiddleware[QaState, Any]):
         # ``json_schema`` (``response_format``) y no ``function_calling``: este último
         # fuerza la herramienta con ``tool_choice``, y modelos como Claude Sonnet 5.5
         # responden 400 ("tool_choice ... not supported") en todos los proveedores.
-        structured: Runnable[Any, Any] = model.with_structured_output(QaPlan, method="json_schema")
+        # The schema as a dict, not the class: with the class, LangChain leaves the parsed
+        # QaPlan inside the message, and serializing that message (streaming, traces)
+        # raised a Pydantic warning. The dict output is validated by _validate anyway.
+        structured: Runnable[Any, Any] = model.with_structured_output(
+            QaPlan.model_json_schema(), method="json_schema"
+        )
         self._planner = (
             structured.with_retry(stop_after_attempt=max_llm_retries + 1)
             if max_llm_retries > 0
