@@ -104,7 +104,8 @@ def load_cuda_libraries() -> bool:
         if directory is None or not (directory / subdir / name).is_file():
             return False
         paths.append(directory / subdir / name)
-    if windows:
+    # Spelled out (not ``if windows``) so mypy knows this branch is Windows-only.
+    if sys.platform == "win32":
         for directory in {path.parent for path in paths}:
             os.add_dll_directory(str(directory))
     for path in paths:
