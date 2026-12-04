@@ -1,0 +1,87 @@
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+
+/* The theme follows the `dark` class on <html> (set by useTheme), not only the OS setting. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Theme colors in one place:
+ * - light: white background, blue buttons, black text;
+ * - dark: dark gray background, orange buttons, white text.
+ * Components use these names (bg-surface, bg-primary…) and never a fixed color.
+ */
+:root {
+  --surface: var(--color-white);
+  --surface-muted: var(--color-zinc-50);
+  --border: var(--color-zinc-200);
+  --text: var(--color-black);
+  --text-muted: var(--color-zinc-500);
+  --primary: var(--color-blue-600);
+  --primary-hover: var(--color-blue-700);
+  --primary-soft: var(--color-blue-50);
+  --primary-text: var(--color-blue-700);
+}
+
+.dark {
+  --surface: var(--color-zinc-800);
+  --surface-muted: var(--color-zinc-900);
+  --border: var(--color-zinc-700);
+  --text: var(--color-white);
+  --text-muted: var(--color-zinc-400);
+  /* A darker orange than orange-500, so white text on the buttons reads well. */
+  --primary: var(--color-orange-600);
+  --primary-hover: var(--color-orange-700);
+  --primary-soft: color-mix(in oklab, var(--color-orange-500) 15%, transparent);
+  --primary-text: var(--color-orange-400);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-border: var(--border);
+  --color-text: var(--text);
+  --color-text-muted: var(--text-muted);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-text: var(--primary-text);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-surface text-text antialiased;
+  }
+  /* Selected text on the dark theme uses the theme's orange, not the browser's blue. */
+  .dark ::selection {
+    background-color: var(--color-orange-600);
+    color: var(--color-white);
+  }
+}
+
+/*
+ * Markdown of the answers: black on the light theme, white on the dark one.
+ * Outside any layer on purpose: the typography plugin sets these variables in the
+ * utilities layer, and only unlayered rules win over it.
+ */
+.markdown.prose {
+  --tw-prose-body: var(--text);
+  --tw-prose-headings: var(--text);
+  --tw-prose-bold: var(--text);
+  --tw-prose-lead: var(--text);
+  --tw-prose-links: var(--primary-text);
+  --tw-prose-code: var(--text);
+  --tw-prose-quotes: var(--text);
+  --tw-prose-counters: var(--text-muted);
+  --tw-prose-bullets: var(--text-muted);
+  --tw-prose-hr: var(--border);
+  --tw-prose-quote-borders: var(--border);
+  --tw-prose-th-borders: var(--border);
+  --tw-prose-td-borders: var(--border);
+  --tw-prose-captions: var(--text-muted);
+}

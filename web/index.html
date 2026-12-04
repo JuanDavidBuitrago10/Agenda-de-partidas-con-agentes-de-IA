@@ -1,51 +1,21 @@
 <!doctype html>
 <html lang="es">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>QA de historias</title>
-  <link rel="stylesheet" href="styles.css">
-</head>
-<body>
-  <!--
-    QA web (RF-12), no framework: HTML + CSS + JavaScript.
-    - Left column: story list or one story's detail (hash routes).
-    - Right column: chat with the QA agent and, next to it, the saved
-      conversations to resume an earlier one. Conversations live on the server;
-      the browser only remembers the open one's ID.
-  -->
-  <header class="topbar">
-    <a class="brand" href="#/">QA de historias</a>
-    <span class="sub" id="meetings-summary"></span>
-  </header>
-
-  <main class="content">
-    <section class="panel" id="view" aria-live="polite"></section>
-
-    <aside class="panel chat" aria-label="Chat de QA">
-      <div class="chat-header">
-        <h2>Chat de QA</h2>
-        <div class="actions">
-          <button type="button" class="secondary-button" id="toggle-conversations"
-                  aria-controls="conversations" aria-expanded="true">Conversaciones</button>
-          <button type="button" class="secondary-button" id="new-conversation">Nueva conversación</button>
-        </div>
-      </div>
-      <div class="chat-body">
-        <nav class="conversations" id="conversations" aria-label="Conversaciones anteriores">
-          <ul id="conversation-list"></ul>
-        </nav>
-        <div class="chat-main">
-          <div class="messages" id="messages"></div>
-          <form class="input-row" id="chat-form">
-            <textarea id="question" rows="2" placeholder="Pregunta sobre las historias… (Enter para enviar)" required></textarea>
-            <button type="submit" id="send">Enviar</button>
-          </form>
-        </div>
-      </div>
-    </aside>
-  </main>
-
-  <script src="app.js"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>QA de historias</title>
+    <script>
+      // Applies the theme before the first paint so a dark-theme page never flashes white.
+      (function () {
+        var saved = localStorage.getItem("qa-stories:theme");
+        var dark = saved ? saved === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+        document.documentElement.classList.toggle("dark", dark);
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-DLnwVzWk.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-C3LNuZHZ.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
 </html>
