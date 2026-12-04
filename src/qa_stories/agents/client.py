@@ -131,3 +131,22 @@ def create_chat_model(config: Settings, agent: AgentName) -> BaseChatModel:
         tags=[f"agent:{agent}"],
         metadata={"agente": agent},
     )
+
+
+def create_model_by_id(config: Settings, model_id: str, max_tokens: int, tag: str) -> BaseChatModel:
+    """A chat model chosen at run time: a specialist's pick from the catalog, or the
+    vision model of the pipeline. Same OpenRouter settings as ``create_chat_model``.
+
+    The id always comes from the ``.env`` (catalog or ``QA_MODELO_VISION``), checked
+    by the caller; never typed in the code (RNF-03).
+    """
+    return ChatOpenAI(
+        model_name=model_id,
+        openai_api_key=SecretStr(config.require("openrouter_api_key")),
+        openai_api_base=config.openrouter_url,
+        temperature=0.0,
+        max_retries=0,
+        extra_body={"usage": {"include": True}, "max_tokens": max_tokens},
+        tags=[f"agent:{tag}"],
+        metadata={"agente": tag},
+    )

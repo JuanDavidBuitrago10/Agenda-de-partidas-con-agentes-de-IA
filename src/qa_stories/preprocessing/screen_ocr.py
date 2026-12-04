@@ -306,15 +306,23 @@ class OcrDescriber(FrameDescriber):
             visible_ids=find_story_ids(text),
         )
 
+    def finish(self, events: list[ScreenEvent]) -> list[ScreenEvent]:
+        return drop_recurring_lines(events)
+
 
 def screen_events(
     video: Path, meeting_folder: Path, extractor: FrameExtractor, describer: FrameDescriber
 ) -> list[ScreenEvent]:
-    events = [
-        describer.describe(f, meeting_folder) for f in extractor.extract(video, meeting_folder)
-    ]
+    return describe_frames(extractor.extract(video, meeting_folder), meeting_folder, describer)
+
+
+def describe_frames(
+    frames: list[ExtractedFrame], meeting_folder: Path, describer: FrameDescriber
+) -> list[ScreenEvent]:
+    """Describes already extracted frames: also used to read them again with another reader."""
+    events = describer.describe_many(frames, meeting_folder)
     events.sort(key=lambda e: time_to_seconds(e.t))
-    return drop_recurring_lines(drop_truncated_ids(events))
+    return describer.finish(drop_truncated_ids(events))
 
 
 def _row_key(line: str) -> str:

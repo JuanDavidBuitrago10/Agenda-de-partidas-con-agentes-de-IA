@@ -165,6 +165,8 @@ class ApiTranscriber(Transcriber):
         self._api_key = api_key
         self._transport = transport
         self._http: httpx.Client | None = None
+        # USD of each successful call, as the provider reports it (RNF-09).
+        self.costs: list[float] = []
 
     @property
     def model(self) -> str:
@@ -204,6 +206,8 @@ class ApiTranscriber(Transcriber):
         except ValidationError as error:
             raise TranscriptionError(f"respuesta con formato inesperado: {error}") from error
         segments = to_segments(parsed)
+        if parsed.usage and parsed.usage.cost:
+            self.costs.append(parsed.usage.cost)
         log.info(
             "audio transcrito por API",
             extra={

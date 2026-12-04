@@ -128,6 +128,44 @@ def test_screens_are_read_again_when_the_reading_rules_change(data_dir: Path) ->
     assert reread.reader_version == READER_VERSION
 
 
+class VisionLikeDescriber(CountingDescriber):
+    @property
+    def name(self) -> str:
+        return "vision:otro/modelo"
+
+
+def test_a_new_reader_describes_the_saved_frames_without_extracting(data_dir: Path) -> None:
+    (folder(data_dir) / FRAMES_FILE).unlink()
+    (folder(data_dir) / VIDEO_FILE).write_bytes(b"video")
+    pipeline.preprocess("sim-2611", data_dir, UTC, ExtractorFalso(), CountingDescriber())
+    frame = folder(data_dir) / "frames/sim-2611/0050.png"
+    frame.parent.mkdir(parents=True, exist_ok=True)
+    frame.write_bytes(b"png")
+    vision = VisionLikeDescriber()
+
+    # OCR -> vision: same video and frames on disk, so only the description is redone.
+    pipeline.preprocess("sim-2611", data_dir, UTC, ExtractorQueFalla(), vision)
+
+    assert vision.calls == 1
+    saved = pipeline.ScreenDetection.model_validate_json(
+        (folder(data_dir) / pipeline.SCREEN_FILE).read_bytes()
+    )
+    assert saved.describer == "vision:otro/modelo"
+    pipeline.preprocess("sim-2611", data_dir, UTC, ExtractorQueFalla(), vision)
+    assert vision.calls == 1  # and then reused
+
+
+def test_a_new_reader_extracts_again_when_the_frames_are_gone(data_dir: Path) -> None:
+    (folder(data_dir) / FRAMES_FILE).unlink()
+    (folder(data_dir) / VIDEO_FILE).write_bytes(b"video")
+    pipeline.preprocess("sim-2611", data_dir, UTC, ExtractorFalso(), CountingDescriber())
+    vision = VisionLikeDescriber()
+
+    pipeline.preprocess("sim-2611", data_dir, UTC, ExtractorFalso(), vision)
+
+    assert vision.calls == 1
+
+
 def test_video_sin_extractor_queda_sin_pantalla(data_dir: Path) -> None:
     # Antes era un error; ahora una reunión con solo el video arma la línea de
     # tiempo con la voz y espera al extractor de frames para la pantalla.

@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 from qa_stories.agents import qa as qa_agent
 from qa_stories.agents.client import ModelError, create_chat_model
 from qa_stories.agents.qa_tools import create_tools, shared_connection
+from qa_stories.agents.specialists import Specialists
 from qa_stories.config import Settings, enable_tracing
 from qa_stories.persistence import repositories
 from qa_stories.persistence.db import apply_migrations, connect
@@ -68,23 +69,40 @@ class Services:
         connection_factory: Callable[[], DbConnection],
         model_factory: Callable[[], BaseChatModel],
         embeddings_factory: Callable[[], EmbeddingGenerator],
+        specialists_factory: Callable[[], Specialists | None] = lambda: None,
     ) -> None:
         self.config = config
         self._connection_factory = connection_factory
         self._model_factory = model_factory
         self._embeddings_factory = embeddings_factory
+        self._specialists_factory = specialists_factory
         self._model: BaseChatModel | None = None
         self._embeddings: EmbeddingGenerator | None = None
+        self._specialists: Specialists | None = None
+        self._specialists_built = False
 
     @classmethod
-    def from_config(cls, config: Settings) -> "Services":
+    def from_config(
+        cls,
+        config: Settings,
+        specialists_factory: Callable[[], Specialists | None] = lambda: None,
+    ) -> "Services":
         enable_tracing()
         return cls(
             config,
             connection_factory=lambda: connect(config.require("database_url")),
             model_factory=lambda: create_chat_model(config, "qa"),
             embeddings_factory=lambda: RemoteEmbeddings.from_config(config),
+            specialists_factory=specialists_factory,
         )
+
+    @property
+    def specialists(self) -> Specialists | None:
+        """The orchestrator's specialists (phase 5); ``None`` without a model catalog."""
+        if not self._specialists_built:
+            self._specialists = self._specialists_factory()
+            self._specialists_built = True
+        return self._specialists
 
     @contextmanager
     def connection(self) -> Iterator[DbConnection]:
@@ -272,13 +290,15 @@ def _chat_stream(
 
             factory = shared_connection(connection)
 
+            specialists = services.specialists
             agent = qa_agent.build_agent(
                 services.model,
-                create_tools(factory, embeddings),
+                create_tools(factory, embeddings, specialists),
                 factory,
                 embeddings.model,
                 config.qa_max_rounds,
                 config.max_llm_retries,
+                specialists_brief=specialists.brief() if specialists else "",
             )
             for event in qa_agent.respond(
                 question, previous, agent, {"conversation_id": str(conversation_id)}

@@ -370,8 +370,38 @@ LangChain con argumentos Pydantic) y corren en transacciones `READ ONLY`.
   `x-net-application-id`), incluso con una letra mal leída por el OCR.
 - `ver_momento` devuelve lo que se dijo, quién lo dijo y lo que se veía en pantalla
   alrededor de un minuto: une la voz con la pantalla de ese momento.
- Cada pregunta cuesta
-del orden de USD 0,02 a 0,05 con `anthropic/claude-sonnet-5.5`.
+
+Cada pregunta cuesta del orden de USD 0,02 a 0,05 con `anthropic/claude-sonnet-5.5`, más lo
+que gasten los especialistas.
+
+### Orquestador y especialistas (fases 3 y 5)
+
+El agente de QA **orquesta**: primero consulta la base y, cuando el texto extraído no basta o
+puede estar mal leído, pide a un especialista que vuelva a la fuente original, eligiendo el
+modelo según el caso.
+
+| Especialista | Herramienta | Qué hace |
+| --- | --- | --- |
+| Analista visual | `analizar_pantalla` | Mira la captura de un minuto con un modelo de visión y responde una pregunta concreta (una query, una tabla, un valor) |
+| Oído | `escuchar_tramo` | Vuelve a transcribir hasta 120 s de audio para confirmar lo dicho |
+
+- **Elige el modelo él mismo**, solo del catálogo `QA_CATALOGO_MODELOS` (económico, balanceado,
+  potente, con su uso recomendado). Si una lectura no le convence, escala a otro modelo.
+- **Lo exacto se verifica en la fuente:** código, consultas, números o IDs se confirman con la
+  captura antes de responder; si difieren de lo guardado, gana la captura y lo avisa.
+- **Límites del código:** permisos (`QA_PERMITIR_CAPTURAS`, `QA_PERMITIR_AUDIO`, apagados por
+  defecto porque la imagen y el audio salen al proveedor) y presupuesto por pregunta
+  (`QA_MAX_CONSULTAS_ESPECIALISTAS`, `QA_MAX_USD_ESPECIALISTAS`).
+- **Pantallas con visión al procesar (fase 3):** con `QA_PERMITIR_CAPTURAS=true` cada captura se
+  describe además con `QA_MODELO_VISION` (unos USD 0,16 por hora de reunión con
+  `google/gemini-3.5-flash-lite`). Para pasar una reunión ya procesada de OCR a visión basta con
+  `qa preprocesar --reunion <id>`: reutiliza capturas, transcripción y hablantes.
+
+Medido en la reunión real: el agente encontró una propiedad que solo se vio en pantalla
+(`UseSQS`), comparó tres lecturas distintas del OCR y escaló de un modelo económico a uno
+balanceado para confirmar el nombre exacto. En otra pregunta detectó que la descripción
+guardada había cambiado un dígito de una tabla (`.703` por `.107`) y respondió con el valor de
+la captura.
 
 ### Cómo está armado el agente de QA
 

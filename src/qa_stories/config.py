@@ -148,6 +148,27 @@ class Settings(BaseSettings):
     # forever. The code decides it, not the model.
     qa_max_rounds: int = _env("MAX_RONDAS_QA", 6, gt=0)
 
+    # --- Orchestrator and specialists (phase 5) -----------------------------------------------
+    # The QA agent orchestrates specialists that go back to the original screen or audio.
+    # Catalog of models it may choose from, as JSON (see .env.example and
+    # agents/model_catalog.py). No default (RNF-03): without it, no specialists.
+    model_catalog: str | None = _env("CATALOGO_MODELOS")
+    # What may leave the machine. Off by default: screenshots and audio clips go to the
+    # model provider, and that needs the team's approval.
+    allow_screenshots: bool = _env("PERMITIR_CAPTURAS", False)
+    allow_audio: bool = _env("PERMITIR_AUDIO", False)
+    # Caps per question, decided by the code (not the model).
+    specialist_max_calls: int = _env("MAX_CONSULTAS_ESPECIALISTAS", 4, ge=0)
+    specialist_max_usd: float = _env("MAX_USD_ESPECIALISTAS", 0.25, ge=0)
+    specialist_max_tokens: int = _env("MAX_TOKENS_ESPECIALISTA", 3000, gt=0)
+
+    # --- Screen reading with a vision model (phase 3) ---------------------------------------
+    # With QA_PERMITIR_CAPTURAS=true and QA_MODELO_VISION set, each screen is also
+    # described by a vision model (preprocessing/vision_describer.py); OCR stays as the
+    # evidence for story IDs and as the fallback.
+    vision_max_tokens: int = _env("MAX_TOKENS_VISION", 3000, gt=0)
+    vision_workers: int = _env("HILOS_VISION", 4, gt=0)
+
     # --- API and web (phase 5) ------------------------------------------------------------
     host: str = _env("HOST", "127.0.0.1")
     port: int = _env("PUERTO", 8000)

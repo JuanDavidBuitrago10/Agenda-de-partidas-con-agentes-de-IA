@@ -68,7 +68,15 @@ PROMPTS_DIR = Path(__file__).parent / "prompts"
 QA_PROMPT_PATH = PROMPTS_DIR / "qa.md"
 PLAN_PROMPT_PATH = PROMPTS_DIR / "planner.md"
 
-ToolName = Literal["listar_historias", "obtener_historia", "buscar", "ver_capturas", "ver_momento"]
+ToolName = Literal[
+    "listar_historias",
+    "obtener_historia",
+    "buscar",
+    "ver_capturas",
+    "ver_momento",
+    "analizar_pantalla",
+    "escuchar_tramo",
+]
 
 _TYPE_HINTS: dict[str, re.Pattern[str]] = {
     "screen": re.compile(r"pantalla|mostr|captura|vista|se ve", re.IGNORECASE),
@@ -402,10 +410,13 @@ class Reason(AgentMiddleware[QaState, Any]):
 
     state_schema = QaState
 
-    def __init__(self, max_rounds: int) -> None:
+    def __init__(self, max_rounds: int, specialists_brief: str = "") -> None:
         super().__init__()
         self._max_rounds = max_rounds
         self._instructions = QA_PROMPT_PATH.read_text(encoding="utf-8").rstrip()
+        # Models the orchestrator may pick for its specialists, and the limits.
+        if specialists_brief:
+            self._instructions += f"\n\n{specialists_brief}"
 
     def before_model(self, state: QaState, runtime: Runtime[Any]) -> dict[str, Any] | None:
         return {"rounds": _turn_rounds(state["messages"]) + 1}

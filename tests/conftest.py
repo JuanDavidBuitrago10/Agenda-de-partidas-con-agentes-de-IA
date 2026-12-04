@@ -35,6 +35,11 @@ def sin_efectos_externos(monkeypatch: pytest.MonkeyPatch) -> None:
     # Nor real OCR: tests that need it inject a reader or opt in.
     monkeypatch.setenv("QA_DETECTAR_HABLANTES", "false")
     monkeypatch.setenv("QA_LEER_PANTALLA", "false")
+    # Nor screenshots or audio to a provider, nor the local catalog of models: tests
+    # that need specialists build them with fakes.
+    monkeypatch.setenv("QA_PERMITIR_CAPTURAS", "false")
+    monkeypatch.setenv("QA_PERMITIR_AUDIO", "false")
+    monkeypatch.setenv("QA_CATALOGO_MODELOS", "")
     # Nor log files in the repo: tests that check them pass a tmp_path.
     monkeypatch.setenv("QA_ARCHIVO_LOG", "")
     # Ninguna prueba manda trazas a LangSmith (activar_trazas respeta el entorno).

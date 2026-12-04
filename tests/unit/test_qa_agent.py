@@ -110,7 +110,7 @@ def correr(
     return list(qa.respond(question, previous or [], agent))
 
 
-NOMBRES = list(qa_tools.TOOL_NAMES)
+NOMBRES = list(qa_tools.BASE_TOOL_NAMES)
 
 
 # --- Ciclo del agente ------------------------------------------------------------------------
@@ -469,3 +469,24 @@ def test_en_modo_asincrono_la_memoria_filtra_turnos_pasados() -> None:
         "AIMessage",
         "HumanMessage",
     ]
+
+
+# --- Orchestrator (phase 5) -------------------------------------------------------------------
+
+
+def test_the_specialists_brief_reaches_the_system_prompt() -> None:
+    model = ScriptedModel("Respuesta.")
+    agent = qa.build_agent(
+        model,
+        herramientas_falsas([]),
+        sin_base,
+        "emb-1",
+        6,
+        marks_reader=marks,
+        specialists_brief="## Especialistas y modelos disponibles\n\n| `v/cheap` |",
+    )
+    list(qa.respond("¿Qué query se mostró?", [], agent))
+
+    system = str(model.llamadas[-1][0].content)
+    assert "## Especialistas y modelos disponibles" in system
+    assert "Cómo orquestar a los especialistas" in system  # from prompts/qa.md

@@ -7,7 +7,20 @@ Proyecto de aprendizaje de agentes de IA. La especificación es
 
 **Los agentes deciden; el código ejecuta los efectos.**
 
-- Hay exactamente dos agentes: el estructurador (`agents/structurer.py`) y el de QA (`agents/qa.py`).
+- Hay dos agentes: el estructurador (`agents/structurer.py`) y el de QA (`agents/qa.py`). El de QA
+  es además el **orquestador** (fase 5, aprobado el 2026-12-03): decide cuándo pedir a un
+  especialista (`agents/specialists.py`) que vuelva a la fuente original (`analizar_pantalla`:
+  captura con un modelo de visión; `escuchar_tramo`: re-transcribe un tramo de audio) y con qué
+  modelo. Los especialistas responden **una vez** (sin ciclos) y son de solo lectura.
+- El orquestador elige modelos **solo del catálogo** `QA_CATALOGO_MODELOS` (`agents/model_catalog.py`);
+  el código pone los límites que el modelo no puede saltarse: permisos (`QA_PERMITIR_CAPTURAS`,
+  `QA_PERMITIR_AUDIO`, apagados por defecto) y presupuesto por pregunta
+  (`QA_MAX_CONSULTAS_ESPECIALISTAS`, `QA_MAX_USD_ESPECIALISTAS`). Un error de especialista vuelve
+  al agente como dato (para que cambie de modelo o responda con lo que tiene), no rompe la conversación.
+- El analista visual recibe **solo la imagen y la pregunta**, nunca la descripción guardada de esa
+  pantalla: con ella confirmaba un dígito mal leído en vez de leer la imagen.
+- Los archivos de la reunión llegan a los especialistas por el protocolo `MeetingMedia`
+  (implementado en `pipeline.LocalMeetingMedia`, que nunca lee fuera de la carpeta de la reunión).
 - Solo el de QA es agéntico: `qa.build_agent` arma `create_agent` de LangChain + los 7
   componentes (Goal, Sense, Reason, Plan, Act, Memory, Coordinate) como middlewares en
   `agents/qa_components.py`. El orden de la lista de middlewares importa (los `before_agent`
@@ -28,7 +41,8 @@ Proyecto de aprendizaje de agentes de IA. La especificación es
   resultados de herramientas. No hay memoria de largo plazo entre conversaciones.
 - Las herramientas reciben una fábrica de conexiones (`ConnectionFactory`): la API y la CLI prestan la
   suya con `nullcontext(conexion)`; `langgraph dev` abre una por llamada.
-- El orden del pipeline está fijo en `pipeline.py`. **No crear un agente orquestador.**
+- El orden del pipeline está fijo en `pipeline.py`: el pipeline **no** tiene orquestador. Orquestar es
+  solo cosa del agente de QA al responder.
 - Los agentes dependen de `BaseChatModel` (LangChain), nunca del SDK de un proveedor. El modelo
   real se construye solo en `agents/client.py: create_chat_model` (OpenRouter vía `ChatOpenAI`).
   En pruebas unitarias se usa `tests/unit/fake_clients.py: ScriptedModel`.
@@ -82,7 +96,9 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
   los MP4: `preprocessing/audio.py`, `preprocessing/transcription.py`,
   `preprocessing/local_transcription.py`, `preprocessing/api_transcription.py` e
   `ingestion/web_videos.py`; para hablantes y pantalla:
-  `preprocessing/speakers.py` y `preprocessing/screen_ocr.py`.
+  `preprocessing/speakers.py` y `preprocessing/screen_ocr.py`; para orquestador y visión (fases 3 y 5):
+  `agents/model_catalog.py`, `agents/specialists.py`, `agents/prompts/visual_analyst.md`,
+  `agents/prompts/screen_reader.md` y `preprocessing/vision_describer.py`.
 - Los nombres de archivo de una reunión (`ARCHIVO_*`) viven en `ingestion/base.py`; el pipeline
   nunca importa de `ingestion/simulated.py` ni de `ingestion/meet.py`.
 - El estado por reunión (`data/meetings/<id>/state.json`, `MeetingState` en `pipeline.py`)
@@ -103,6 +119,12 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
   `cli.py: create_transcriber`; en pruebas se reemplaza `pipeline.prepare_audio` y se usa un
   `Transcriber` falso.
 - Video sin `frames.json` ni extractor ya no es error: la línea de tiempo queda sin pantalla.
+- Pantalla con visión (fase 3): con `QA_PERMITIR_CAPTURAS=true` y `QA_MODELO_VISION`, cada captura se
+  describe con un modelo de visión (`vision_describer.py`); el OCR sigue debajo como **evidencia de
+  IDs** (un ID del modelo cuenta solo si el OCR también lo leyó) y como respaldo si el modelo falla.
+  Caché por imagen en `vision_cache.json`. `preprocessing/` no importa `agents/`: el adaptador del
+  modelo (`cli.image_reader`) se arma en la CLI. Si cambia el lector, `screens.json` se rehace
+  describiendo las capturas ya extraídas (no se vuelve a extraer).
 - Reuniones de web-videos: ID `vid-<sha256[:12]>` del contenido (`ingestion/web_videos.py`), título
   = nombre del archivo (`Timeline.meeting_title`). Hablantes por OCR del panel de Meet
   (`preprocessing/speakers.py`) y pantalla por OCR (`preprocessing/screen_ocr.py`), en local;

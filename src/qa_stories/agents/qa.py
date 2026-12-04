@@ -9,8 +9,11 @@ Frontera agente / código:
 - **El modelo decide** el plan, qué herramientas usar, con qué argumentos y qué
   responder.
 - **El código ejecuta**: corre las herramientas pedidas, reintenta fallos
-  transitorios y pone el tope de rondas. No hay orquestador de agentes: el grafo
-  es el ciclo de *este* agente.
+  transitorios y pone el tope de rondas y el presupuesto de especialistas.
+- **Es el orquestador** (fase 5): además de leer la base, decide cuándo pedir a un
+  especialista (``specialists.py``) que vuelva a la captura o al audio original, y
+  con qué modelo del catálogo. Los especialistas responden una vez; solo este
+  agente razona en rondas.
 - **El agente no escribe nada.** Emite eventos; quien lo llama (API o CLI)
   decide qué guardar. Guardar la conversación es trabajo de la API.
 
@@ -108,6 +111,7 @@ def build_agent(
     max_rounds: int,
     max_llm_retries: int = 0,
     marks_reader: Callable[[], EnvironmentMarks] | None = None,
+    specialists_brief: str = "",
 ) -> QaAgent:
     """El grafo del agente: ``create_agent`` + los 7 componentes + reintentos.
 
@@ -122,7 +126,7 @@ def build_agent(
         Coordinate(marks_reader or (lambda: read_marks(factory)), embeddings_model),
         Sense(),
         Plan(model, tools, max_llm_retries),
-        Reason(max_rounds),
+        Reason(max_rounds, specialists_brief),
         Act(),
     ]
     if max_llm_retries > 0:
