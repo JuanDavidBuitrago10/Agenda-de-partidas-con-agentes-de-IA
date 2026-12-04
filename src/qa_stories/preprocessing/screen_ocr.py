@@ -12,9 +12,14 @@ Decisions:
 - **Only the shared-screen area** (left 75% of a Meet recording) is analysed;
   the speaker tile on the right belongs to ``speakers.py``.
 - **A frame is kept when the screen changed and then stayed still** (two
-  samples in a row look alike). Scrolling or a slide transition does not
-  produce a burst of near-identical frames, and a minimum gap between frames
-  bounds the total.
+  samples in a row look alike), **or every few seconds while it keeps moving**
+  (``pick_scenes``). Only waiting for it to settle lost whole stretches: on a
+  real meeting a work item was scrolled slowly for 42 s (criteria 12 to 18)
+  and no frame was kept, because the screen never stood still.
+- **Change is measured by rows, not only by pixels.** A page of thin dark text
+  on white, scrolled, changes 3-6 % of the pixels of a small grayscale sample:
+  it looked like noise. The share of rows that changed tells them apart: 2-5 %
+  for a still screen (cursor, compression), 26-37 % for a scroll or new content.
 - **Story IDs are read from the text**: Azure DevOps ("User Story 172301",
   "#172301") and the HU format ("HU-20"). They are stored canonical:
   ``172301`` and ``HU-20``. Work items of other kinds (incidents, PRs) are
@@ -71,7 +76,14 @@ PIXEL_DELTA = 30
 # Share of pixels that must move for "the screen changed" / "it is still".
 CHANGED_SHARE = 0.06
 STILL_SHARE = 0.02
+# Rows: share of the screen's rows (letterbox excluded) where something changed.
+# Measured on a real meeting: still 0.02-0.05, scroll or new content 0.26-0.37.
+NEW_ROWS = 0.25
+QUIET_ROWS = 0.10
+ROW_PIXELS = 3
 MIN_GAP_S = 6
+# While the screen keeps moving, at most one frame every this many seconds.
+MOVING_GAP_S = 8
 MAX_FRAMES = 400
 FRAMES_DIR = "frames"
 
@@ -93,7 +105,7 @@ DIGITS_MATTER_BELOW = 40
 
 # Bump when the reading rules change, so ``screens.json`` is read again
 # without forcing a new transcription (see ``pipeline._screen_events``).
-READER_VERSION = 3
+READER_VERSION = 4
 
 _SECRET = re.compile(
     r"(?i)\b(pwd|pass(?:word)?|contrase(?:ñ|n)a|token|secret|api[_-]?key|key|clave)"
@@ -196,29 +208,54 @@ def _share(a: Gray, b: Gray) -> float:
     )
 
 
-def pick_scenes(samples: Iterator[tuple[float, Gray]]) -> list[float]:
-    """Seconds at which the screen settled on something new.
+def rows_changed(a: Gray, b: Gray) -> float:
+    """Share of the screen's rows where at least ``ROW_PIXELS`` pixels changed.
 
-    A screen counts once two samples in a row look alike; its time is the
-    first of the two, when it appeared, so citations point to that moment.
+    Black letterbox rows (above and below a 16:9 picture in a 4:3 crop) never
+    count: they would dilute every change.
+    """
+    moved = np.abs(a.astype(np.int16) - b.astype(np.int16)) > PIXEL_DELTA
+    live = (a > 12).any(axis=1) | (b > 12).any(axis=1)
+    changed = (moved.sum(axis=1) >= ROW_PIXELS) & live
+    return float(changed.sum()) / max(1, int(live.sum()))
+
+
+def pick_scenes(samples: Iterator[tuple[float, Gray]]) -> list[float]:
+    """Seconds of the frames worth keeping.
+
+    1. **Settled**: two samples in a row look alike and differ from the last kept
+       frame. Its time is the first of the two, when the screen appeared, so
+       citations point to that moment.
+    2. **Moving**: the screen keeps changing (a slow scroll) and its content is
+       already far from the last kept frame. Kept at most every ``MOVING_GAP_S``,
+       so a scrolled document leaves overlapping frames instead of none.
     """
     kept: list[float] = []
     last_kept: Gray | None = None
     previous: tuple[float, Gray] | None = None
     for second, image in samples:
-        if previous is None:
+        if previous is None or last_kept is None:
             kept.append(second)
             last_kept = image
         else:
             appeared, before = previous
-            still = _share(image, before) <= STILL_SHARE
-            is_new = last_kept is not None and _share(before, last_kept) > CHANGED_SHARE
-            if still and is_new and appeared - kept[-1] >= MIN_GAP_S:
-                kept.append(appeared)
-                last_kept = before
-                if len(kept) >= MAX_FRAMES:
-                    log.warning("demasiados cambios de pantalla; se guardan los primeros")
-                    break
+            settled = (
+                _share(image, before) <= STILL_SHARE and rows_changed(image, before) <= QUIET_ROWS
+            )
+            if settled:
+                is_new = (
+                    _share(before, last_kept) > CHANGED_SHARE
+                    or rows_changed(before, last_kept) >= NEW_ROWS
+                )
+                if is_new and appeared - kept[-1] >= MIN_GAP_S:
+                    kept.append(appeared)
+                    last_kept = before
+            elif second - kept[-1] >= MOVING_GAP_S and rows_changed(image, last_kept) >= NEW_ROWS:
+                kept.append(second)
+                last_kept = image
+            if len(kept) >= MAX_FRAMES:
+                log.warning("demasiados cambios de pantalla; se guardan los primeros")
+                break
         previous = (second, image)
     return kept
 
