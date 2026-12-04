@@ -99,6 +99,12 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
   `preprocessing/speakers.py` y `preprocessing/screen_ocr.py`; para orquestador y visión (fases 3 y 5):
   `agents/model_catalog.py`, `agents/specialists.py`, `agents/prompts/visual_analyst.md`,
   `agents/prompts/screen_reader.md` y `preprocessing/vision_describer.py`.
+- La web vive en `frontend/` (aprobado): React + TypeScript + Tailwind v4 + Radix UI, con Vite y
+  pnpm. `pnpm build` la compila en `web/`, que `qa serve` sirve; ese build **sí** va a git para que
+  la API funcione sin Node (nunca editar `web/` a mano). Tema claro (blanco, botones azules) u
+  oscuro (gris oscuro, botones y selección de texto en naranja `orange-600`): los colores salen de
+  las variables de `src/index.css`. En pantallas angostas (< 1024 px) los paneles laterales empiezan
+  cerrados y se abren encima del chat.
 - Los nombres de archivo de una reunión (`ARCHIVO_*`) viven en `ingestion/base.py`; el pipeline
   nunca importa de `ingestion/simulated.py` ni de `ingestion/meet.py`.
 - El estado por reunión (`data/meetings/<id>/state.json`, `MeetingState` en `pipeline.py`)
@@ -219,6 +225,8 @@ uv run qa guardar --reunion sim-2611       # a Postgres
 uv run qa run --modo simulado --reunion sim-2611
 uv run qa serve                            # web + API en http://127.0.0.1:8000
 uv run qa ask "pregunta"
+cd frontend && pnpm install && pnpm build   # recompila la web en web/ (tras cambiar frontend/)
+cd frontend && pnpm dev                     # web en caliente en :5173 contra `qa serve` (:8000)
 uv run langgraph dev                       # Studio para depurar el agente de QA (langgraph.json)
 uv run pytest                              # unitarias + Postgres (si responde); sin tokens
 uv run pytest -m "db and not integration"  # solo Postgres (esquema pruebas)

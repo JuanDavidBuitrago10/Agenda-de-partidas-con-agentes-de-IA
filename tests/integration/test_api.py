@@ -1,6 +1,7 @@
 """RF-11 y RF-12: API HTTP y web, contra Postgres (base de pruebas) con modelo falso."""
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -254,5 +255,9 @@ def test_sirve_la_web(http: TestClient) -> None:
     start = http.get("/")
     assert start.status_code == 200
     assert "QA de historias" in start.text
-    assert http.get("/app.js").status_code == 200
-    assert http.get("/styles.css").status_code == 200
+    # The build of frontend/ (Vite) names its files with a hash: they are read from the page.
+    assets = re.findall(r'(?:src|href)="(/assets/[^"]+)"', start.text)
+    assert any(a.endswith(".js") for a in assets)
+    assert any(a.endswith(".css") for a in assets)
+    for asset in assets:
+        assert http.get(asset).status_code == 200

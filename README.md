@@ -25,6 +25,8 @@ ningún agente escribe en disco ni en la base.
 - [uv](https://docs.astral.sh/uv/) (instala Python 3.12 por su cuenta)
 - Docker con Compose (para Postgres + pgvector, desde la fase 4)
 - ffmpeg (para transcribir MP4 y para el modo real)
+- Node.js + [pnpm](https://pnpm.io/) **solo si vas a cambiar la web** (`frontend/`): el build ya
+  viene en `web/`, así que `qa serve` funciona sin Node
 
 ## Puesta en marcha
 
@@ -343,11 +345,44 @@ uv run qa serve                                   # http://127.0.0.1:8000  (API 
 uv run qa ask "¿Cuál es el límite de filas del CSV?"
 ```
 
-La web lista las historias, muestra el historial de cada una por reunión (con los
-casos de prueba enlazados al minuto del video, si la reunión tiene video) y tiene
-un chat con el agente de QA. Las conversaciones se guardan en la base; al recargar
-la página se recupera la última, y el panel **Conversaciones** junto al chat lista las
-anteriores para retomarlas (sus mensajes son el contexto que recibe el agente).
+La web tiene tres columnas: a la izquierda las **conversaciones** guardadas, en el centro el
+**chat** con el agente de QA y a la derecha las **historias de usuario**.
+
+- **Conversaciones:** se guardan en la base. Al recargar la página se recupera la última, y desde la
+  lista se puede retomar una anterior (sus mensajes son el contexto que recibe el agente).
+- **Chat:** las respuestas llegan en streaming y se muestran en Markdown. Arriba de cada respuesta,
+  "N herramientas ejecutadas" despliega las llamadas que hizo el agente para esa respuesta.
+- **Historias:** al hacer clic en una se abre su historial por reunión (`#/historias/<id>`), con
+  resumen, casos de prueba, casos borde, preguntas abiertas y capturas clave.
+- **Minutos:** los del detalle y los que cita el agente ("reunión X, min 13:05") abren el video en
+  ese segundo, si la reunión tiene video.
+- **Tema claro u oscuro:** botón en la barra superior. Claro: fondo blanco y botones azules;
+  oscuro: fondo gris oscuro, botones y selección de texto en naranja. Se recuerda en el navegador.
+- **Pantallas angostas** (menos de 1024 px): los paneles laterales empiezan cerrados y se abren
+  encima del chat con los botones de la barra superior.
+
+### Cambiar la web (`frontend/`)
+
+La web es React + TypeScript + Tailwind CSS v4 + Radix UI, con Vite. El código vive en
+`frontend/` y `pnpm build` lo compila en `web/`, que es lo que sirve `qa serve`. Ese build **sí**
+va a git; nunca se edita `web/` a mano.
+
+```bash
+cd frontend
+pnpm install          # la primera vez
+pnpm dev              # http://localhost:5173 con recarga en caliente; la API va a `qa serve` (:8000)
+pnpm typecheck        # TypeScript en modo estricto
+pnpm build            # recompila web/; hazlo antes de cada commit que toque frontend/
+```
+
+| Carpeta / archivo | Qué contiene |
+|---|---|
+| `src/App.tsx` | Diseño de tres columnas y estado de los paneles |
+| `src/components/` | Barra superior, conversaciones, chat, campo de pregunta, historias, herramientas |
+| `src/hooks/useChat.ts` | Envío a `POST /chat` y lectura del streaming |
+| `src/lib/citations.ts` | Convierte los minutos citados en enlaces al video |
+| `src/index.css` | Colores de los dos temas (variables CSS) |
+| `src/types.ts` | Tipos de TypeScript de las respuestas de la API |
 
 API (documentación interactiva en `/docs`):
 
@@ -446,6 +481,7 @@ con ngrok, lee [`web-videos/README.md`](web-videos/README.md).
 uv run ruff format .         # formato
 uv run ruff check .          # lint
 uv run mypy                  # tipos en modo estricto
+(cd frontend && pnpm typecheck)   # TypeScript de la web en modo estricto
 uv run pytest -m integration -s  # llaman a modelos reales (el LLM gasta tokens)
 uv run pytest -m "db and not integration"   # solo Postgres (esquema `pruebas`), sin gastar tokens
 uv run pytest -m integration -k apendice -s   # las 6 preguntas del apéndice B (modelo real)

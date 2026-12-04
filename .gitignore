@@ -42,3 +42,8 @@ Thumbs.db
 # Grafo de Graphify: cada desarrollador lo genera localmente (scripts/setup_hooks.sh).
 # Versionarlo provoca conflictos en graph.json.
 graphify-out/
+
+# --- Web (frontend/) ---
+# Dependencias de Node; el build sí se versiona en web/ para que `qa serve` funcione sin Node.
+frontend/node_modules/
+frontend/*.tsbuildinfo
