@@ -19,6 +19,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from qa_stories.config import reject_free_model
+
 Capability = Literal["text", "vision", "transcription"]
 Tier = Literal["economico", "balanceado", "potente"]
 
@@ -68,6 +70,11 @@ class ModelCatalog:
         ids = [m.id for m in models]
         if len(set(ids)) != len(ids):
             raise CatalogError("QA_CATALOGO_MODELOS repite un modelo")
+        for model_id in ids:
+            try:
+                reject_free_model(model_id, "QA_CATALOGO_MODELOS")
+            except ValueError as error:
+                raise CatalogError(str(error)) from error
         return cls(models)
 
     def with_capability(self, capability: Capability) -> list[CatalogModel]:

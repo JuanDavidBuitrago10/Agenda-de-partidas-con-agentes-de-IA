@@ -145,6 +145,11 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
 - Todo sale de variables de entorno con prefijo `QA_` vía `config.py` (pydantic-settings).
 - **Ningún nombre de modelo de IA ni llave en el código**, tampoco como valor por defecto.
   Usar `Settings.require("field")` en el punto donde se necesita.
+- **Privacidad (decisión del equipo, 2026-12-04):** toda llamada a OpenRouter (chat, visión,
+  especialistas, embeddings y transcripción) lleva `provider: {"data_collection": "deny"}`
+  (`config.PRIVATE_PROVIDER`): solo proveedores que no guardan ni entrenan con los datos; si
+  ninguno sirve el modelo, la llamada falla. Los modelos `:free` se rechazan al leer el `.env` y
+  el catálogo (`config.reject_free_model`). No es configurable a propósito.
 - Cada variable nueva se agrega a `.env.example` (hay una prueba que lo verifica).
 - Excepción al prefijo: `LANGSMITH_*` las lee el SDK de LangSmith. `config.py: enable_tracing()` las
   copia del `.env` al entorno; las pruebas las apagan (`LANGSMITH_TRACING=false`).

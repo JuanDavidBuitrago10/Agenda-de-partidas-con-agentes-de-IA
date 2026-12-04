@@ -28,6 +28,24 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Data privacy (team decision, 2026-12-04): meetings carry screenshots, audio and
+# client data. OpenRouter routes each call to one of several providers per model,
+# and some keep or train on what they receive (free models above all). Every call
+# asks OpenRouter to use only providers that neither store nor train on the data;
+# if none can serve the model, the call fails instead of sending the data elsewhere.
+PRIVATE_PROVIDER: dict[str, str] = {"data_collection": "deny"}
+# OpenRouter marks free models with this suffix; they are rejected outright.
+FREE_MODEL_SUFFIX = ":free"
+
+
+def reject_free_model(model_id: str, variable: str) -> None:
+    if model_id.strip().lower().endswith(FREE_MODEL_SUFFIX):
+        raise ValueError(
+            f"{variable} usa un modelo gratuito ({model_id}). No se permiten: sus "
+            "proveedores pueden guardar o entrenar con los datos de las reuniones."
+        )
+
+
 # Values the person types (QA_MODO, qa ingest --modo): they stay in Spanish.
 Mode = Literal["simulado", "real", "web-videos"]
 
@@ -49,6 +67,21 @@ class Settings(BaseSettings):
         extra="ignore",
         populate_by_name=True,
     )
+
+    @field_validator(
+        "structurer_model",
+        "vision_model",
+        "qa_model",
+        "embeddings_model",
+        "transcription_model",
+        "transcription_fallback_model",
+    )
+    @classmethod
+    def _no_free_models(cls, value: str | None, info: Any) -> str | None:
+        if value:
+            field = cls.model_fields[info.field_name]
+            reject_free_model(value, str(field.validation_alias))
+        return value
 
     # --- Meeting source -----------------------------------------------------------
     # The mode only decides which MeetingSource implementation the pipeline gets.

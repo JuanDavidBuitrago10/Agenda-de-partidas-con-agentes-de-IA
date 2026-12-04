@@ -142,6 +142,7 @@ def test_sends_model_language_and_word_timestamps(audio: Path) -> None:
     assert 'name="response_format"\r\n\r\nverbose_json' in content
     assert content.count('name="timestamp_granularities[]"') == 2
     assert 'filename="bloque_000.ogg"' in content
+    assert 'name="provider"\r\n\r\n{"data_collection": "deny"}' in content
     assert [s.text for s in segments] == ["Hola equipo.", "Empecemos ya."]
     assert api.model == "main/model"
 
@@ -161,6 +162,7 @@ def test_large_files_go_as_base64_json(audio: Path, monkeypatch: pytest.MonkeyPa
     assert payload["model"] == "main/model"
     assert payload["timestamp_granularities"] == ["word", "segment"]
     assert payload["input_audio"] == {"data": "T2dnUyBmYWtlIGF1ZGlv", "format": "ogg"}
+    assert payload["provider"] == {"data_collection": "deny"}
 
 
 # --- Retries and fallback ---------------------------------------------------------------

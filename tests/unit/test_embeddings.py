@@ -74,7 +74,9 @@ def test_desde_configuracion(monkeypatch: pytest.MonkeyPatch) -> None:
         assert client.openai_api_base == Settings().openrouter_url
         assert client.check_embedding_ctx_length is False
         # Perplexity (y otros) exigen input_type; LangChain no lo manda solo.
-        assert client.model_kwargs == {"extra_body": {"input_type": input_type}}
+        assert client.model_kwargs == {
+            "extra_body": {"input_type": input_type, "provider": {"data_collection": "deny"}}
+        }
 
 
 def test_consulta_y_documentos_usan_su_propio_tipo() -> None:

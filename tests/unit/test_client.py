@@ -33,7 +33,11 @@ def test_el_modelo_sale_de_la_configuracion(config: Settings) -> None:
 
 def test_max_tokens_y_costo_viajan_en_el_cuerpo(config: Settings) -> None:
     carga = create_chat_model(config, "qa")._get_request_payload([HumanMessage(content="hola")])  # type: ignore[attr-defined]
-    assert carga["extra_body"] == {"usage": {"include": True}, "max_tokens": 777}
+    assert carga["extra_body"] == {
+        "usage": {"include": True},
+        "max_tokens": 777,
+        "provider": {"data_collection": "deny"},
+    }
     assert "max_completion_tokens" not in carga
 
 
@@ -155,3 +159,21 @@ def test_structured_output_chunks_keep_tokens_and_cost(config: Settings) -> None
     assert generation.message.usage_metadata["input_tokens"] == 256
     assert generation.message.usage_metadata["output_tokens"] == 59
     assert generation.message.response_metadata["cost_usd"] == pytest.approx(0.0002)
+
+
+def test_every_chat_model_only_uses_providers_that_do_not_keep_the_data(config: Settings) -> None:
+    from qa_stories.agents.client import create_model_by_id
+
+    model = create_model_by_id(config, "v/vision", 100, "vision")
+    payload = model._get_request_payload([HumanMessage(content="hola")])  # type: ignore[attr-defined]
+
+    assert payload["extra_body"]["provider"] == {"data_collection": "deny"}
+
+
+@pytest.mark.parametrize("variable", ["QA_MODELO_QA", "QA_MODELO_VISION", "QA_MODELO_EMBEDDINGS"])
+def test_free_models_are_rejected(monkeypatch: pytest.MonkeyPatch, variable: str) -> None:
+    from pydantic import ValidationError
+
+    monkeypatch.setenv(variable, "some/model:free")
+    with pytest.raises(ValidationError, match=f"{variable} usa un modelo gratuito"):
+        Settings()

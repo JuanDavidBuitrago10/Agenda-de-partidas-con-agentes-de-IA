@@ -29,7 +29,7 @@ from typing import Any, Literal
 from langchain_openai import OpenAIEmbeddings
 from pydantic import SecretStr
 
-from qa_stories.config import Settings
+from qa_stories.config import PRIVATE_PROVIDER, Settings
 
 # Estimación conservadora: en español un token ronda los 4 caracteres; con 3 se
 # sobreestima, así un texto aceptado nunca supera el límite real.
@@ -109,7 +109,9 @@ class RemoteEmbeddings(EmbeddingGenerator):
                 check_embedding_ctx_length=False,
                 chunk_size=BATCH_SIZE,
                 # ``input_type`` no es un parámetro del SDK de OpenAI: va en el cuerpo.
-                model_kwargs={"extra_body": {"input_type": input_type}},
+                model_kwargs={
+                    "extra_body": {"input_type": input_type, "provider": PRIVATE_PROVIDER}
+                },
             )
 
         self._clients: dict[InputType, Any] = {t: create(t) for t in ("document", "query")}

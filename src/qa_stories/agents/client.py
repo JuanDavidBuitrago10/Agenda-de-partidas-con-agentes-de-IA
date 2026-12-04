@@ -35,7 +35,7 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, LLMResul
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, SecretStr
 
-from qa_stories.config import Settings
+from qa_stories.config import PRIVATE_PROVIDER, Settings
 
 log = logging.getLogger(__name__)
 
@@ -178,7 +178,11 @@ def create_chat_model(config: Settings, agent: AgentName) -> BaseChatModel:
         # Pide el bloque ``usage`` también al final del streaming (RNF-09).
         stream_usage=True,
         # OpenRouter agrega el costo en USD al bloque ``usage``.
-        extra_body={"usage": {"include": True}, "max_tokens": max_tokens},
+        extra_body={
+            "usage": {"include": True},
+            "max_tokens": max_tokens,
+            "provider": PRIVATE_PROVIDER,
+        },
         tags=[f"agent:{agent}"],
         metadata={"agent": agent},
     )
@@ -198,7 +202,11 @@ def create_model_by_id(config: Settings, model_id: str, max_tokens: int, tag: st
         temperature=0.0,
         max_retries=0,
         stream_usage=True,
-        extra_body={"usage": {"include": True}, "max_tokens": max_tokens},
+        extra_body={
+            "usage": {"include": True},
+            "max_tokens": max_tokens,
+            "provider": PRIVATE_PROVIDER,
+        },
         tags=[f"agent:{tag}"],
         metadata={"agent": tag},
     )

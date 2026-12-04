@@ -103,3 +103,15 @@ def test_budget_holds_under_parallel_calls() -> None:
     for t in threads:
         t.join()
     assert len(granted) == 5
+
+
+def test_the_catalog_rejects_free_models() -> None:
+    import json
+
+    from qa_stories.agents.model_catalog import CatalogError, ModelCatalog
+
+    raw = json.dumps(
+        [{"id": "x/y:free", "capabilities": ["text"], "tier": "economico", "use_for": "todo"}]
+    )
+    with pytest.raises(CatalogError, match="modelo gratuito"):
+        ModelCatalog.from_json(raw)
