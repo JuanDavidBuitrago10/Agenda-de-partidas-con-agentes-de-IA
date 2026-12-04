@@ -295,7 +295,7 @@ function formatDate(iso) {
 
 function markCurrent() {
   const current = localStorage.getItem(CONVERSATION_KEY);
-  for (const button of conversationList.querySelectorAll("button")) {
+  for (const button of conversationList.querySelectorAll("button[data-id]")) {
     button.setAttribute("aria-current", String(button.dataset.id === current));
   }
 }
@@ -311,14 +311,20 @@ async function loadConversationList() {
       <li><button type="button" data-id="${escapeHtml(c.id)}" title="${escapeHtml(c.title)}">
         <span class="title">${escapeHtml(c.title)}</span>
         <span class="detail">${formatDate(c.updated_at)} · ${c.messages} mensaje${c.messages === 1 ? "" : "s"}</span>
-      </button></li>`).join("");
+      </button><button type="button" class="delete" data-delete-id="${escapeHtml(c.id)}"
+        title="Eliminar conversación" aria-label="Eliminar conversación: ${escapeHtml(c.title)}">×</button></li>`).join("");
     markCurrent();
   } catch (error) {
     conversationList.innerHTML = `<li class="empty">No se pudo cargar la lista: ${escapeHtml(error.message)}</li>`;
   }
 }
 
-conversationList.addEventListener("click", (event) => {
+conversationList.addEventListener("click", async (event) => {
+  const remove = event.target.closest("button[data-delete-id]");
+  if (remove) {
+    await deleteConversation(remove.dataset.deleteId);
+    return;
+  }
   const chosen = event.target.closest("button[data-id]");
   // While an answer is arriving the conversation does not change: they would mix.
   if (!chosen || sendButton.disabled) return;
@@ -327,6 +333,25 @@ conversationList.addEventListener("click", (event) => {
   loadConversation();
   questionField.focus();
 });
+
+// Deleting cannot be undone, so it asks first. Not while an answer is arriving: that
+// conversation is about to be saved again.
+async function deleteConversation(id) {
+  if (sendButton.disabled) return;
+  if (!window.confirm("¿Eliminar esta conversación? No se puede deshacer.")) return;
+  try {
+    const response = await fetch(`/conversations/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (!response.ok && response.status !== 404) throw new Error(`Error ${response.status}`);
+  } catch (error) {
+    window.alert(`No se pudo eliminar: ${error.message}`);
+    return;
+  }
+  if (localStorage.getItem(CONVERSATION_KEY) === id) {
+    localStorage.removeItem(CONVERSATION_KEY);
+    showEmptyChat();
+  }
+  loadConversationList();
+}
 
 toggleConversations.addEventListener("click", () => {
   conversationsPanel.hidden = !conversationsPanel.hidden;

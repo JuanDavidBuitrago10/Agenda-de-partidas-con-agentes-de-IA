@@ -710,6 +710,15 @@ def get_conversation(connection: DbConnection, conversation_id: uuid.UUID) -> Co
     return Conversation(id=row[0], created_at=row[1], messages=row[2])
 
 
+def delete_conversation(connection: DbConnection, conversation_id: uuid.UUID) -> bool:
+    """Deletes a conversation and its messages. ``False`` if it did not exist."""
+    with connection.transaction():
+        cursor = connection.execute(
+            "DELETE FROM qa_conversations WHERE id = %s", (conversation_id,)
+        )
+    return cursor.rowcount > 0
+
+
 def add_messages(
     connection: DbConnection, conversation_id: uuid.UUID, messages: list[ConversationMessage]
 ) -> None:

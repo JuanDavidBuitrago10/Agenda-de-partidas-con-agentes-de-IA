@@ -217,6 +217,25 @@ def test_conversacion_inexistente(http: TestClient) -> None:
 # --- OpenAPI y web --------------------------------------------------------------------------
 
 
+def test_delete_a_conversation(
+    url_pruebas: str, connection: psycopg.Connection[tuple[Any, ...]], base_con_sim_2611: Path
+) -> None:
+    http = crear_cliente_http(url_pruebas, base_con_sim_2611, ScriptedModel("Uno.", "Dos."))
+    kept = eventos_sse(http.post("/chat", json={"message": "se queda"}).text)[0][1]["id"]
+    gone = eventos_sse(http.post("/chat", json={"message": "se borra"}).text)[0][1]["id"]
+
+    assert http.delete(f"/conversations/{gone}").status_code == 204
+
+    assert http.get(f"/conversations/{gone}").status_code == 404
+    assert [c["id"] for c in http.get("/conversations").json()] == [kept]
+    assert http.delete(f"/conversations/{gone}").status_code == 404  # already gone
+    assert http.delete("/conversations/no-es-un-uuid").status_code == 422
+    # Checked from another connection: the delete was committed.
+    with psycopg.connect(url_pruebas) as other:
+        count = other.execute("SELECT count(*) FROM qa_conversations").fetchone()
+    assert count is not None and count[0] == 1
+
+
 def test_documentacion_openapi(http: TestClient) -> None:
     assert http.get("/docs").status_code == 200
     rutas = http.get("/openapi.json").json()["paths"]

@@ -221,6 +221,13 @@ def create_app(services: Services | None = None) -> FastAPI:
             raise HTTPException(404, "No existe esa conversación")
         return conversation
 
+    @app.delete("/conversations/{conversation_id}", status_code=204, tags=["chat"])
+    def delete_conversation(conversation_id: uuid.UUID, connection: ConnectionDep) -> Response:
+        """Borra una conversación guardada. No se puede deshacer."""
+        if not repositories.delete_conversation(connection, conversation_id):
+            raise HTTPException(404, "No existe esa conversación")
+        return Response(status_code=204)
+
     @app.post(
         "/chat",
         tags=["chat"],

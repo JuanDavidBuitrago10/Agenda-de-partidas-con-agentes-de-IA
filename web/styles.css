@@ -136,6 +136,17 @@ span.minute { color: var(--soft); cursor: help; }
 .conversations .title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conversations .detail { display: block; color: var(--soft); font-size: 0.75rem; }
 .conversations .empty { font-size: 0.8rem; margin: 1rem auto; }
+.conversations li { position: relative; }
+.conversations li button[data-id] { padding-right: 1.8rem; }
+.conversations .delete {
+  position: absolute; top: 0.3rem; right: 0.3rem; width: 1.5rem; height: 1.5rem; padding: 0;
+  display: grid; place-items: center; font-size: 1rem; line-height: 1;
+  color: var(--soft); background: none; border-radius: 6px; opacity: 0;
+}
+.conversations li:hover .delete, .conversations .delete:focus-visible { opacity: 1; }
+.conversations .delete:hover { color: var(--warning); background: var(--warning-bg); }
+/* Touch screens have no hover: the button stays visible. */
+@media (hover: none) { .conversations .delete { opacity: 0.7; } }
 @media (max-width: 1200px) {
   .conversations { width: 170px; }
 }

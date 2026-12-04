@@ -359,6 +359,7 @@ API (documentación interactiva en `/docs`):
 | POST | `/chat` | Respuesta del agente en streaming (SSE): `conversation`, `text`, `tool`, `end`, `error` |
 | GET | `/conversations` | Conversaciones guardadas, la más reciente primero (`?limit=`, por defecto 50) |
 | GET | `/conversations/{id}` | Conversación guardada, con las herramientas usadas en cada respuesta |
+| DELETE | `/conversations/{id}` | Borra una conversación (en la web, la × de cada conversación; pide confirmación) |
 
 El agente de QA solo tiene herramientas de lectura (`list_stories`,
 `get_story`, `search`, `get_screenshots`, `see_moment`, cada una un `@tool` de
