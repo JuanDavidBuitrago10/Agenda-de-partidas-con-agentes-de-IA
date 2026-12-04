@@ -2,7 +2,7 @@ import { Bot, Loader2 } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { ChatMessage } from "../hooks/useChat";
 import { Markdown } from "./Markdown";
-import { ToolTags } from "./ToolTags";
+import { ToolCalls } from "./ToolCalls";
 
 /** The conversation, in the center: the person's questions and the agent's answers in Markdown. */
 export function ChatView({ messages }: { messages: ChatMessage[] }) {
@@ -32,6 +32,7 @@ export function ChatView({ messages }: { messages: ChatMessage[] }) {
             <div key={i} className="flex gap-3">
               <Bot className="mt-1 size-6 shrink-0 text-primary" aria-hidden />
               <div className="min-w-0 flex-1">
+                <ToolCalls tools={m.tools} />
                 {m.failed ? (
                   <p className="text-red-600 dark:text-red-400">{m.text}</p>
                 ) : m.text ? (
@@ -39,7 +40,6 @@ export function ChatView({ messages }: { messages: ChatMessage[] }) {
                 ) : (
                   <Loader2 className="size-5 animate-spin text-text-muted" aria-label="Pensando" />
                 )}
-                <ToolTags tools={m.tools} />
               </div>
             </div>
           ),
