@@ -120,10 +120,14 @@ class Settings(BaseSettings):
     block_overlap_seconds: int = _env("SOLAPE_SEGUNDOS_BLOQUE", 10, ge=0)
 
     # --- Audio transcription (preprocessing/transcription*.py) ------------------------------
-    # Engine: only "local" (faster-whisper) today. A remote API would be added here.
-    transcriber: Literal["local"] = _env("TRANSCRIPTOR", "local")
-    # No default (RNF-03): for example small, medium or large-v3.
+    # Engine: "local" (faster-whisper, offline and free) or "api" (OpenRouter
+    # speech-to-text, same key as the chat; see api_transcription.py).
+    transcriber: Literal["local", "api"] = _env("TRANSCRIPTOR", "local")
+    # No default (RNF-03). Local: small, medium, large-v3... API: an OpenRouter
+    # slug such as assemblyai/universal-3-6-pro.
     transcription_model: str | None = _env("MODELO_TRANSCRIPCION")
+    # API only: used for an audio block the main model could not transcribe.
+    transcription_fallback_model: str | None = _env("MODELO_TRANSCRIPCION_RESPALDO")
     transcription_language: str = _env("IDIOMA_TRANSCRIPCION", "es")
     transcription_device: Literal["cpu", "cuda", "auto"] = _env("DISPOSITIVO_TRANSCRIPCION", "cpu")
     # Whisper is fed windows of this many seconds (see local_transcription.py).

@@ -76,7 +76,8 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
   `scripts/` (ganchos de Graphify: `setup_hooks.sh` y `hooks/post-merge`; `migrate_data_folder.py`, que
   convierte una carpeta `datos/` del formato en español al de `data/`) y, para transcribir
   los MP4: `preprocessing/audio.py`, `preprocessing/transcription.py`,
-  `preprocessing/local_transcription.py` e `ingestion/web_videos.py`; para hablantes y pantalla:
+  `preprocessing/local_transcription.py`, `preprocessing/api_transcription.py` e
+  `ingestion/web_videos.py`; para hablantes y pantalla:
   `preprocessing/speakers.py` y `preprocessing/screen_ocr.py`.
 - Los nombres de archivo de una reunión (`ARCHIVO_*`) viven en `ingestion/base.py`; el pipeline
   nunca importa de `ingestion/simulated.py` ni de `ingestion/meet.py`.
@@ -92,7 +93,9 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
   minuto citado coincida con el minuto del video.
 - La voz sale del transcript de Meet si trae entradas; si no, y hay `video.mp4`, se transcribe el
   audio (`pipeline._eventos_voz`, hablante `Desconocido`) y queda en `transcription.json`, que se
-  reutiliza mientras no cambien el video ni el modelo. El transcriptor real se construye solo en
+  reutiliza mientras no cambien el video ni el modelo principal. `QA_TRANSCRIPTOR=api` usa
+  OpenRouter (`api_transcription.py`: modelo principal y de respaldo por bloque, frases armadas
+  con los tiempos por palabra); `local`, faster-whisper. El transcriptor real se construye solo en
   `cli.py: create_transcriber`; en pruebas se reemplaza `pipeline.prepare_audio` y se usa un
   `Transcriber` falso.
 - Video sin `frames.json` ni extractor ya no es error: la línea de tiempo queda sin pantalla.

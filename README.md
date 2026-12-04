@@ -253,16 +253,28 @@ que una segunda ingesta no cambie nada (RF-03).
 
 Las grabaciones de Meet que el equipo sube a [web-videos](web-videos/README.md) se
 procesan igual que una reunión de Meet, pero sin transcript: la voz sale del audio
-del video, transcrito con Whisper en local (sin costo por minuto y sin que el audio
-salga de la máquina).
+del video, transcrita por un modelo de OpenRouter (`QA_TRANSCRIPTOR=api`, unos USD 0,30
+por hora de reunión) o con Whisper en local (`QA_TRANSCRIPTOR=local`: gratis y sin que el
+audio salga de la máquina, pero se equivoca más con términos técnicos).
 
 En `.env`:
 
 ```bash
 QA_WEB_VIDEOS_URL=https://dig-matriarch-body.ngrok-free.dev
 QA_WEB_VIDEOS_API_KEY=...          # pídesela al responsable del servicio
-QA_MODELO_TRANSCRIPCION=small      # small, medium, large-v3...
+QA_TRANSCRIPTOR=api
+QA_MODELO_TRANSCRIPCION=assemblyai/universal-3-6-pro
+QA_MODELO_TRANSCRIPCION_RESPALDO=elevenlabs/scribe-v2
 ```
+
+**Por qué esos dos modelos.** El 2026-12-03 se compararon 8 modelos en 18 tramos de 30 s
+de una reunión real, escuchando el audio. AssemblyAI y Scribe acertaron donde Whisper
+`small` fallaba ("número del itinerario" y no "número de dinero"; "summary" y no
+"Samarit"). Se descartaron `gpt-4o-transcribe` (omite más de la mitad de lo hablado),
+`gemini-3.5-transcribe` (deja en blanco los nombres propios), `whisper-large-v3` (inventa
+"Gracias.") y `gpt-transcribe` (no devuelve tiempos, y sin tiempos no se puede citar el
+minuto). El de respaldo solo se usa para un bloque que el principal no pudo transcribir
+después de los reintentos (`QA_MAX_REINTENTOS_LLM`).
 
 ```bash
 uv run qa videos
@@ -301,8 +313,9 @@ uv run qa run --modo web-videos --reunion "Refinamiento Sprint 12 (PO).mp4"   # 
   repiten mientras no cambie el video. Si cambias el modelo de OCR o de Whisper con el
   mismo video, rehazlos con `qa preprocesar --reunion <id> --forzar` y luego corre
   `qa estructurar` y `qa guardar`.
-- Todo corre en la máquina (Whisper, OCR): sin costo por minuto. La primera vez Whisper
-  se descarga a la caché del usuario; el OCR vive en `data/models/ocr/`. Ninguno entra a git.
+- El OCR corre en la máquina, sin costo; vive en `data/models/ocr/`. Con
+  `QA_TRANSCRIPTOR=local`, Whisper también, y la primera vez se descarga a la caché del
+  usuario. Ninguno entra a git.
 
 **Acelerar Whisper con GPU NVIDIA (CUDA).** Por defecto Whisper corre en CPU. Con una
 GPU NVIDIA y su driver instalado:
@@ -416,11 +429,6 @@ uv run pytest -m integration -k apendice -s   # las 6 preguntas del apéndice B 
 
 Estamos en fase de desarrollo y demos; estas mejoras están decididas para más adelante:
 
-- **Transcripción por API** (por ejemplo, la de OpenAI, unos USD 0,36 por hora de reunión).
-  Hoy se usa Whisper `small` en local, sin costo. Se agrega como otro `Transcriber`
-  (`preprocessing/transcription.py`) y, antes de cambiar, se mide contra la reunión real.
-  Dar a Whisper local una lista de vocabulario **se probó y se descartó**: insertaba
-  términos que no se dijeron y repetía las pistas en bucle.
 - **Que el agente de QA busque también por el texto de pantalla**, para encontrar el minuto
   aunque la transcripción escriba mal un término ("Samarit" por *Summary*).
 - **Estado de procesamiento de cada video** (pendiente → procesando → listo / error) en la API

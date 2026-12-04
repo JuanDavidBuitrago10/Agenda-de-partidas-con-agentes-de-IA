@@ -42,6 +42,7 @@ from qa_stories.persistence.embeddings import (
     WrongDimension,
 )
 from qa_stories.persistence.repositories import DbConnection
+from qa_stories.preprocessing.api_transcription import ApiTranscriber, TranscriptionError
 from qa_stories.preprocessing.audio import AudioError, BlockLimits
 from qa_stories.preprocessing.frames import FrameExtractor
 from qa_stories.preprocessing.local_transcription import LocalTranscriber
@@ -169,8 +170,17 @@ def create_transcriber(config: Settings) -> Transcriber | None:
     """
     if config.transcription_model is None:
         return None
-    # Hoy QA_TRANSCRIPTOR solo admite "local"; el día que exista la API, aquí
-    # se elige la clase según su valor.
+    if config.transcriber == "api":
+        models = [config.transcription_model]
+        if config.transcription_fallback_model:
+            models.append(config.transcription_fallback_model)
+        return ApiTranscriber(
+            models,
+            config.transcription_language,
+            config.openrouter_url,
+            config.require("openrouter_api_key"),
+            max_retries=config.max_llm_retries,
+        )
     return LocalTranscriber(
         config.transcription_model,
         config.transcription_language,
@@ -242,6 +252,7 @@ def preprocess(
         InvalidMeetingId,
         InvalidTimeline,
         AudioError,
+        TranscriptionError,
     ) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from error
@@ -470,6 +481,7 @@ def run(
         pipeline.PreprocessingUnavailable,
         InvalidTimeline,
         AudioError,
+        TranscriptionError,
     ) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from error
