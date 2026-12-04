@@ -57,10 +57,26 @@
   body {
     @apply bg-surface text-text antialiased;
   }
-  /* Selected text on the dark theme uses the theme's orange, not the browser's blue. */
+  /* Selected text follows the theme: soft blue on light, orange on dark. */
+  ::selection {
+    background-color: var(--color-blue-200);
+    color: var(--color-blue-950);
+  }
   .dark ::selection {
     background-color: var(--color-orange-600);
     color: var(--color-white);
+  }
+  /* The question bubble already uses the theme color: selection there inverts to white,
+     or it would vanish into the bubble. */
+  .user-bubble::selection,
+  .user-bubble ::selection {
+    background-color: var(--color-white);
+    color: var(--color-blue-700);
+  }
+  .dark .user-bubble::selection,
+  .dark .user-bubble ::selection {
+    background-color: var(--color-white);
+    color: var(--color-orange-700);
   }
 }
 
