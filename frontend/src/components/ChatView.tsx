@@ -7,7 +7,12 @@ import { ToolCalls } from "./ToolCalls";
 /** The conversation, in the center: the person's questions and the agent's answers in Markdown. */
 export function ChatView({ messages }: { messages: ChatMessage[] }) {
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [messages]);
+  // Braces on purpose: recent Chromium makes scrollIntoView return a Promise, and an
+  // effect that returns it hands React a "cleanup" that is not a function. React then
+  // crashes when the messages change (new conversation) and the whole page goes blank.
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [messages]);
 
   if (!messages.length) {
     return (
