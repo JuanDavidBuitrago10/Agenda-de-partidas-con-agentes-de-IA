@@ -110,10 +110,17 @@ def test_only_003_runs_and_tracking_table_is_renamed(
 ) -> None:
     connection, _ = old_database
 
-    assert apply_migrations(connection) == ["003_english_names.sql"]
+    # 001 and 002 are not re-applied; 003 runs, and so does any later migration.
+    applied = apply_migrations(connection)
+    assert applied[0] == "003_english_names.sql"
+    assert all(name > "003" for name in applied)
 
     names = [r[0] for r in connection.execute("SELECT name FROM applied_migrations ORDER BY name")]
-    assert names == ["001_esquema_inicial.sql", "002_embeddings_1024.sql", "003_english_names.sql"]
+    assert names[:3] == [
+        "001_esquema_inicial.sql",
+        "002_embeddings_1024.sql",
+        "003_english_names.sql",
+    ]
     assert apply_migrations(connection) == []
     connection.close()
 

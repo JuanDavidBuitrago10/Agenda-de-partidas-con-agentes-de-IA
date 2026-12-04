@@ -68,7 +68,7 @@ PROMPTS_DIR = Path(__file__).parent / "prompts"
 QA_PROMPT_PATH = PROMPTS_DIR / "qa.md"
 PLAN_PROMPT_PATH = PROMPTS_DIR / "planner.md"
 
-ToolName = Literal["listar_historias", "obtener_historia", "buscar", "ver_capturas"]
+ToolName = Literal["listar_historias", "obtener_historia", "buscar", "ver_capturas", "ver_momento"]
 
 _TYPE_HINTS: dict[str, re.Pattern[str]] = {
     "screen": re.compile(r"pantalla|mostr|captura|vista|se ve", re.IGNORECASE),

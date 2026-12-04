@@ -361,8 +361,16 @@ API (documentación interactiva en `/docs`):
 | GET | `/conversations/{id}` | Conversación guardada, con las herramientas usadas en cada respuesta |
 
 El agente de QA solo tiene herramientas de lectura (`listar_historias`,
-`obtener_historia`, `buscar`, `ver_capturas`, cada una un `@tool` de LangChain con
-argumentos Pydantic) y corren en transacciones `READ ONLY`. Cada pregunta cuesta
+`obtener_historia`, `buscar`, `ver_capturas`, `ver_momento`, cada una un `@tool` de
+LangChain con argumentos Pydantic) y corren en transacciones `READ ONLY`.
+
+- `buscar` es **híbrida**: une la búsqueda por significado (embeddings) con la de palabras
+  exactas (texto completo y trigramas de Postgres, migración 004). Así encuentra rutas,
+  IDs y nombres de campos que solo se vieron en pantalla (`GetUpcommingTrip`,
+  `x-net-application-id`), incluso con una letra mal leída por el OCR.
+- `ver_momento` devuelve lo que se dijo, quién lo dijo y lo que se veía en pantalla
+  alrededor de un minuto: une la voz con la pantalla de ese momento.
+ Cada pregunta cuesta
 del orden de USD 0,02 a 0,05 con `anthropic/claude-sonnet-5.5`.
 
 ### Cómo está armado el agente de QA
@@ -429,8 +437,6 @@ uv run pytest -m integration -k apendice -s   # las 6 preguntas del apéndice B 
 
 Estamos en fase de desarrollo y demos; estas mejoras están decididas para más adelante:
 
-- **Que el agente de QA busque también por el texto de pantalla**, para encontrar el minuto
-  aunque la transcripción escriba mal un término ("Samarit" por *Summary*).
 - **Estado de procesamiento de cada video** (pendiente → procesando → listo / error) en la API
   y la web, para mostrar "en progreso" mientras se procesa lo que se acaba de subir.
 

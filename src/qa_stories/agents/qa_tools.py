@@ -39,7 +39,7 @@ from typing import Any, Literal
 from langchain_core.tools import BaseTool, tool
 from pydantic import BaseModel, ConfigDict, Field
 
-from qa_stories.domain.models import STORY_ID_PATTERN
+from qa_stories.domain.models import STORY_ID_PATTERN, time_to_seconds
 from qa_stories.persistence import repositories
 from qa_stories.persistence.embeddings import EmbeddingGenerator
 from qa_stories.persistence.repositories import DbConnection, EnvironmentMarks, ToolUse
@@ -89,7 +89,20 @@ class SearchArgs(_Args):
     limit: int = Field(default=8, ge=1, le=20)
 
 
-TOOL_NAMES = ("listar_historias", "obtener_historia", "buscar", "ver_capturas")
+# A stretch longer than this would flood the model with a whole meeting.
+MAX_MOMENT_S = 300
+
+
+class MomentArgs(_Args):
+    meeting_id: str = Field(min_length=1, description="Reunión, por ejemplo vid-0639925e93dc")
+    minute: str = Field(
+        pattern=r"^\d{2}:\d{2}:\d{2}$", description="Minuto central, hh:mm:ss desde el inicio"
+    )
+    seconds_before: int = Field(default=60, ge=0, le=MAX_MOMENT_S)
+    seconds_after: int = Field(default=60, ge=0, le=MAX_MOMENT_S)
+
+
+TOOL_NAMES = ("listar_historias", "obtener_historia", "buscar", "ver_capturas", "ver_momento")
 
 ToolResult = tuple[str, ToolUse]
 
@@ -108,6 +121,8 @@ def _result(name: str, arguments: _Args, data: Any) -> ToolResult:
     count = len(data) if isinstance(data, list) else None
     if isinstance(data, dict) and "registros" in data:
         count = len(data["registros"])
+    if isinstance(data, dict) and "eventos" in data:
+        count = len(data["eventos"])
     return (
         json.dumps(data, ensure_ascii=False, default=str),
         ToolUse(
@@ -127,7 +142,7 @@ def read_marks(factory: ConnectionFactory) -> EnvironmentMarks:
 
 
 def create_tools(factory: ConnectionFactory, embeddings: EmbeddingGenerator) -> list[BaseTool]:
-    """Las cuatro herramientas, ligadas a una fuente de conexiones y a los embeddings."""
+    """The five tools, bound to a connection source and to the embeddings."""
 
     @tool(
         "listar_historias",
@@ -166,9 +181,12 @@ def create_tools(factory: ConnectionFactory, embeddings: EmbeddingGenerator) -> 
         fragment_type: Literal["voice", "screen", "record"] | None = None,
         limit: int = 8,
     ) -> ToolResult:
-        """Búsqueda semántica en lo dicho y mostrado en las reuniones (y en los tramos que no
-        se asignaron a ninguna historia). Devuelve fragmentos con reunión, fecha, minuto e
-        historia (null si no se asignó a ninguna)."""
+        """Búsqueda en lo dicho y mostrado en las reuniones (y en los tramos que no se
+        asignaron a ninguna historia), por significado y por palabras exactas a la vez. Para
+        rutas, IDs, nombres de campos o de pantallas, escribe el término literal (por ejemplo
+        GetUpcommingTrip o x-net-application-id); para temas, una frase. Devuelve fragmentos
+        con reunión, fecha, minuto, historia (null si no se asignó) y matched_by: semantic,
+        exact o ambos."""
         args = SearchArgs(
             text=text,
             story_id=story_id,
@@ -188,6 +206,7 @@ def create_tools(factory: ConnectionFactory, embeddings: EmbeddingGenerator) -> 
                 story_id=args.story_id,
                 meeting_id=args.meeting_id,
                 fragment_type=args.fragment_type,
+                text=args.text,
             ),
         )
         return _result("buscar", args, [f.model_dump(mode="json") for f in found])
@@ -202,4 +221,30 @@ def create_tools(factory: ConnectionFactory, embeddings: EmbeddingGenerator) -> 
         )
         return _result("ver_capturas", args, [c.model_dump(mode="json") for c in screenshots])
 
-    return [list_stories, get_story, search, view_screenshots]
+    @tool("ver_momento", args_schema=MomentArgs, response_format="content_and_artifact")
+    def see_moment(
+        meeting_id: str, minute: str, seconds_before: int = 60, seconds_after: int = 60
+    ) -> ToolResult:
+        """Lo que se dijo (con quién lo dijo) y lo que se veía en pantalla alrededor de un
+        minuto de una reunión, en orden. Úsala después de buscar u obtener_historia para
+        entender un minuto citado: une la voz con la pantalla de ese momento, incluso lo que
+        se mostró sin decirse. Incluye la pantalla que ya estaba visible al empezar el tramo."""
+        args = MomentArgs(
+            meeting_id=meeting_id,
+            minute=minute,
+            seconds_before=seconds_before,
+            seconds_after=seconds_after,
+        )
+        center = time_to_seconds(args.minute)
+        events = in_read_only(
+            factory,
+            lambda c: repositories.get_moment(
+                c, args.meeting_id, center - args.seconds_before, center + args.seconds_after
+            ),
+        )
+        data: Any = [e.model_dump(mode="json", exclude_none=True) for e in events]
+        if not events:
+            data = {"eventos": [], "note": "No hay eventos en ese tramo o la reunión no existe."}
+        return _result("ver_momento", args, data)
+
+    return [list_stories, get_story, search, view_screenshots, see_moment]

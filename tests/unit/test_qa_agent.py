@@ -15,7 +15,7 @@ from tests.unit.fake_clients import ScriptedModel, Truncated, pedir
 
 from qa_stories.agents import qa, qa_components, qa_tools
 from qa_stories.agents.client import ModelError
-from qa_stories.agents.qa_tools import ListStoriesArgs, SearchArgs, StoryArgs
+from qa_stories.agents.qa_tools import ListStoriesArgs, MomentArgs, SearchArgs, StoryArgs
 from qa_stories.persistence.repositories import (
     ConversationMessage,
     EnvironmentMarks,
@@ -76,7 +76,12 @@ def herramientas_falsas(ejecutadas: list[tuple[str, dict[str, Any]]]) -> list[Ba
         """Capturas."""
         return respond("ver_capturas", StoryArgs(story_id=story_id))
 
-    return [list_stories, get_story, search, view_screenshots]
+    @tool("ver_momento", args_schema=MomentArgs, response_format="content_and_artifact")
+    def see_moment(meeting_id: str, minute: str, **window: Any) -> tuple[str, ToolUse]:
+        """Momento."""
+        return respond("ver_momento", MomentArgs(meeting_id=meeting_id, minute=minute, **window))
+
+    return [list_stories, get_story, search, view_screenshots, see_moment]
 
 
 @contextmanager

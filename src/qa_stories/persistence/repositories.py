@@ -62,10 +62,15 @@ class Chunk(BaseModel):
     text: str
 
 
+MatchSource = Literal["semantic", "exact"]
+
+
 class ChunkMatch(Chunk):
     meeting_id: str
     meeting_date: date
     distance: float  # coseno: 0 = idéntico, 2 = opuesto
+    # Which list found it: by meaning (embeddings), by exact words, or both.
+    matched_by: list[MatchSource] = []
 
 
 class SaveSummary(BaseModel):
@@ -294,6 +299,13 @@ def save_meeting(
     )
 
 
+# Reciprocal rank fusion: each list adds 1 / (RRF_K + rank). It needs no common
+# scale between cosine distance and text rank, and k = 60 is the usual value.
+RRF_K = 60
+# Candidates taken from each list before fusing.
+MIN_POOL = 20
+
+
 def search(
     connection: DbConnection,
     vector: list[float],
@@ -302,17 +314,26 @@ def search(
     story_id: str | None = None,
     meeting_id: str | None = None,
     fragment_type: ChunkType | None = None,
+    text: str | None = None,
 ) -> list[ChunkMatch]:
-    """Búsqueda semántica por distancia coseno, con filtros opcionales.
+    """Hybrid search: by meaning (cosine) and, with ``text``, by exact words.
 
-    Solo compara contra fragmentos del mismo ``modelo_embedding``: vectores de
-    modelos distintos no son comparables entre sí.
+    The exact list matches the words of ``text`` in the chunk (full text, all
+    words; quotes and ``OR`` work as in a web search) or, for identifiers and OCR
+    typos, by trigram similarity of ``text`` to some stretch of the chunk. Both
+    lists are fused by rank, so a chunk found by both comes first.
+
+    Only chunks of the same ``embedding_model`` are compared by meaning: vectors
+    from different models are not comparable.
     """
     conditions = ["f.embedding_model = %(model)s"]
     params: dict[str, Any] = {
         "vector": str(vector),
         "model": embedding_model,
-        "limite": limit,
+        "limit": limit,
+        "pool": max(limit * 4, MIN_POOL),
+        "k": RRF_K,
+        "text": text or "",
     }
     if story_id is not None:
         conditions.append("f.story_id = %(story_id)s")
@@ -323,15 +344,44 @@ def search(
     if fragment_type is not None:
         conditions.append("f.type = %(type)s")
         params["type"] = fragment_type
-
+    where = " AND ".join(conditions)
+    exact = (
+        f"""
+        SELECT f.id, 'exact' AS source,
+               row_number() OVER (ORDER BY greatest(
+                   ts_rank_cd(f.text_search, q), word_similarity(%(text)s, f.text)) DESC) AS rank
+        FROM chunks f, websearch_to_tsquery('simple', %(text)s) q
+        WHERE {where} AND (f.text_search @@ q OR %(text)s <%% f.text)
+        ORDER BY rank
+        LIMIT %(pool)s
+        """
+        if text and text.strip()
+        else "SELECT NULL::uuid, NULL::text, NULL::bigint WHERE false"
+    )
     query = f"""
+        WITH semantic AS (
+            SELECT f.id, 'semantic' AS source,
+                   row_number() OVER (ORDER BY f.embedding <=> %(vector)s::vector) AS rank
+            FROM chunks f
+            WHERE {where}
+            ORDER BY f.embedding <=> %(vector)s::vector
+            LIMIT %(pool)s
+        ),
+        exact AS ({exact}),
+        fused AS (
+            SELECT id, sum(1.0 / (%(k)s + rank)) AS score,
+                   array_agg(source ORDER BY source DESC) AS sources
+            FROM (SELECT * FROM semantic UNION ALL SELECT * FROM exact) AS candidates
+            GROUP BY id
+        )
         SELECT f.type, f.story_id, f.start_minute, f.end_minute, f.text,
-               f.meeting_id, r.meeting_date, f.embedding <=> %(vector)s::vector AS distance
-        FROM chunks f JOIN meetings r ON r.id = f.meeting_id
-        WHERE {" AND ".join(conditions)}
-        ORDER BY distance
-        LIMIT %(limite)s
-    """  # las condiciones son texto fijo; los valores van como parámetros
+               f.meeting_id, r.meeting_date, f.embedding <=> %(vector)s::vector, fused.sources
+        FROM fused
+        JOIN chunks f ON f.id = fused.id
+        JOIN meetings r ON r.id = f.meeting_id
+        ORDER BY fused.score DESC, f.embedding <=> %(vector)s::vector
+        LIMIT %(limit)s
+    """  # the conditions are fixed text; every value goes as a parameter
     rows = connection.execute(query, params).fetchall()
     return [
         ChunkMatch(
@@ -343,6 +393,55 @@ def search(
             meeting_id=row[5],
             meeting_date=row[6],
             distance=float(row[7]),
+            matched_by=list(row[8]),
+        )
+        for row in rows
+    ]
+
+
+class MomentEvent(BaseModel):
+    """One event of the timeline, as the "see the moment" tool shows it."""
+
+    t: Time
+    type: Literal["voice", "screen"]
+    speaker: str | None = None
+    text: str | None = None
+    description: str | None = None
+    frame: str | None = None
+
+
+def get_moment(
+    connection: DbConnection, meeting_id: str, from_s: int, to_s: int
+) -> list[MomentEvent]:
+    """What was said and shown in ``[from_s, to_s]`` seconds of a meeting, in order.
+
+    The screen that was already showing when the stretch starts is included too:
+    a slide shown at 14:30 is still on screen at 14:48.
+    """
+    rows = connection.execute(
+        """
+        (SELECT t, type, data FROM events
+         WHERE meeting_id = %(meeting)s AND type = 'screen' AND t < %(from)s
+         ORDER BY t DESC LIMIT 1)
+        UNION ALL
+        (SELECT t, type, data FROM events
+         WHERE meeting_id = %(meeting)s AND t BETWEEN %(from)s AND %(to)s)
+        ORDER BY t
+        """,
+        {
+            "meeting": meeting_id,
+            "from": timedelta(seconds=max(0, from_s)),
+            "to": timedelta(seconds=max(0, to_s)),
+        },
+    ).fetchall()
+    return [
+        MomentEvent(
+            t=seconds_to_time(int(row[0].total_seconds())),
+            type=row[1],
+            speaker=row[2].get("speaker"),
+            text=row[2].get("text"),
+            description=row[2].get("description"),
+            frame=row[2].get("frame"),
         )
         for row in rows
     ]
