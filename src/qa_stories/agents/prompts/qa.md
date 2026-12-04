@@ -80,3 +80,6 @@ búsquedas con palabras distintas) y luego profundiza en la historia que aparezc
    transcríbelo con cuidado y no inventes lo que no se lee.
 8. Responde en español, breve y directo, en el registro de un equipo de trabajo.
    Usa listas cuando enumeres casos.
+9. **Código, consultas, JSON o comandos van en un bloque de código con su lenguaje**
+   (`sql`, `json`, `bash`, `http`, `csharp`…), copiados tal como se vieron; un nombre
+   suelto (un endpoint, una variable) va entre comillas invertidas dentro del texto.

@@ -101,3 +101,31 @@
   --tw-prose-td-borders: var(--border);
   --tw-prose-captions: var(--text-muted);
 }
+
+/* Inline code (`x`): a soft chip, so names and values stand out from the prose. */
+.markdown.prose :not(pre) > code {
+  border-radius: 0.3rem;
+  background-color: var(--surface-muted);
+  border: 1px solid var(--border);
+  padding: 0.05rem 0.3rem;
+  font-size: 0.85em;
+  font-weight: 500;
+}
+
+/* Syntax colors (highlight.js classes). The block is always dark, so one palette fits both themes. */
+.code-block .hljs-keyword,
+.code-block .hljs-built_in,
+.code-block .hljs-literal { color: #c4a7f7; }
+.code-block .hljs-string,
+.code-block .hljs-regexp { color: #a5d6a7; }
+.code-block .hljs-number { color: #f8c27a; }
+.code-block .hljs-comment { color: #8b949e; font-style: italic; }
+.code-block .hljs-title,
+.code-block .hljs-title.function_ { color: #82b8ff; }
+.code-block .hljs-attr,
+.code-block .hljs-property,
+.code-block .hljs-variable,
+.code-block .hljs-type { color: #7dd3fc; }
+.code-block .hljs-meta,
+.code-block .hljs-symbol,
+.code-block .hljs-operator { color: #f0a0b8; }
