@@ -1,4 +1,4 @@
-import { MessageSquare, Plus } from "lucide-react";
+import { MessageSquare, Plus, Trash2 } from "lucide-react";
 import type { AsyncState } from "../hooks/useAsync";
 import { formatDate, plural } from "../lib/time";
 import type { ConversationSummary } from "../types";
@@ -9,10 +9,11 @@ interface Props {
   currentId: string | null;
   disabled: boolean;
   onOpen: (id: string | null) => void;
+  onDelete: (id: string) => void;
 }
 
 /** Saved conversations, newest first, to resume one (GET /conversations). */
-export function ConversationSidebar({ conversations, currentId, disabled, onOpen }: Props) {
+export function ConversationSidebar({ conversations, currentId, disabled, onOpen, onDelete }: Props) {
   return (
     <nav
       id="conversations"
@@ -42,14 +43,14 @@ export function ConversationSidebar({ conversations, currentId, disabled, onOpen
           conversations.data.map((c) => {
             const current = c.id === currentId;
             return (
-              <li key={c.id}>
+              <li key={c.id} className="group relative">
                 <button
                   type="button"
                   title={c.title}
                   disabled={disabled}
                   aria-current={current}
                   onClick={() => onOpen(c.id)}
-                  className={`flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors disabled:cursor-not-allowed ${
+                  className={`flex w-full items-start gap-2 rounded-lg py-2 pr-9 pl-2 text-left transition-colors disabled:cursor-not-allowed ${
                     current ? "bg-primary-soft text-primary-text" : "text-text hover:bg-primary-soft/60"
                   }`}
                 >
@@ -60,6 +61,20 @@ export function ConversationSidebar({ conversations, currentId, disabled, onOpen
                       {formatDate(c.updated_at)} · {plural(c.messages, "mensaje")}
                     </span>
                   </span>
+                </button>
+                <button
+                  type="button"
+                  title="Borrar conversación"
+                  aria-label={`Borrar conversación: ${c.title}`}
+                  disabled={disabled}
+                  onClick={() => {
+                    if (window.confirm(`¿Borrar la conversación "${c.title}"? No se puede deshacer.`)) {
+                      onDelete(c.id);
+                    }
+                  }}
+                  className="absolute top-2 right-1 rounded-md p-1.5 text-text-muted opacity-0 transition-opacity group-hover:opacity-100 hover:bg-red-100 hover:text-red-600 focus-visible:opacity-100 disabled:cursor-not-allowed dark:hover:bg-red-950 dark:hover:text-red-400"
+                >
+                  <Trash2 className="size-4" aria-hidden />
                 </button>
               </li>
             );

@@ -27,6 +27,7 @@ Decisions:
 """
 
 import base64
+import json
 import logging
 import re
 import time
@@ -36,6 +37,7 @@ from pathlib import Path
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from qa_stories.config import PRIVATE_PROVIDER
 from qa_stories.preprocessing.transcription import TranscribedSegment, Transcriber, Word
 
 log = logging.getLogger(__name__)
@@ -165,6 +167,8 @@ class ApiTranscriber(Transcriber):
         self._api_key = api_key
         self._transport = transport
         self._http: httpx.Client | None = None
+        # USD of each successful call, as the provider reports it (RNF-09).
+        self.costs: list[float] = []
 
     @property
     def model(self) -> str:
@@ -204,6 +208,8 @@ class ApiTranscriber(Transcriber):
         except ValidationError as error:
             raise TranscriptionError(f"respuesta con formato inesperado: {error}") from error
         segments = to_segments(parsed)
+        if parsed.usage and parsed.usage.cost:
+            self.costs.append(parsed.usage.cost)
         log.info(
             "audio transcrito por API",
             extra={
@@ -252,6 +258,8 @@ class ApiTranscriber(Transcriber):
             # verbose_json is what carries the word times.
             "response_format": "verbose_json",
             "timestamp_granularities[]": ["word", "segment"],
+            # Multipart carries it as JSON text; OpenRouter validates it (checked live).
+            "provider": json.dumps(PRIVATE_PROVIDER),
         }
         audio_format = _AUDIO_FORMATS.get(audio.suffix.lower(), audio.suffix.lstrip("."))
         if audio.stat().st_size <= MULTIPART_MAX_BYTES:
@@ -266,6 +274,7 @@ class ApiTranscriber(Transcriber):
             "language": self._language,
             "response_format": "verbose_json",
             "timestamp_granularities": ["word", "segment"],
+            "provider": PRIVATE_PROVIDER,
             "input_audio": {
                 "data": base64.b64encode(audio.read_bytes()).decode("ascii"),
                 "format": audio_format,

@@ -447,6 +447,26 @@ def get_moment(
     ]
 
 
+def screen_at(connection: DbConnection, meeting_id: str, second: int) -> MomentEvent | None:
+    """The screen that was showing at ``second``: the last one shown at or before it."""
+    row = connection.execute(
+        """
+        SELECT t, type, data FROM events
+        WHERE meeting_id = %s AND type = 'screen' AND t <= %s
+        ORDER BY t DESC LIMIT 1
+        """,
+        (meeting_id, timedelta(seconds=max(0, second))),
+    ).fetchone()
+    if row is None:
+        return None
+    return MomentEvent(
+        t=seconds_to_time(int(row[0].total_seconds())),
+        type=row[1],
+        description=row[2].get("description"),
+        frame=row[2].get("frame"),
+    )
+
+
 # --- Lecturas para el agente de QA y la API (fase 5) --------------------------------------
 # Todas son SELECT. El agente las usa a través de herramientas_qa.py, que además
 # las corre dentro de una transacción READ ONLY.
@@ -688,6 +708,15 @@ def get_conversation(connection: DbConnection, conversation_id: uuid.UUID) -> Co
     if row is None:
         return None
     return Conversation(id=row[0], created_at=row[1], messages=row[2])
+
+
+def delete_conversation(connection: DbConnection, conversation_id: uuid.UUID) -> bool:
+    """Deletes a conversation and its messages. ``False`` if it did not exist."""
+    with connection.transaction():
+        cursor = connection.execute(
+            "DELETE FROM qa_conversations WHERE id = %s", (conversation_id,)
+        )
+    return cursor.rowcount > 0
 
 
 def add_messages(

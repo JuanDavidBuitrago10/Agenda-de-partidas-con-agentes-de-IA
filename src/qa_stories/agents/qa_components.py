@@ -68,7 +68,15 @@ PROMPTS_DIR = Path(__file__).parent / "prompts"
 QA_PROMPT_PATH = PROMPTS_DIR / "qa.md"
 PLAN_PROMPT_PATH = PROMPTS_DIR / "planner.md"
 
-ToolName = Literal["listar_historias", "obtener_historia", "buscar", "ver_capturas", "ver_momento"]
+ToolName = Literal[
+    "list_stories",
+    "get_story",
+    "search",
+    "get_screenshots",
+    "see_moment",
+    "analyze_screen",
+    "listen_clip",
+]
 
 _TYPE_HINTS: dict[str, re.Pattern[str]] = {
     "screen": re.compile(r"pantalla|mostr|captura|vista|se ve", re.IGNORECASE),
@@ -264,8 +272,8 @@ class Coordinate(AgentMiddleware[QaState, Any]):
         if marks.embedding_models and self._embedding_model_name not in marks.embedding_models:
             alerts.append(
                 f"Los fragmentos se indexaron con {', '.join(marks.embedding_models)} y la "
-                f"búsqueda usa {self._embedding_model_name}: `buscar` no encontrará resultados. "
-                "Usa listar_historias y obtener_historia."
+                f"búsqueda usa {self._embedding_model_name}: `search` no encontrará resultados. "
+                "Usa list_stories y get_story."
             )
         if any(h.in_review for h in marks.stories):
             alerts.append("Hay historias con registros marcados para revisión.")
@@ -338,7 +346,12 @@ class Plan(AgentMiddleware[QaState, Any]):
         # ``json_schema`` (``response_format``) y no ``function_calling``: este último
         # fuerza la herramienta con ``tool_choice``, y modelos como Claude Sonnet 5.5
         # responden 400 ("tool_choice ... not supported") en todos los proveedores.
-        structured: Runnable[Any, Any] = model.with_structured_output(QaPlan, method="json_schema")
+        # The schema as a dict, not the class: with the class, LangChain leaves the parsed
+        # QaPlan inside the message, and serializing that message (streaming, traces)
+        # raised a Pydantic warning. The dict output is validated by _validate anyway.
+        structured: Runnable[Any, Any] = model.with_structured_output(
+            QaPlan.model_json_schema(), method="json_schema"
+        )
         self._planner = (
             structured.with_retry(stop_after_attempt=max_llm_retries + 1)
             if max_llm_retries > 0
@@ -387,6 +400,45 @@ class Plan(AgentMiddleware[QaState, Any]):
             return self._without_plan(error)
 
 
+def was_truncated(message: AIMessage) -> bool:
+    """``True`` si el modelo dejó de escribir porque llegó a ``max_tokens``.
+
+    OpenRouter lo informa con ``finish_reason="length"``. En streaming, LangChain
+    concatena los campos de texto de cada trozo, así que puede llegar como
+    ``"lengthlength"``: se busca la palabra en vez de comparar el valor exacto.
+    """
+    meta = message.response_metadata
+    return any(
+        "length" in str(meta.get(key) or "")
+        for key in ("finish_reason", "normalized_finish_reason")
+    )
+
+
+# Asked when an answer was cut by QA_MAX_TOKENS_QA. The code decides to continue and
+# how many times (QA_MAX_CONTINUACIONES_QA), not the model.
+CONTINUE_PROMPT = (
+    "Tu respuesta anterior se cortó por el límite de longitud. Continúa exactamente donde "
+    "quedó, sin repetir nada, sin volver a empezar y sin introducción."
+)
+
+
+def _merge_answer(first: AIMessage, more: AIMessage) -> AIMessage:
+    """One answer from a cut one and its continuation: the text joined, the metadata of
+    the last part (so a finished continuation is not flagged as cut)."""
+    usage = None
+    if first.usage_metadata and more.usage_metadata:
+        usage = {
+            key: first.usage_metadata[key] + more.usage_metadata[key]
+            for key in ("input_tokens", "output_tokens", "total_tokens")
+        }
+    return AIMessage(
+        content=text_of(first) + text_of(more),
+        id=first.id,
+        response_metadata=more.response_metadata,
+        usage_metadata=usage,
+    )
+
+
 # --- Reason ------------------------------------------------------------------------------------
 
 
@@ -402,10 +454,16 @@ class Reason(AgentMiddleware[QaState, Any]):
 
     state_schema = QaState
 
-    def __init__(self, max_rounds: int) -> None:
+    def __init__(
+        self, max_rounds: int, specialists_brief: str = "", max_continuations: int = 0
+    ) -> None:
         super().__init__()
         self._max_rounds = max_rounds
+        self._max_continuations = max_continuations
         self._instructions = QA_PROMPT_PATH.read_text(encoding="utf-8").rstrip()
+        # Models the orchestrator may pick for its specialists, and the limits.
+        if specialists_brief:
+            self._instructions += f"\n\n{specialists_brief}"
 
     def before_model(self, state: QaState, runtime: Runtime[Any]) -> dict[str, Any] | None:
         return {"rounds": _turn_rounds(state["messages"]) + 1}
@@ -444,19 +502,63 @@ class Reason(AgentMiddleware[QaState, Any]):
             updates["tools"] = []
         return request.override(**updates)
 
+    def _cut_answer(self, response: ModelResponse[Any]) -> AIMessage | None:
+        last = response.result[-1] if response.result else None
+        if isinstance(last, AIMessage) and not last.tool_calls and was_truncated(last):
+            return last
+        return None
+
+    def _continuation(self, request: ModelRequest[Any], cut: AIMessage) -> ModelRequest[Any]:
+        # No tools: a continuation only finishes the text it was writing.
+        return request.override(
+            messages=[*request.messages, cut, HumanMessage(content=CONTINUE_PROMPT)], tools=[]
+        )
+
+    @staticmethod
+    def _replace_last(response: ModelResponse[Any], answer: AIMessage) -> ModelResponse[Any]:
+        return ModelResponse(
+            result=[*response.result[:-1], answer],
+            structured_response=response.structured_response,
+        )
+
     def wrap_model_call(
         self,
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
     ) -> ModelCallResult[Any]:
-        return handler(self._prepare(request))
+        request = self._prepare(request)
+        response = handler(request)
+        # A long answer cut by the token cap continues where it stopped. The text keeps
+        # streaming from the same node, so the web shows one answer.
+        for _ in range(self._max_continuations):
+            cut = self._cut_answer(response)
+            if cut is None:
+                break
+            log.info("respuesta cortada por el tope de tokens: el agente continúa")
+            more = handler(self._continuation(request, cut))
+            response = self._replace_last(response, _merge_answer(cut, _last_ai(more)))
+        return response
 
     async def awrap_model_call(
         self,
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> ModelCallResult[Any]:
-        return await handler(self._prepare(request))
+        request = self._prepare(request)
+        response = await handler(request)
+        for _ in range(self._max_continuations):
+            cut = self._cut_answer(response)
+            if cut is None:
+                break
+            log.info("respuesta cortada por el tope de tokens: el agente continúa")
+            more = await handler(self._continuation(request, cut))
+            response = self._replace_last(response, _merge_answer(cut, _last_ai(more)))
+        return response
+
+
+def _last_ai(response: ModelResponse[Any]) -> AIMessage:
+    last = response.result[-1] if response.result else None
+    return last if isinstance(last, AIMessage) else AIMessage(content="")
 
 
 # --- Act ---------------------------------------------------------------------------------------

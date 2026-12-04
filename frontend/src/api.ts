@@ -25,6 +25,10 @@ export const api = {
   meetings: () => get<MeetingSummary[]>("/meetings"),
   conversations: () => get<ConversationSummary[]>("/conversations"),
   conversation: (id: string) => get<Conversation>(`/conversations/${encodeURIComponent(id)}`),
+  deleteConversation: async (id: string): Promise<void> => {
+    const response = await fetch(`/conversations/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (!response.ok) throw new Error(await errorMessage(response));
+  },
 };
 
 export function videoUrl(meetingId: string, seconds: number): string {

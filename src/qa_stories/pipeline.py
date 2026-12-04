@@ -22,6 +22,9 @@ Cada reunión tiene ``data/meetings/<id>/state.json`` con la huella
 import hashlib
 import logging
 import os
+import subprocess
+import tempfile
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -31,7 +34,14 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from qa_stories.agents import structurer as structurer_agent
 from qa_stories.agents.client import LlmUsage
-from qa_stories.domain.models import KnownStory, ScreenEvent, Timeline, VoiceEvent
+from qa_stories.agents.specialists import ClipPhrase, ClipTranscript, SpecialistError
+from qa_stories.domain.models import (
+    KnownStory,
+    ScreenEvent,
+    Timeline,
+    VoiceEvent,
+    seconds_to_time,
+)
 from qa_stories.domain.validation import ValidationResult, validate_output
 from qa_stories.ingestion.base import (
     CONFERENCE_RECORD_FILE,
@@ -40,6 +50,7 @@ from qa_stories.ingestion.base import (
     RECORDINGS_FILE,
     TRANSCRIPT_FILE,
     VIDEO_FILE,
+    InvalidMeetingId,
     MeetingNotFound,
     MeetingSource,
     RawMeeting,
@@ -53,9 +64,16 @@ from qa_stories.logs import meeting_context
 from qa_stories.persistence import repositories
 from qa_stories.persistence.embeddings import EmbeddingGenerator
 from qa_stories.persistence.repositories import DbConnection, MeetingRow, SaveSummary
-from qa_stories.preprocessing.audio import BlockLimits, prepare_audio
-from qa_stories.preprocessing.frames import FrameExtractor
-from qa_stories.preprocessing.screen_ocr import READER_VERSION, screen_events
+from qa_stories.preprocessing.api_transcription import ApiTranscriber, TranscriptionError
+from qa_stories.preprocessing.audio import (
+    AUDIO_DIR,
+    AUDIO_FILE,
+    EXTENSION,
+    BlockLimits,
+    prepare_audio,
+)
+from qa_stories.preprocessing.frames import ExtractedFrame, FrameExtractor
+from qa_stories.preprocessing.screen_ocr import READER_VERSION, describe_frames, screen_events
 from qa_stories.preprocessing.speakers import (
     NameReader,
     SpeakerSpan,
@@ -286,16 +304,32 @@ def _screen_events(
         return []
     fingerprint = _file_fingerprint(video)
     path = folder / SCREEN_FILE
+    events: list[ScreenEvent] | None = None
     if path.is_file() and not force:
         saved = ScreenDetection.model_validate_json(path.read_bytes())
-        if saved.video_fingerprint == fingerprint and saved.reader_version == READER_VERSION:
+        same_video = saved.video_fingerprint == fingerprint
+        same_rules = saved.reader_version == READER_VERSION
+        if same_video and same_rules and saved.describer == describer.name:
             log.info("pantallas reutilizadas", extra={"events": len(saved.events)})
             return saved.events
-        if saved.video_fingerprint == fingerprint:
+        frames = [ExtractedFrame(t=e.t, frame=e.frame) for e in saved.events]
+        if same_video and same_rules and all((folder / f.frame).is_file() for f in frames):
+            # Only the reader changed (OCR → vision, or another vision model): the
+            # frames on disk are the same, so they are described again, not extracted.
+            log.info(
+                "cambió el lector de pantalla: se vuelven a describir las capturas",
+                extra={"before": saved.describer, "after": describer.name},
+            )
+            events = describe_frames(frames, folder, describer)
+        elif same_video:
             log.info("las reglas de lectura de pantalla cambiaron: se vuelven a leer")
-    events = screen_events(video, folder, extractor, describer)
+    if events is None:
+        events = screen_events(video, folder, extractor, describer)
     content = ScreenDetection(
-        video_fingerprint=fingerprint, reader_version=READER_VERSION, events=events
+        video_fingerprint=fingerprint,
+        reader_version=READER_VERSION,
+        describer=describer.name,
+        events=events,
     ).model_dump_json(indent=2)
     _write_atomic(path, content.encode())
     return events
@@ -311,6 +345,8 @@ class ScreenDetection(BaseModel):
     video_fingerprint: str
     # Files written before the field existed read as 1 and are read again.
     reader_version: int = 1
+    # How the frames were described ("ocr", "vision:<model>"). Older files: OCR.
+    describer: str = "ocr"
     events: list[ScreenEvent]
 
 
@@ -678,3 +714,66 @@ def save(
         _save_state(folder, state)
         log.info("reunión guardada en la base", extra={"summary": summary.model_dump()})
         return summary
+
+
+# --- Original files for the QA agent's specialists (phase 5) ------------------------------
+
+
+class LocalMeetingMedia:
+    """``MeetingMedia`` over ``data/meetings/<id>/``: frames and audio, read-only.
+
+    Lives here because this module knows the folder layout and may use ffmpeg and
+    the transcriber; ``agents/`` only sees the protocol.
+    """
+
+    def __init__(self, data_dir: Path, transcriber_for: Callable[[str], ApiTranscriber]) -> None:
+        self._data_dir = data_dir
+        self._transcriber_for = transcriber_for
+
+    def _folder(self, meeting_id: str) -> Path:
+        try:
+            return meeting_folder(self._data_dir, meeting_id).resolve()
+        except InvalidMeetingId as error:
+            raise SpecialistError(str(error)) from error
+
+    def frame_bytes(self, meeting_id: str, frame: str) -> bytes:
+        folder = self._folder(meeting_id)
+        path = (folder / frame).resolve()
+        # The frame path comes from the database; still, never read outside the meeting.
+        if not path.is_relative_to(folder):
+            raise SpecialistError(f"Ruta de captura fuera de la reunión: {frame}")
+        if not path.is_file():
+            raise FileNotFoundError(f"No está la captura {frame} de la reunión {meeting_id}.")
+        return path.read_bytes()
+
+    def transcribe_clip(
+        self, meeting_id: str, start_s: int, end_s: int, model_id: str
+    ) -> ClipTranscript:
+        audio = self._folder(meeting_id) / AUDIO_DIR / AUDIO_FILE
+        if not audio.is_file():
+            raise FileNotFoundError(
+                f"La reunión {meeting_id} no tiene audio extraído (corre qa preprocesar)."
+            )
+        transcriber = self._transcriber_for(model_id)
+        with tempfile.TemporaryDirectory(prefix="qa-clip-") as tmp:
+            clip = Path(tmp) / f"clip{EXTENSION}"
+            try:
+                subprocess.run(
+                    [
+                        "ffmpeg", "-v", "error", "-y", "-ss", str(start_s), "-t",
+                        str(end_s - start_s), "-i", str(audio), "-c", "copy", str(clip),
+                    ],
+                    check=True,
+                )  # fmt: skip
+            except (OSError, subprocess.CalledProcessError) as error:
+                raise SpecialistError(f"No se pudo recortar el audio: {error}") from error
+            try:
+                segments = transcriber.transcribe(clip)
+            except TranscriptionError as error:
+                raise SpecialistError(str(error)) from error
+        phrases = [
+            ClipPhrase(t=seconds_to_time(start_s + int(seg.start_s)), text=seg.text)
+            for seg in segments
+            if seg.text.strip()
+        ]
+        return ClipTranscript(phrases=phrases, cost_usd=sum(transcriber.costs) or None)

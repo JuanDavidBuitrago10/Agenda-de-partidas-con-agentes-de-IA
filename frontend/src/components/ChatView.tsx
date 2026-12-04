@@ -25,7 +25,7 @@ export function ChatView({ messages }: { messages: ChatMessage[] }) {
       <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6">
         {messages.map((m, i) =>
           m.role === "user" ? (
-            <div key={i} className="self-end rounded-2xl bg-primary px-4 py-2 whitespace-pre-wrap text-white">
+            <div key={i} className="user-bubble self-end rounded-2xl bg-primary px-4 py-2 whitespace-pre-wrap text-white">
               {m.text}
             </div>
           ) : (
@@ -38,7 +38,7 @@ export function ChatView({ messages }: { messages: ChatMessage[] }) {
                 ) : m.text ? (
                   <Markdown text={m.text} />
                 ) : (
-                  <Loader2 className="size-5 animate-spin text-text-muted" aria-label="Pensando" />
+                  <Loader2 className="mt-1.5 size-5 animate-spin text-text-muted" aria-label="Pensando" />
                 )}
               </div>
             </div>

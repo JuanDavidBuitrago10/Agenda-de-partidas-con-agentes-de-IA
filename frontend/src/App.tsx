@@ -58,6 +58,21 @@ export function App() {
     [chat.open, isWide],
   );
 
+  // Deleting the open conversation also clears the chat, so the next question starts a new one.
+  const deleteConversation = useCallback(
+    (id: string) => {
+      api.deleteConversation(id).then(
+        () => {
+          if (id === chat.conversationId) chat.open(null);
+          reloadConversations();
+        },
+        (error: unknown) =>
+          window.alert(`No se pudo borrar la conversación: ${error instanceof Error ? error.message : error}`),
+      );
+    },
+    [chat.open, chat.conversationId, reloadConversations],
+  );
+
   // Opening a story from the address bar shows the panel if it was closed. Not on a
   // narrow screen: a reload there must not cover the chat by itself.
   useEffect(() => {
@@ -96,6 +111,7 @@ export function App() {
                 currentId={chat.conversationId}
                 disabled={chat.busy}
                 onOpen={openConversation}
+                onDelete={deleteConversation}
               />
             </SidePanel>
             <main className="flex min-w-0 flex-1 flex-col" aria-label="Chat de QA">

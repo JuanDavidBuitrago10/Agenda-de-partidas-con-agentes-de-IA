@@ -28,6 +28,24 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Data privacy (team decision, 2026-12-04): meetings carry screenshots, audio and
+# client data. OpenRouter routes each call to one of several providers per model,
+# and some keep or train on what they receive (free models above all). Every call
+# asks OpenRouter to use only providers that neither store nor train on the data;
+# if none can serve the model, the call fails instead of sending the data elsewhere.
+PRIVATE_PROVIDER: dict[str, str] = {"data_collection": "deny"}
+# OpenRouter marks free models with this suffix; they are rejected outright.
+FREE_MODEL_SUFFIX = ":free"
+
+
+def reject_free_model(model_id: str, variable: str) -> None:
+    if model_id.strip().lower().endswith(FREE_MODEL_SUFFIX):
+        raise ValueError(
+            f"{variable} usa un modelo gratuito ({model_id}). No se permiten: sus "
+            "proveedores pueden guardar o entrenar con los datos de las reuniones."
+        )
+
+
 # Values the person types (QA_MODO, qa ingest --modo): they stay in Spanish.
 Mode = Literal["simulado", "real", "web-videos"]
 
@@ -49,6 +67,21 @@ class Settings(BaseSettings):
         extra="ignore",
         populate_by_name=True,
     )
+
+    @field_validator(
+        "structurer_model",
+        "vision_model",
+        "qa_model",
+        "embeddings_model",
+        "transcription_model",
+        "transcription_fallback_model",
+    )
+    @classmethod
+    def _no_free_models(cls, value: str | None, info: Any) -> str | None:
+        if value:
+            field = cls.model_fields[info.field_name]
+            reject_free_model(value, str(field.validation_alias))
+        return value
 
     # --- Meeting source -----------------------------------------------------------
     # The mode only decides which MeetingSource implementation the pipeline gets.
@@ -147,6 +180,29 @@ class Settings(BaseSettings):
     # Cap on model → tools → model rounds, so a confused agent does not call tools
     # forever. The code decides it, not the model.
     qa_max_rounds: int = _env("MAX_RONDAS_QA", 6, gt=0)
+    # An answer cut by QA_MAX_TOKENS_QA continues where it stopped, up to this many times.
+    qa_max_continuations: int = _env("MAX_CONTINUACIONES_QA", 2, ge=0)
+
+    # --- Orchestrator and specialists (phase 5) -----------------------------------------------
+    # The QA agent orchestrates specialists that go back to the original screen or audio.
+    # Catalog of models it may choose from, as JSON (see .env.example and
+    # agents/model_catalog.py). No default (RNF-03): without it, no specialists.
+    model_catalog: str | None = _env("CATALOGO_MODELOS")
+    # What may leave the machine. Off by default: screenshots and audio clips go to the
+    # model provider, and that needs the team's approval.
+    allow_screenshots: bool = _env("PERMITIR_CAPTURAS", False)
+    allow_audio: bool = _env("PERMITIR_AUDIO", False)
+    # Caps per question, decided by the code (not the model).
+    specialist_max_calls: int = _env("MAX_CONSULTAS_ESPECIALISTAS", 4, ge=0)
+    specialist_max_usd: float = _env("MAX_USD_ESPECIALISTAS", 0.25, ge=0)
+    specialist_max_tokens: int = _env("MAX_TOKENS_ESPECIALISTA", 3000, gt=0)
+
+    # --- Screen reading with a vision model (phase 3) ---------------------------------------
+    # With QA_PERMITIR_CAPTURAS=true and QA_MODELO_VISION set, each screen is also
+    # described by a vision model (preprocessing/vision_describer.py); OCR stays as the
+    # evidence for story IDs and as the fallback.
+    vision_max_tokens: int = _env("MAX_TOKENS_VISION", 3000, gt=0)
+    vision_workers: int = _env("HILOS_VISION", 4, gt=0)
 
     # --- API and web (phase 5) ------------------------------------------------------------
     host: str = _env("HOST", "127.0.0.1")

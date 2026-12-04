@@ -1,5 +1,6 @@
 """Shared-screen OCR (preprocessing/screen_ocr.py): pure rules, without real OCR."""
 
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +17,7 @@ from qa_stories.preprocessing.screen_ocr import (
     group_rows,
     pick_scenes,
     redact,
+    rows_changed,
 )
 from qa_stories.preprocessing.speakers import OcrModel
 
@@ -203,6 +205,52 @@ def test_pick_scenes_keeps_a_screen_once_it_settles() -> None:
 
 def test_pick_scenes_ignores_a_static_screen() -> None:
     assert pick_scenes(iter(_frames(*([50] * 20)))) == [0.0]
+
+
+# --- Text pages and scrolling ------------------------------------------------------------
+
+
+def _page(offset: int, height: int = 120, letterbox: int = 20) -> np.ndarray:
+    """White page with thin dark "text" rows every 6 px, scrolled ``offset`` px up,
+    between black letterbox bands, like a work item in a Meet recording."""
+    image = np.full((height, 80), 245, np.uint8)
+    for y in range(letterbox, height - letterbox):
+        if (y + offset) % 6 == 0:
+            start = 10 + (y + offset) % 13
+            image[y, start : start + 12] = 40  # short words, mostly white page
+    image[:letterbox] = 0
+    image[height - letterbox :] = 0
+    return image
+
+
+def test_rows_changed_tells_a_scroll_from_a_blinking_cursor() -> None:
+    still = _page(0)
+    cursor = still.copy()
+    cursor[50, 70] = 0  # one pixel blinking
+    assert rows_changed(still, cursor) == 0
+    assert rows_changed(still, _page(3)) > 0.25
+    # A few pixels per row barely move the global share: why rows are measured.
+    from qa_stories.preprocessing.screen_ocr import _share
+
+    assert _share(still, _page(3)) < 0.06
+
+
+def test_a_slow_scroll_leaves_frames_while_it_moves() -> None:
+    # 40 s scrolling 3 px every 2 s, then still: the old rule kept only the start
+    # and the end, losing everything scrolled past in between.
+    samples = [(i * 2.0, _page(3 * i)) for i in range(20)]
+    samples += [(40.0 + i * 2.0, _page(57)) for i in range(4)]
+
+    seconds = pick_scenes(iter(samples))
+
+    moving = [s for s in seconds if 0 < s < 40]
+    assert len(moving) >= 3
+    assert all(b - a >= 6 for a, b in pairwise(seconds))  # never a burst of frames
+
+
+def test_a_still_text_page_is_kept_once() -> None:
+    samples = [(i * 2.0, _page(0)) for i in range(15)]
+    assert pick_scenes(iter(samples)) == [0.0]
 
 
 def test_description_skips_the_tab_strip_and_hides_emails() -> None:

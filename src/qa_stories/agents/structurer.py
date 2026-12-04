@@ -156,7 +156,7 @@ def structure(
     for attempt in range(1, max_attempts + 1):
         config = RunnableConfig(
             callbacks=[record],
-            run_name=f"{AGENT_NAME}:intento-{attempt}",
+            run_name=f"{AGENT_NAME}:attempt-{attempt}",
             metadata={"intento": attempt, "reunion_id": timeline.meeting_id},
         )
         try:

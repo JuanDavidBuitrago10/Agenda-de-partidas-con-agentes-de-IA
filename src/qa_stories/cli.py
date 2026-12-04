@@ -8,6 +8,7 @@ Códigos de salida: 0 bien (también "sin cambios"), 1 error de datos o de
 reunión, 2 modo no disponible.
 """
 
+import base64
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -18,12 +19,23 @@ from typing import Annotated
 
 import typer
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
 from pydantic import ValidationError
 
 from qa_stories import pipeline
 from qa_stories.agents import qa as qa_agent
-from qa_stories.agents.client import AgentName, ModelError, create_chat_model
+from qa_stories.agents.client import (
+    PROVIDER_ERRORS,
+    AgentName,
+    ModelError,
+    UsageRecorder,
+    create_chat_model,
+    create_model_by_id,
+)
+from qa_stories.agents.model_catalog import CatalogError, ModelCatalog
 from qa_stories.agents.qa_tools import create_tools, shared_connection
+from qa_stories.agents.specialists import PROMPTS_DIR, Specialists
 from qa_stories.agents.structurer import NonJsonResponse
 from qa_stories.config import MissingSetting, Settings, enable_tracing
 from qa_stories.domain.models import KnownStory
@@ -51,6 +63,13 @@ from qa_stories.preprocessing.speakers import NameReader, OcrModel, RapidOcrRead
 from qa_stories.preprocessing.timeline import InvalidTimeline
 from qa_stories.preprocessing.transcription import Transcriber
 from qa_stories.preprocessing.vision import FrameDescriber
+from qa_stories.preprocessing.vision_describer import (
+    ImageReader,
+    VisionDescriber,
+    VisionUnavailable,
+)
+
+SCREEN_READER_PROMPT_PATH = PROMPTS_DIR / "screen_reader.md"
 
 app = typer.Typer(
     help="QA de historias de usuario desde Google Meet.",
@@ -190,10 +209,84 @@ def create_transcriber(config: Settings) -> Transcriber | None:
 
 
 def create_screen_reader(config: Settings) -> tuple[FrameExtractor | None, FrameDescriber | None]:
-    """Only place that builds the real screen OCR. Tests replace it."""
+    """Only place that builds the real screen reader. Tests replace it.
+
+    OCR by default. With ``QA_PERMITIR_CAPTURAS=true`` and ``QA_MODELO_VISION``, the
+    frames are also described by a vision model (phase 3); OCR stays underneath.
+    """
     if not config.read_screens:
         return None, None
-    return SceneChangeExtractor(), OcrDescriber(ocr_model(config))
+    ocr = OcrDescriber(ocr_model(config))
+    if not (config.allow_screenshots and config.vision_model):
+        return SceneChangeExtractor(), ocr
+    return SceneChangeExtractor(), VisionDescriber(
+        image_reader(config, config.vision_model),
+        config.vision_model,
+        ocr,
+        workers=config.vision_workers,
+        max_llm_retries=config.max_llm_retries,
+    )
+
+
+def image_reader(config: Settings, model_id: str) -> ImageReader:
+    """Adapter from a chat model to ``ImageReader``: the only place that knows both."""
+    model = create_model_by_id(config, model_id, config.vision_max_tokens, "screen_reader")
+    prompt = SCREEN_READER_PROMPT_PATH.read_text(encoding="utf-8")
+
+    def read(image: bytes, text: str) -> tuple[str, float | None]:
+        recorder = UsageRecorder("screen_reader")
+        message = HumanMessage(
+            content=[
+                {"type": "text", "text": text},
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": "data:image/png;base64," + base64.b64encode(image).decode()
+                    },
+                },
+            ]
+        )
+        try:
+            reply = model.invoke(
+                [SystemMessage(content=prompt), message], RunnableConfig(callbacks=[recorder])
+            )
+        except PROVIDER_ERRORS as error:
+            raise VisionUnavailable(str(error)) from error
+        cost = sum(u.cost_usd or 0 for u in recorder.usages) or None
+        return reply.text, cost
+
+    return read
+
+
+def create_specialists(config: Settings) -> Specialists | None:
+    """Only place that builds the QA agent's specialists (phase 5). Tests replace it.
+
+    ``None`` without ``QA_CATALOGO_MODELOS``: the agent then works only with the base.
+    """
+    if not config.model_catalog:
+        return None
+    catalog = ModelCatalog.from_json(config.model_catalog)
+
+    def transcriber_for(model_id: str) -> ApiTranscriber:
+        return ApiTranscriber(
+            [model_id],
+            config.transcription_language,
+            config.openrouter_url,
+            lambda: config.require("openrouter_api_key"),
+            max_retries=config.max_llm_retries,
+        )
+
+    return Specialists(
+        catalog,
+        pipeline.LocalMeetingMedia(config.data_dir, transcriber_for),
+        lambda model_id, max_tokens, tag: create_model_by_id(config, model_id, max_tokens, tag),
+        allow_screenshots=config.allow_screenshots,
+        allow_audio=config.allow_audio,
+        max_calls=config.specialist_max_calls,
+        max_usd=config.specialist_max_usd,
+        max_tokens=config.specialist_max_tokens,
+        max_llm_retries=config.max_llm_retries,
+    )
 
 
 def create_speaker_reader(config: Settings) -> NameReader | None:
@@ -504,13 +597,16 @@ def ask(
         with _open_db(config) as connection:
             factory = shared_connection(connection)
 
+            specialists = create_specialists(config)
             agent = qa_agent.build_agent(
                 model,
-                create_tools(factory, embeddings),
+                create_tools(factory, embeddings, specialists),
                 factory,
                 embeddings.model,
                 config.qa_max_rounds,
                 config.max_llm_retries,
+                specialists_brief=specialists.brief() if specialists else "",
+                max_continuations=config.qa_max_continuations,
             )
             for event in qa_agent.respond(question, [], agent):
                 if isinstance(event, qa_agent.TextEvent):
@@ -520,7 +616,7 @@ def ask(
                     detail = f"error: {h.error}" if h.error else f"{h.results} resultado(s)"
                     typer.echo(f"\n[herramienta] {h.name} {h.arguments} -> {detail}", err=True)
             typer.echo("")
-    except MissingSetting as error:
+    except (MissingSetting, CatalogError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     except (ModelError, EmbeddingsError) as error:
@@ -533,17 +629,25 @@ def serve() -> None:
     """Levanta la API y la web de QA (QA_HOST:QA_PUERTO)."""
     import uvicorn
 
-    from qa_stories.api import create_app
+    from qa_stories.api import Services, create_app
 
     config = Settings()
     try:
         config.require("database_url")
-    except MissingSetting as error:
+        # Built now, not on the first question: a wrong catalog fails here, clearly.
+        specialists = create_specialists(config)
+    except (MissingSetting, CatalogError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=2) from error
     typer.echo(f"Web de QA en http://{config.host}:{config.port}  (API en /docs)")
+    if specialists:
+        enabled = ", ".join(specialists.capabilities) or "ninguno (falta permiso)"
+        typer.echo(f"Especialistas del agente de QA: {enabled}")
     server_config = uvicorn.Config(
-        create_app(), host=config.host, port=config.port, log_level="warning"
+        create_app(Services.from_config(config, lambda: specialists)),
+        host=config.host,
+        port=config.port,
+        log_level="warning",
     )
     # Unhandled request errors are logged by uvicorn.error, not by qa_stories. uvicorn
     # resets its loggers when building the Config, so the file handler goes in after.

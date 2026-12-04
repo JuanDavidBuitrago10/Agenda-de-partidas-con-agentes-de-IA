@@ -9,8 +9,11 @@ Frontera agente / código:
 - **El modelo decide** el plan, qué herramientas usar, con qué argumentos y qué
   responder.
 - **El código ejecuta**: corre las herramientas pedidas, reintenta fallos
-  transitorios y pone el tope de rondas. No hay orquestador de agentes: el grafo
-  es el ciclo de *este* agente.
+  transitorios y pone el tope de rondas y el presupuesto de especialistas.
+- **Es el orquestador** (fase 5): además de leer la base, decide cuándo pedir a un
+  especialista (``specialists.py``) que vuelva a la captura o al audio original, y
+  con qué modelo del catálogo. Los especialistas responden una vez; solo este
+  agente razona en rondas.
 - **El agente no escribe nada.** Emite eventos; quien lo llama (API o CLI)
   decide qué guardar. Guardar la conversación es trabajo de la API.
 
@@ -55,6 +58,7 @@ from qa_stories.agents.qa_components import (
     Reason,
     Sense,
     text_of,
+    was_truncated,
 )
 from qa_stories.agents.qa_tools import ConnectionFactory, read_marks
 from qa_stories.persistence.embeddings import EmbeddingsError
@@ -108,6 +112,8 @@ def build_agent(
     max_rounds: int,
     max_llm_retries: int = 0,
     marks_reader: Callable[[], EnvironmentMarks] | None = None,
+    specialists_brief: str = "",
+    max_continuations: int = 0,
 ) -> QaAgent:
     """El grafo del agente: ``create_agent`` + los 7 componentes + reintentos.
 
@@ -122,7 +128,7 @@ def build_agent(
         Coordinate(marks_reader or (lambda: read_marks(factory)), embeddings_model),
         Sense(),
         Plan(model, tools, max_llm_retries),
-        Reason(max_rounds),
+        Reason(max_rounds, specialists_brief, max_continuations),
         Act(),
     ]
     if max_llm_retries > 0:
@@ -148,21 +154,7 @@ def build_agent(
         tools,
         middleware=middlewares,
         state_schema=QaState,
-        name="agente_qa",
-    )
-
-
-def was_truncated(message: AIMessage) -> bool:
-    """``True`` si el modelo dejó de escribir porque llegó a ``max_tokens``.
-
-    OpenRouter lo informa con ``finish_reason="length"``. En streaming, LangChain
-    concatena los campos de texto de cada trozo, así que puede llegar como
-    ``"lengthlength"``: se busca la palabra en vez de comparar el valor exacto.
-    """
-    meta = message.response_metadata
-    return any(
-        "length" in str(meta.get(key) or "")
-        for key in ("finish_reason", "normalized_finish_reason")
+        name="qa_agent",
     )
 
 
@@ -183,7 +175,7 @@ def respond(
     record = UsageRecorder(AGENT_NAME)
     config = RunnableConfig(
         callbacks=[record],
-        run_name="agente_qa",
+        run_name="qa_agent",
         tags=[f"agent:{AGENT_NAME}"],
         metadata=run_metadata or {},
     )
@@ -271,4 +263,5 @@ def create_dev_graph(config: RunnableConfig) -> QaAgent:
         embeddings.model,
         settings.qa_max_rounds,
         settings.max_llm_retries,
+        max_continuations=settings.qa_max_continuations,
     )

@@ -394,19 +394,50 @@ API (documentación interactiva en `/docs`):
 | POST | `/chat` | Respuesta del agente en streaming (SSE): `conversation`, `text`, `tool`, `end`, `error` |
 | GET | `/conversations` | Conversaciones guardadas, la más reciente primero (`?limit=`, por defecto 50) |
 | GET | `/conversations/{id}` | Conversación guardada, con las herramientas usadas en cada respuesta |
+| DELETE | `/conversations/{id}` | Borra una conversación (en la web, la × de cada conversación; pide confirmación) |
 
-El agente de QA solo tiene herramientas de lectura (`listar_historias`,
-`obtener_historia`, `buscar`, `ver_capturas`, `ver_momento`, cada una un `@tool` de
+El agente de QA solo tiene herramientas de lectura (`list_stories`,
+`get_story`, `search`, `get_screenshots`, `see_moment`, cada una un `@tool` de
 LangChain con argumentos Pydantic) y corren en transacciones `READ ONLY`.
 
-- `buscar` es **híbrida**: une la búsqueda por significado (embeddings) con la de palabras
+- `search` es **híbrida**: une la búsqueda por significado (embeddings) con la de palabras
   exactas (texto completo y trigramas de Postgres, migración 004). Así encuentra rutas,
   IDs y nombres de campos que solo se vieron en pantalla (`GetUpcommingTrip`,
   `x-net-application-id`), incluso con una letra mal leída por el OCR.
-- `ver_momento` devuelve lo que se dijo, quién lo dijo y lo que se veía en pantalla
+- `see_moment` devuelve lo que se dijo, quién lo dijo y lo que se veía en pantalla
   alrededor de un minuto: une la voz con la pantalla de ese momento.
- Cada pregunta cuesta
-del orden de USD 0,02 a 0,05 con `anthropic/claude-sonnet-5.5`.
+
+Cada pregunta cuesta del orden de USD 0,02 a 0,05 con `anthropic/claude-sonnet-5.5`, más lo
+que gasten los especialistas.
+
+### Orquestador y especialistas (fases 3 y 5)
+
+El agente de QA **orquesta**: primero consulta la base y, cuando el texto extraído no basta o
+puede estar mal leído, pide a un especialista que vuelva a la fuente original, eligiendo el
+modelo según el caso.
+
+| Especialista | Herramienta | Qué hace |
+| --- | --- | --- |
+| Analista visual | `analyze_screen` | Mira la captura de un minuto con un modelo de visión y responde una pregunta concreta (una query, una tabla, un valor) |
+| Oído | `listen_clip` | Vuelve a transcribir hasta 120 s de audio para confirmar lo dicho |
+
+- **Elige el modelo él mismo**, solo del catálogo `QA_CATALOGO_MODELOS` (económico, balanceado,
+  potente, con su uso recomendado). Si una lectura no le convence, escala a otro modelo.
+- **Lo exacto se verifica en la fuente:** código, consultas, números o IDs se confirman con la
+  captura antes de responder; si difieren de lo guardado, gana la captura y lo avisa.
+- **Límites del código:** permisos (`QA_PERMITIR_CAPTURAS`, `QA_PERMITIR_AUDIO`, apagados por
+  defecto porque la imagen y el audio salen al proveedor) y presupuesto por pregunta
+  (`QA_MAX_CONSULTAS_ESPECIALISTAS`, `QA_MAX_USD_ESPECIALISTAS`).
+- **Pantallas con visión al procesar (fase 3):** con `QA_PERMITIR_CAPTURAS=true` cada captura se
+  describe además con `QA_MODELO_VISION` (unos USD 0,16 por hora de reunión con
+  `google/gemini-3.5-flash-lite`). Para pasar una reunión ya procesada de OCR a visión basta con
+  `qa preprocesar --reunion <id>`: reutiliza capturas, transcripción y hablantes.
+
+Medido en la reunión real: el agente encontró una propiedad que solo se vio en pantalla
+(`UseSQS`), comparó tres lecturas distintas del OCR y escaló de un modelo económico a uno
+balanceado para confirmar el nombre exacto. En otra pregunta detectó que la descripción
+guardada había cambiado un dígito de una tabla (`.703` por `.107`) y respondió con el valor de
+la captura.
 
 ### Cómo está armado el agente de QA
 
@@ -428,7 +459,7 @@ un grafo LangGraph, y los 7 componentes de un sistema agéntico como middlewares
 ### Depurar con LangGraph Studio y LangSmith
 
 ```bash
-uv run langgraph dev        # abre Studio con el grafo "agente_qa" (langgraph.json)
+uv run langgraph dev        # abre Studio con el grafo "qa_agent" (langgraph.json)
 ```
 
 Studio usa la base y los modelos de `.env`. Para trazas en LangSmith, pon
