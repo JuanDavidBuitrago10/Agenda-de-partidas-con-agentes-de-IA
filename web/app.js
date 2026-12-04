@@ -139,12 +139,124 @@ const chatForm = document.getElementById("chat-form");
 const questionField = document.getElementById("question");
 const sendButton = document.getElementById("send");
 
-// In answers, "(reunión sim-2611, min 13:05)" becomes a link to that minute.
-function formatAnswer(text) {
-  return escapeHtml(text).replace(
-    /\(reunión ([\w-]+), min (\d{1,2}:\d{2}(?::\d{2})?)\)/g,
-    (_, meetingId, t) => `(reunión ${meetingId}, min ${minuteLink(meetingId, t.length === 5 ? `00:${t}` : t)})`,
+// --- Answers in Markdown ------------------------------------------------------------------
+// The agent answers in Markdown. This small renderer covers what it writes (code blocks,
+// inline code, bold, italics, lists, tables, headings, links) without a library, so the
+// page keeps working offline. Safety: every piece of text is HTML-escaped *before* any
+// tag is added, so an answer can never inject markup.
+
+const LIST_ITEM = /^(\s*)([-*•]|\d+[.)])\s+/;
+
+// "(reunión sim-2611, min 13:05)" or "(reunión X, min 00:56:38–00:57:26)" link to the video.
+function citeMinutes(html) {
+  const fullTime = (t) => (t.length === 5 ? `00:${t}` : t);
+  return html.replace(
+    /\(reunión ([\w-]+), min (\d{1,2}:\d{2}(?::\d{2})?)(?:\s*[–-]\s*(\d{1,2}:\d{2}(?::\d{2})?))?\)/g,
+    (_, meetingId, start, end) => {
+      const range = end ? `–${minuteLink(meetingId, fullTime(end))}` : "";
+      return `(reunión ${meetingId}, min ${minuteLink(meetingId, fullTime(start))}${range})`;
+    },
   );
+}
+
+// Inline formatting of one already-escaped line or paragraph.
+function renderInline(escaped) {
+  const codes = [];
+  let html = escaped.replace(/`([^`\n]+)`/g, (_, code) => {
+    codes.push(code);
+    return `\u0000${codes.length - 1}\u0000`;
+  });
+  html = html
+    .replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^\w*])\*([^*\s][^*\n]*?)\*(?![\w*])/g, "$1<em>$2</em>")
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  html = citeMinutes(html);
+  return html.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[Number(i)]}</code>`);
+}
+
+function inline(text) {
+  return renderInline(escapeHtml(text)).replaceAll("\n", "<br>");
+}
+
+function codeBlock(code, language) {
+  return `<div class="code-block">
+    <div class="code-head"><span>${escapeHtml(language || "código")}</span>
+      <button type="button" class="copy" title="Copiar al portapapeles">Copiar</button></div>
+    <pre><code>${escapeHtml(code)}</code></pre></div>`;
+}
+
+function tableRow(line) {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+}
+
+function renderMarkdown(text) {
+  const lines = text.replaceAll("\r", "").split("\n");
+  let html = "";
+  let paragraph = [];
+  const flush = () => {
+    if (paragraph.length) html += `<p>${inline(paragraph.join("\n"))}</p>`;
+    paragraph = [];
+  };
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = line.match(/^\s*```\s*([\w+#.-]*)\s*$/);
+    if (fence) {
+      // While streaming, an unclosed fence is shown as code until it closes.
+      flush();
+      const code = [];
+      for (i += 1; i < lines.length && !/^\s*```\s*$/.test(lines[i]); i += 1) code.push(lines[i]);
+      i += 1;
+      html += codeBlock(code.join("\n"), fence[1]);
+      continue;
+    }
+    const heading = line.match(/^(#{1,4})\s+(.*)$/);
+    if (heading) {
+      flush();
+      const level = Math.min(heading[1].length + 2, 6);
+      html += `<h${level}>${inline(heading[2])}</h${level}>`;
+      i += 1;
+      continue;
+    }
+    if (line.trim().startsWith("|") && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1])) {
+      flush();
+      const head = tableRow(line);
+      const rows = [];
+      for (i += 2; i < lines.length && lines[i].trim().startsWith("|"); i += 1) rows.push(tableRow(lines[i]));
+      html += `<div class="table-wrap"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead>
+        <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+      continue;
+    }
+    if (LIST_ITEM.test(line)) {
+      flush();
+      const ordered = /^\s*\d+[.)]\s+/.test(line);
+      const items = [];
+      while (i < lines.length && LIST_ITEM.test(lines[i])) {
+        const [marker, indent, bullet] = lines[i].match(LIST_ITEM);
+        // A top-level item of the other kind (bullets vs numbers) starts a new list.
+        if (indent.length < 2 && /\d/.test(bullet) !== ordered) break;
+        items.push({ sub: indent.length >= 2, text: lines[i].slice(marker.length) });
+        i += 1;
+        // Indented lines under an item belong to it.
+        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !LIST_ITEM.test(lines[i])) {
+          items[items.length - 1].text += `\n${lines[i].trim()}`;
+          i += 1;
+        }
+      }
+      const tag = ordered ? "ol" : "ul";
+      html += `<${tag}>${items.map((it) => `<li${it.sub ? ' class="sub"' : ""}>${inline(it.text)}</li>`).join("")}</${tag}>`;
+      continue;
+    }
+    if (!line.trim()) flush();
+    else paragraph.push(line);
+    i += 1;
+  }
+  flush();
+  return `<div class="markdown">${html}</div>`;
+}
+
+function formatAnswer(text) {
+  return renderMarkdown(text);
 }
 
 function toolTags(tools) {
@@ -254,6 +366,20 @@ async function* readEvents(response) {
     }
   }
 }
+
+// "Copiar" on code blocks. navigator.clipboard needs a secure context; 127.0.0.1 is one.
+messageList.addEventListener("click", async (event) => {
+  const button = event.target.closest(".copy");
+  if (!button) return;
+  const code = button.closest(".code-block").querySelector("code").textContent;
+  try {
+    await navigator.clipboard.writeText(code);
+    button.textContent = "Copiado";
+  } catch {
+    button.textContent = "No se pudo copiar";
+  }
+  setTimeout(() => { button.textContent = "Copiar"; }, 1500);
+});
 
 async function send(question) {
   addMessage("user", question);

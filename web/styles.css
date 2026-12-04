@@ -145,6 +145,37 @@ span.minute { color: var(--soft); cursor: help; }
 .message.user { background: var(--user-bubble); align-self: flex-end; max-width: 85%; }
 .message.assistant { border: 1px solid var(--border); }
 .message.error { border-color: var(--warning); color: var(--warning); }
+
+/* Answers rendered from Markdown (app.js: renderMarkdown). */
+.message.assistant:has(.markdown) { white-space: normal; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
+.markdown p { margin: 0.5rem 0; }
+.markdown h3, .markdown h4, .markdown h5, .markdown h6 { margin: 0.9rem 0 0.4rem; font-size: 1rem; }
+.markdown ul, .markdown ol { margin: 0.4rem 0; padding-left: 1.4rem; }
+.markdown li { margin: 0.2rem 0; }
+.markdown li.sub { margin-left: 1.2rem; }
+.markdown code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.86em;
+  background: var(--accent-soft); padding: 0.05rem 0.3rem; border-radius: 4px;
+}
+.code-block { margin: 0.6rem 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.code-head {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 0.25rem 0.5rem 0.25rem 0.75rem; background: var(--bg);
+  font-size: 0.75rem; color: var(--soft); border-bottom: 1px solid var(--border);
+}
+.code-head .copy {
+  font: inherit; color: var(--accent); background: none; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 6px; padding: 0.15rem 0.6rem;
+}
+.code-head .copy:hover { background: var(--accent-soft); }
+.code-block pre { margin: 0; padding: 0.75rem; overflow-x: auto; background: var(--bg); }
+.code-block pre code { background: none; padding: 0; font-size: 0.85rem; white-space: pre; }
+.table-wrap { overflow-x: auto; margin: 0.6rem 0; }
+.markdown table { border-collapse: collapse; font-size: 0.9rem; }
+.markdown th, .markdown td { border: 1px solid var(--border); padding: 0.3rem 0.5rem; text-align: left; vertical-align: top; }
+.markdown th { background: var(--bg); }
 .tools { margin-top: 0.4rem; display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .tool {
   font-size: 0.72rem; font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
