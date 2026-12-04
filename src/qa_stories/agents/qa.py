@@ -58,6 +58,7 @@ from qa_stories.agents.qa_components import (
     Reason,
     Sense,
     text_of,
+    was_truncated,
 )
 from qa_stories.agents.qa_tools import ConnectionFactory, read_marks
 from qa_stories.persistence.embeddings import EmbeddingsError
@@ -112,6 +113,7 @@ def build_agent(
     max_llm_retries: int = 0,
     marks_reader: Callable[[], EnvironmentMarks] | None = None,
     specialists_brief: str = "",
+    max_continuations: int = 0,
 ) -> QaAgent:
     """El grafo del agente: ``create_agent`` + los 7 componentes + reintentos.
 
@@ -126,7 +128,7 @@ def build_agent(
         Coordinate(marks_reader or (lambda: read_marks(factory)), embeddings_model),
         Sense(),
         Plan(model, tools, max_llm_retries),
-        Reason(max_rounds, specialists_brief),
+        Reason(max_rounds, specialists_brief, max_continuations),
         Act(),
     ]
     if max_llm_retries > 0:
@@ -153,20 +155,6 @@ def build_agent(
         middleware=middlewares,
         state_schema=QaState,
         name="qa_agent",
-    )
-
-
-def was_truncated(message: AIMessage) -> bool:
-    """``True`` si el modelo dejó de escribir porque llegó a ``max_tokens``.
-
-    OpenRouter lo informa con ``finish_reason="length"``. En streaming, LangChain
-    concatena los campos de texto de cada trozo, así que puede llegar como
-    ``"lengthlength"``: se busca la palabra en vez de comparar el valor exacto.
-    """
-    meta = message.response_metadata
-    return any(
-        "length" in str(meta.get(key) or "")
-        for key in ("finish_reason", "normalized_finish_reason")
     )
 
 
@@ -275,4 +263,5 @@ def create_dev_graph(config: RunnableConfig) -> QaAgent:
         embeddings.model,
         settings.qa_max_rounds,
         settings.max_llm_retries,
+        max_continuations=settings.qa_max_continuations,
     )

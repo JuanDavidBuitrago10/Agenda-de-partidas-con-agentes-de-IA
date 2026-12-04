@@ -606,6 +606,7 @@ def ask(
                 config.qa_max_rounds,
                 config.max_llm_retries,
                 specialists_brief=specialists.brief() if specialists else "",
+                max_continuations=config.qa_max_continuations,
             )
             for event in qa_agent.respond(question, [], agent):
                 if isinstance(event, qa_agent.TextEvent):

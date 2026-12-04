@@ -147,6 +147,8 @@ class Settings(BaseSettings):
     # Cap on model → tools → model rounds, so a confused agent does not call tools
     # forever. The code decides it, not the model.
     qa_max_rounds: int = _env("MAX_RONDAS_QA", 6, gt=0)
+    # An answer cut by QA_MAX_TOKENS_QA continues where it stopped, up to this many times.
+    qa_max_continuations: int = _env("MAX_CONTINUACIONES_QA", 2, ge=0)
 
     # --- Orchestrator and specialists (phase 5) -----------------------------------------------
     # The QA agent orchestrates specialists that go back to the original screen or audio.

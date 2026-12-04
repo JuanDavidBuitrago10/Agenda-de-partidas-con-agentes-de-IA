@@ -98,6 +98,7 @@ def correr(
     lector: EnvironmentMarks | None = None,
     embeddings_model: str = "emb-1",
     question: str = "¿Qué casos tiene la HU-7?",
+    max_continuations: int = 0,
 ) -> list[qa.AgentEvent]:
     agent = qa.build_agent(
         model,
@@ -106,6 +107,7 @@ def correr(
         embeddings_model,
         max_rounds,
         marks_reader=lambda: lector or marks(),
+        max_continuations=max_continuations,
     )
     return list(qa.respond(question, previous or [], agent))
 
@@ -399,7 +401,9 @@ def test_agente_y_herramientas_no_escriben(modulo: object) -> None:
 # --- Modo asíncrono (langgraph dev / Studio usa astream) -------------------------------------
 
 
-def correr_async(model: ScriptedModel, max_rounds: int = 6, reintentos: int = 0) -> Any:
+def correr_async(
+    model: ScriptedModel, max_rounds: int = 6, reintentos: int = 0, max_continuations: int = 0
+) -> Any:
     import asyncio
 
     agent = qa.build_agent(
@@ -410,6 +414,7 @@ def correr_async(model: ScriptedModel, max_rounds: int = 6, reintentos: int = 0)
         max_rounds,
         reintentos,
         marks_reader=lambda: marks(modelos=["otro-modelo"]),
+        max_continuations=max_continuations,
     )
     return asyncio.run(
         agent.ainvoke({"messages": [HumanMessage(content="¿Qué casos tiene la HU-7?")]})
@@ -501,3 +506,52 @@ def test_the_plan_leaves_no_pydantic_object_in_the_message() -> None:
         warnings.simplefilter("error")
         correr(model)
     assert model.plans_requested == 1
+
+
+# --- Continuing a cut answer ------------------------------------------------------------------
+
+
+def test_a_cut_answer_continues_where_it_stopped() -> None:
+    model = ScriptedModel(
+        [pedir("search", {"text": "criterios"})],
+        Truncated("Criterios:\n1. Uno\n2. Do"),
+        "s\n3. Tres",
+    )
+    events = correr(model, max_continuations=2)
+
+    end = events[-1]
+    assert isinstance(end, qa.EndEvent)
+    assert end.text == "Criterios:\n1. Uno\n2. Dos\n3. Tres"
+    assert qa.TRUNCATED_NOTICE not in end.text
+    streamed = "".join(e.text for e in events if isinstance(e, qa.TextEvent))
+    assert streamed == end.text  # the web gets one answer, without a seam
+    # The continuation offers no tools and asks to go on from the cut text.
+    assert model.herramientas_ofrecidas[-1] == []
+    continuation = model.llamadas[-1]
+    assert str(continuation[-2].content) == "Criterios:\n1. Uno\n2. Do"
+    assert "Continúa exactamente donde" in str(continuation[-1].content)
+    assert len(end.usage) == 4  # plan + 2 rounds + 1 continuation (RNF-09)
+
+
+def test_continuations_stop_at_the_cap_and_report_it() -> None:
+    model = ScriptedModel(Truncated("uno "), Truncated("dos "), "no se pide")
+    events = correr(model, max_continuations=1)
+
+    end = events[-1]
+    assert isinstance(end, qa.EndEvent)
+    assert end.text == "uno dos " + qa.TRUNCATED_NOTICE
+    assert model.respuestas == ["no se pide"]
+
+
+def test_a_complete_answer_is_not_continued() -> None:
+    model = ScriptedModel("Completa.", "no se pide")
+    events = correr(model, max_continuations=2)
+    end = events[-1]
+    assert isinstance(end, qa.EndEvent) and end.text == "Completa."
+    assert model.respuestas == ["no se pide"]
+
+
+def test_in_async_mode_a_cut_answer_continues_too() -> None:
+    model = ScriptedModel(Truncated("parte uno, "), "parte dos.")
+    state = correr_async(model, max_continuations=1)
+    assert state["messages"][-1].content == "parte uno, parte dos."
