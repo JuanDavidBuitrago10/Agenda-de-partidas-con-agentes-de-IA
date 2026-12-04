@@ -15,7 +15,7 @@ from tests.unit.reference_output import reference_output
 from qa_stories import pipeline
 from qa_stories.ingestion.simulated import SimulatedSource
 from qa_stories.persistence import repositories
-from qa_stories.persistence.db import apply_migrations
+from qa_stories.persistence.db import MIGRATIONS_DIR, apply_migrations
 
 pytestmark = pytest.mark.db
 
@@ -278,9 +278,5 @@ def test_lo_guardado_sobrevive_al_cerrar_la_conexion(url_pruebas: str, data_dir:
         assert contar(lectura, "story_records") == 3
         assert contar(lectura, "events") == 40
         assert contar(lectura, "chunks") == summary.chunks
-        aplicadas = lectura.execute("SELECT name FROM applied_migrations").fetchall()
-        assert [f[0] for f in aplicadas] == [
-            "001_esquema_inicial.sql",
-            "002_embeddings_1024.sql",
-            "003_english_names.sql",
-        ]
+        aplicadas = lectura.execute("SELECT name FROM applied_migrations ORDER BY name").fetchall()
+        assert [f[0] for f in aplicadas] == sorted(f.name for f in MIGRATIONS_DIR.glob("*.sql"))

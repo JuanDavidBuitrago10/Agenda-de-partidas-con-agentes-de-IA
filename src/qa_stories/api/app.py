@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, Field
@@ -230,11 +230,26 @@ def create_app(services: Services | None = None) -> FastAPI:
     # La web se sirve al final para que no tape las rutas de la API.
     web_dir = services.config.web_dir
     if web_dir.is_dir():
-        app.mount("/", StaticFiles(directory=web_dir, html=True), name="web")
+        app.mount("/", RevalidatedStaticFiles(directory=web_dir, html=True), name="web")
     else:
         log.warning("no se encontró la carpeta de la web", extra={"web_dir": str(web_dir)})
 
     return app
+
+
+class RevalidatedStaticFiles(StaticFiles):
+    """The web's files, with ``Cache-Control: no-cache``.
+
+    Without it the browser reused an old ``app.js`` for a while after an update
+    (heuristic caching), so a fix did not show until a forced reload. ``no-cache``
+    still caches, but asks the server first: with the ETag, an unchanged file
+    costs a 304 with no body.
+    """
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 def _sse(event: str, data: Any) -> str:

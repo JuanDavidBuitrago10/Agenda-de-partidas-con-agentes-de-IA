@@ -56,6 +56,10 @@ domain/  ←  ingestion/, preprocessing/, agents/, persistence/  ←  pipeline.p
   `persistence/migrations/NNN_nombre.sql` (nunca editar una ya aplicada: agregar otra).
 - La 003 renombra tablas y columnas al inglés y traduce los datos guardados. La tabla de control
   (`migraciones_aplicadas` → `applied_migrations`) la renombra `db.py` antes de aplicar nada.
+- La 004 agrega búsqueda por palabras exactas a `chunks` (texto completo `simple` + trigramas).
+  `repositories.search` es híbrida: fusiona por rango la lista semántica y la exacta (RRF).
+  Toda extensión nueva se crea en `public`: las pruebas comparten la base (esquema `pruebas`)
+  y un `CREATE EXTENSION` desde ahí la dejaría invisible para los datos de desarrollo.
 - Los comandos que abren la base (`qa serve`, `qa migrar`, `qa guardar`, `qa run`, `qa ask`)
   **aplican las migraciones pendientes**. La 002 borra los fragmentos (384 → 1024 dimensiones):
   avisar antes de correr algo así contra la base de desarrollo; después hay que `qa guardar` cada

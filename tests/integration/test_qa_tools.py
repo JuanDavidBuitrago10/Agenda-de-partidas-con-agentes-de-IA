@@ -46,7 +46,13 @@ def ejecutar(tools: dict[str, BaseTool], name: str, **args: Any) -> tuple[Any, T
 
 
 def test_esquemas_pydantic_para_el_modelo(tools: dict[str, BaseTool]) -> None:
-    assert list(tools) == ["listar_historias", "obtener_historia", "buscar", "ver_capturas"]
+    assert list(tools) == [
+        "listar_historias",
+        "obtener_historia",
+        "buscar",
+        "ver_capturas",
+        "ver_momento",
+    ]
     schema = tools["buscar"].tool_call_schema.model_json_schema()
     assert schema["required"] == ["text"]
     assert tools["buscar"].args_schema is not None

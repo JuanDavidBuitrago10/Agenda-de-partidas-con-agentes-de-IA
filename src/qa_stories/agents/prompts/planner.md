@@ -17,6 +17,10 @@ la base (reuniones e historias registradas, revisiones pendientes, tramos sin hi
 - Si es un tema general, usa `buscar`, y considera una segunda búsqueda con otras
   palabras. Usa el filtro `fragment_type` solo si la pregunta lo pide claramente.
 - Si piden pantallas o capturas, incluye `ver_capturas`.
+- Si la pregunta nombra un término exacto (una ruta, un ID, un campo), planifica `buscar`
+  con ese término literal.
+- Si hace falta entender qué pasaba en un minuto (qué se veía mientras se hablaba),
+  agrega `ver_momento` después de la búsqueda que encuentre ese minuto.
 - Si piden un panorama general, `listar_historias` basta para empezar.
 - Respeta las alertas: si dicen que `buscar` no encontrará resultados, no lo planifiques.
 - Entre uno y cuatro pasos. Menos es mejor.

@@ -178,7 +178,7 @@ def create_transcriber(config: Settings) -> Transcriber | None:
             models,
             config.transcription_language,
             config.openrouter_url,
-            config.require("openrouter_api_key"),
+            lambda: config.require("openrouter_api_key"),
             max_retries=config.max_llm_retries,
         )
     return LocalTranscriber(
