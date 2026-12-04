@@ -57,7 +57,7 @@ def transcriber(handler: Handler, models: tuple[str, ...] = ("main/model", "back
             list(models),
             "es",
             "https://router.test/api/v1/",
-            "secret-key",
+            lambda: "secret-key",
             max_retries=retries,
             transport=httpx.MockTransport(handler),
             sleep=waits.append,
@@ -253,7 +253,7 @@ def test_a_malformed_answer_counts_as_a_failure(audio: Path) -> None:
 
 def test_needs_at_least_one_model() -> None:
     with pytest.raises(ValueError):
-        ApiTranscriber([], "es", "https://router.test", "k")
+        ApiTranscriber([], "es", "https://router.test", lambda: "k")
 
 
 # --- CLI wiring ------------------------------------------------------------------------
@@ -271,10 +271,16 @@ def test_cli_builds_the_api_transcriber_with_its_fallback(monkeypatch: pytest.Mo
     assert built._models == ["main/model", "backup/model"]
 
 
-def test_cli_api_transcriber_needs_the_key(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_api_transcriber_asks_for_the_key_only_when_transcribing(
+    monkeypatch: pytest.MonkeyPatch, audio: Path
+) -> None:
     monkeypatch.setenv("QA_TRANSCRIPTOR", "api")
     monkeypatch.setenv("QA_MODELO_TRANSCRIPCION", "main/model")
     monkeypatch.delenv("QA_OPENROUTER_API_KEY", raising=False)
 
+    # Building it must not fail: a meeting with a Meet transcript never transcribes.
+    built = cli.create_transcriber(Settings(_env_file=None))  # type: ignore[call-arg]
+
+    assert built is not None
     with pytest.raises(MissingSetting, match="QA_OPENROUTER_API_KEY"):
-        cli.create_transcriber(Settings(_env_file=None))  # type: ignore[call-arg]
+        built.transcribe(audio)

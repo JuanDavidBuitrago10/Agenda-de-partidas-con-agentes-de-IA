@@ -148,7 +148,7 @@ class ApiTranscriber(Transcriber):
         models: Sequence[str],
         language: str,
         base_url: str,
-        api_key: str,
+        api_key: Callable[[], str],
         max_retries: int = 2,
         transport: httpx.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
@@ -159,12 +159,12 @@ class ApiTranscriber(Transcriber):
         self._language = language
         self._max_retries = max_retries
         self._sleep = sleep
-        self._client = httpx.Client(
-            base_url=base_url.rstrip("/"),
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=_TIMEOUT,
-            transport=transport,
-        )
+        self._base_url = base_url.rstrip("/")
+        # The key is asked for on the first transcription, not when building: most
+        # meetings bring a Meet transcript and never need it (RNF-03).
+        self._api_key = api_key
+        self._transport = transport
+        self._http: httpx.Client | None = None
 
     @property
     def model(self) -> str:
@@ -233,6 +233,17 @@ class ApiTranscriber(Transcriber):
             if response.status_code not in _RETRYABLE and response.status_code < 500:
                 break
         raise TranscriptionError(last)
+
+    @property
+    def _client(self) -> httpx.Client:
+        if self._http is None:
+            self._http = httpx.Client(
+                base_url=self._base_url,
+                headers={"Authorization": f"Bearer {self._api_key()}"},
+                timeout=_TIMEOUT,
+                transport=self._transport,
+            )
+        return self._http
 
     def _post(self, model: str, audio: Path) -> httpx.Response:
         fields: dict[str, str | list[str]] = {
