@@ -7,7 +7,9 @@ export const MINUTE_SCHEME = "minuto:";
 
 // "(reunión X, min <times>)": every time inside is linked, whatever joins them
 // ("13:05", "00:56:38–00:57:26", "00:26:56 y 00:26:57", "12:00, 14:30").
-const CITATION = /\(reunión ([\w-]+), min ([^()\n]+)\)/g;
+// The ID may come shortened with a leading ellipsis ("…recording"); resolveMeeting
+// decides whether it still names one meeting.
+const CITATION = /\(reunión ([….]*[\w-]+), min ([^()\n]+)\)/g;
 const TIME = /\b\d{1,2}:\d{2}(?::\d{2})?\b/g;
 
 function linkCitations(text: string): string {

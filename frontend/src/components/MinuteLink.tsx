@@ -1,6 +1,6 @@
 import { PlayCircle } from "lucide-react";
 import { videoUrl } from "../api";
-import { useMeetings } from "../lib/meetings";
+import { resolveMeeting, useMeetings } from "../lib/meetings";
 import { fullTime, shortTime, toSeconds } from "../lib/time";
 import { Tip } from "./ui/Tip";
 
@@ -9,16 +9,16 @@ const STYLE =
 
 /** A meeting minute. With a video it opens the MP4 at that second; without one (simulated mode) it is plain text. */
 export function MinuteLink({ meetingId, time }: { meetingId: string; time: string }) {
-  const meeting = useMeetings().get(meetingId);
+  const meeting = resolveMeeting(useMeetings(), meetingId);
   const label = shortTime(fullTime(time));
   if (meeting?.has_video) {
     return (
       <a
         className={`${STYLE} hover:bg-primary hover:text-white`}
-        href={videoUrl(meetingId, toSeconds(fullTime(time)))}
+        href={videoUrl(meeting.id, toSeconds(fullTime(time)))}
         target="_blank"
         rel="noopener"
-        title={`Ver la reunión ${meetingId} en ${label}`}
+        title={`Ver la reunión ${meeting.id} en ${label}`}
       >
         <PlayCircle className="size-3" aria-hidden />
         {label}
@@ -26,7 +26,7 @@ export function MinuteLink({ meetingId, time }: { meetingId: string; time: strin
     );
   }
   return (
-    <Tip label="Esta reunión no tiene video (modo simulado)">
+    <Tip label={meeting ? "Esta reunión no tiene video (modo simulado)" : `No se encontró la reunión ${meetingId}`}>
       <span className={`${STYLE} cursor-help opacity-80`} tabIndex={0}>
         {label}
       </span>
