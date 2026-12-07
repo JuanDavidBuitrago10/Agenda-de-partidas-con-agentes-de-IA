@@ -3,11 +3,13 @@
 import base64
 import json
 from typing import Any
+from unittest.mock import MagicMock
 
 import httpx
 import openai
 import pytest
 from langchain_core.language_models import BaseChatModel
+from langsmith.run_helpers import tracing_context
 from tests.unit.fake_clients import ScriptedModel
 
 from qa_stories.agents.model_catalog import BudgetExceeded, ModelCatalog, UnknownModel
@@ -185,3 +187,30 @@ def test_brief_tells_the_agent_its_models_and_limits() -> None:
 def test_brief_is_empty_without_permissions() -> None:
     specialists = build(ScriptedModel(), allow_screenshots=False, allow_audio=False)[0]
     assert specialists.brief() == ""
+
+
+def test_each_specialist_call_is_a_named_trace_without_the_image() -> None:
+    client = MagicMock()
+    specialists, _, _ = build(ScriptedModel("respuesta"))
+    budget = specialists.new_budget()
+
+    with tracing_context(enabled=True, client=client):
+        specialists.look_at_screen(budget, PNG, "¿Qué query se ve?", "Minuto 56:38", None)
+        specialists.listen(budget, "sim-1", 10, 40, None)
+
+    runs = {c.kwargs["name"]: c.kwargs for c in client.create_run.call_args_list}
+    analyst = runs["visual_analyst"]
+    assert analyst["tags"] == ["agent:visual_analyst"]
+    assert analyst["inputs"] == {
+        "question": "¿Qué query se ve?",
+        "context": "Minuto 56:38",
+        "model_id": None,
+    }
+    # The model call is nested under the specialist's run, not a loose trace.
+    assert runs["ScriptedModel"]["parent_run_id"] == analyst["id"]
+    assert runs["ear"]["inputs"] == {
+        "meeting_id": "sim-1",
+        "start_s": 10,
+        "end_s": 40,
+        "model_id": None,
+    }

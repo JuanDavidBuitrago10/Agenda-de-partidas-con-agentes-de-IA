@@ -35,6 +35,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import httpx
+from langsmith import traceable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from qa_stories.config import PRIVATE_PROVIDER
@@ -200,6 +201,14 @@ class ApiTranscriber(Transcriber):
             f"No se pudo transcribir {audio.name} con ningún modelo. " + " | ".join(errors)
         )
 
+    # Not a LangChain call (plain HTTP), so it is traced by hand: one run per model
+    # tried, which shows when a block fell back to the second model.
+    @traceable(
+        name="transcriber",
+        run_type="chain",
+        tags=["agent:transcriber"],
+        process_inputs=lambda inputs: {"model": inputs["model"], "file": inputs["audio"].name},
+    )
     def _transcribe_with(self, model: str, audio: Path) -> list[TranscribedSegment]:
         started = time.monotonic()
         response = self._post_with_retries(model, audio)

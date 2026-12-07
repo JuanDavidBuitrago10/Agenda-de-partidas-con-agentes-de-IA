@@ -3,9 +3,12 @@
 import json
 import threading
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
+from langsmith.run_helpers import get_current_run_tree, tracing_context
 
+from qa_stories.logs import _current_meeting, meeting_context
 from qa_stories.preprocessing.frames import ExtractedFrame
 from qa_stories.preprocessing.screen_ocr import OcrDescriber
 from qa_stories.preprocessing.vision_describer import (
@@ -163,3 +166,24 @@ def test_vision_descriptions_are_not_pruned_like_ocr(meeting: Path) -> None:
     # interface rows, and a repeated table header must survive.
     events = describer(FakeReader(json.dumps(READING))).describe_many(frames(), meeting)
     assert describer(FakeReader("{}")).finish(events) == events
+
+
+# --- Traceability --------------------------------------------------------------------------
+
+
+def test_worker_threads_keep_the_meeting_and_the_parent_trace(meeting: Path) -> None:
+    # Worker threads start with an empty context: without copying it, the log lines
+    # lose the meeting_id and each screenshot becomes a loose trace in LangSmith.
+    seen: list[tuple[str | None, str | None]] = []
+
+    class ContextReader(FakeReader):
+        def __call__(self, image: bytes, text: str) -> tuple[str, float | None]:
+            run = get_current_run_tree()
+            seen.append((_current_meeting.get(), run.name if run else None))
+            return super().__call__(image, text)
+
+    reader = ContextReader(json.dumps(READING))
+    with meeting_context("vid-abc"), tracing_context(enabled=True, client=MagicMock()):
+        describer(reader).describe_many(frames(), meeting)
+
+    assert seen == [("vid-abc", "screen_description")] * 2

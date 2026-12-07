@@ -26,11 +26,12 @@ Decisions:
 import base64
 import logging
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
+from langsmith import traceable
 from pydantic import BaseModel, Field, ValidationError
 
 from qa_stories.agents.client import PROVIDER_ERRORS, ModelError, UsageRecorder
@@ -47,6 +48,16 @@ ANALYST_PROMPT_PATH = PROMPTS_DIR / "visual_analyst.md"
 
 # A longer stretch would be a re-transcription of the meeting, not a check.
 MAX_CLIP_S = 120
+
+
+def _analyst_inputs(inputs: dict[str, Any]) -> dict[str, Any]:
+    """What the trace keeps of ``look_at_screen``: never the image bytes (the model
+    call nested under it already carries the image) nor the budget object."""
+    return {k: inputs.get(k) for k in ("question", "context", "model_id")}
+
+
+def _ear_inputs(inputs: dict[str, Any]) -> dict[str, Any]:
+    return {k: inputs.get(k) for k in ("meeting_id", "start_s", "end_s", "model_id")}
 
 
 class ClipPhrase(BaseModel):
@@ -146,6 +157,14 @@ class Specialists:
 
     # --- Visual analyst -----------------------------------------------------------------
 
+    # Each specialist call is its own named run. Called from a QA tool, LangSmith
+    # nests it under that tool's run, so the whole question stays one trace.
+    @traceable(
+        name="visual_analyst",
+        run_type="chain",
+        tags=["agent:visual_analyst"],
+        process_inputs=_analyst_inputs,
+    )
     def look_at_screen(
         self,
         budget: SpecialistBudget,
@@ -198,6 +217,7 @@ class Specialists:
 
     # --- Ear --------------------------------------------------------------------------
 
+    @traceable(name="ear", run_type="chain", tags=["agent:ear"], process_inputs=_ear_inputs)
     def listen(
         self,
         budget: SpecialistBudget,

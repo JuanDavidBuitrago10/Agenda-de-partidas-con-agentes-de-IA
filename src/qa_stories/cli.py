@@ -21,6 +21,7 @@ import typer
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
+from langsmith import traceable
 from pydantic import ValidationError
 
 from qa_stories import pipeline
@@ -233,6 +234,14 @@ def image_reader(config: Settings, model_id: str) -> ImageReader:
     model = create_model_by_id(config, model_id, config.vision_max_tokens, "screen_reader")
     prompt = SCREEN_READER_PROMPT_PATH.read_text(encoding="utf-8")
 
+    # One run per screenshot, nested under the meeting's ``screen_description`` run.
+    @traceable(
+        name="screen_reader",
+        run_type="chain",
+        tags=["agent:screen_reader"],
+        metadata={"model": model_id},
+        process_inputs=lambda inputs: {"ocr_hint": inputs.get("text")},
+    )
     def read(image: bytes, text: str) -> tuple[str, float | None]:
         recorder = UsageRecorder("screen_reader")
         message = HumanMessage(

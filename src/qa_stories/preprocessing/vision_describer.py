@@ -33,8 +33,10 @@ import re
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from pathlib import Path
 
+from langsmith import traceable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from qa_stories.domain.models import ScreenEvent, find_story_ids
@@ -184,6 +186,16 @@ class VisionDescriber(FrameDescriber):
 
     # --- All frames ----------------------------------------------------------------------
 
+    @traceable(
+        name="screen_description",
+        run_type="chain",
+        tags=["agent:screen_reader"],
+        process_inputs=lambda inputs: {
+            "meeting_id": inputs["meeting_folder"].name,
+            "frames": len(inputs["frames"]),
+        },
+        process_outputs=lambda events: {"screens": len(events)},
+    )
     def describe_many(
         self, frames: list[ExtractedFrame], meeting_folder: Path
     ) -> list[ScreenEvent]:
@@ -194,8 +206,14 @@ class VisionDescriber(FrameDescriber):
             except (OSError, json.JSONDecodeError):
                 log.warning("caché de visión ilegible: se ignora")
                 self._cache = {}
+        # Worker threads do not inherit context variables: each task runs in a copy
+        # taken here, so its log lines keep the ``meeting_id`` and its trace nests
+        # under this run instead of starting one trace per screenshot.
+        tasks = [(copy_context(), frame) for frame in frames]
         with ThreadPoolExecutor(self._workers) as pool:
-            events = list(pool.map(lambda f: self.describe(f, meeting_folder), frames))
+            events = list(
+                pool.map(lambda task: task[0].run(self.describe, task[1], meeting_folder), tasks)
+            )
         temporary = cache_path.with_suffix(".tmp")
         temporary.write_text(json.dumps(self._cache, ensure_ascii=False), encoding="utf-8")
         temporary.replace(cache_path)
