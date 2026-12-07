@@ -32,6 +32,7 @@ import time
 from abc import ABC, abstractmethod
 from pathlib import Path
 
+from langsmith import traceable
 from pydantic import BaseModel, ConfigDict, Field
 
 from qa_stories.domain.models import VoiceEvent, seconds_to_time
@@ -207,6 +208,17 @@ def to_voice_events(segments: list[TranscribedSegment]) -> list[VoiceEvent]:
     ]
 
 
+# One run per video, with each block's call (``transcriber``) nested under it.
+@traceable(
+    name="transcription",
+    run_type="chain",
+    tags=["agent:transcriber"],
+    process_inputs=lambda inputs: {
+        "blocks": len(inputs["blocks"]),
+        "model": inputs["transcriber"].model,
+    },
+    process_outputs=lambda events: {"voice_events": len(events)},
+)
 def transcribe_blocks(blocks: list[AudioBlock], transcriber: Transcriber) -> list[VoiceEvent]:
     """Transcribe cada bloque y devuelve la voz de todo el video, en orden."""
     transcribed = []
