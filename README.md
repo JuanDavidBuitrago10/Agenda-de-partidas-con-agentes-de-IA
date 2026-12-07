@@ -25,6 +25,8 @@ ningún agente escribe en disco ni en la base.
 - [uv](https://docs.astral.sh/uv/) (instala Python 3.12 por su cuenta)
 - Docker con Compose (para Postgres + pgvector, desde la fase 4)
 - ffmpeg (para transcribir MP4 y para el modo real)
+- El modelo de OCR en `data/models/ocr/` (ver abajo): sin él, procesar un MP4 falla con
+  "No existe el archivo del modelo OCR". No va a git, así que hay que descargarlo en cada máquina
 - Node.js + [pnpm](https://pnpm.io/) **solo si vas a cambiar la web** (`frontend/`): el build ya
   viene en `web/`, así que `qa serve` funciona sin Node
 
@@ -33,9 +35,34 @@ ningún agente escribe en disco ni en la base.
 ```bash
 uv sync                      # crea .venv con Python 3.12 y las dependencias
 cp .env.example .env         # luego ajusta los valores
-uv run pytest                # unitarias + Postgres si está arriba (las de modelos reales no corren por defecto)
 docker compose up -d         # Postgres + pgvector
+uv run pytest                # unitarias + Postgres si está arriba (las de modelos reales no corren por defecto)
 ```
+
+### Modelo de OCR (una vez por máquina)
+
+El OCR lee quién habla y la pantalla compartida de los MP4 (`QA_MODELO_OCR`,
+`QA_DICCIONARIO_OCR`). Es un modelo latino PP-OCRv5 de RapidOCR (unos 8 MB) que se descarga
+a `data/models/ocr/`, la ruta que trae `.env.example`:
+
+```bash
+B=https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master
+mkdir -p data/models/ocr
+curl -L -o data/models/ocr/latin_PP-OCRv5_rec_mobile.onnx $B/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx
+curl -L -o data/models/ocr/ppocrv5_latin_dict.txt $B/paddle/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile/ppocrv5_latin_dict.txt
+```
+
+En PowerShell:
+
+```powershell
+$B = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master"
+New-Item -ItemType Directory -Force data\models\ocr | Out-Null
+curl.exe -L -o data\models\ocr\latin_PP-OCRv5_rec_mobile.onnx "$B/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx"
+curl.exe -L -o data\models\ocr\ppocrv5_latin_dict.txt "$B/paddle/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile/ppocrv5_latin_dict.txt"
+```
+
+Con `QA_DETECTAR_HABLANTES=false` y `QA_LEER_PANTALLA=false` no hace falta, pero entonces
+las frases quedan con hablante `Desconocido` y la línea de tiempo, sin pantalla.
 
 ## Configuración inicial
 
